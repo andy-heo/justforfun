@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f7f0e5">
+    <meta name="description" content="누르고 흔들어 보는 실시간 캐러멜 푸딩 시뮬레이션">
+    <title>Caramel Flan | Flan Studio</title>
+    <script type="module" crossorigin src="./pages-assets/index-BSVK-qWj.js"></script>
+    <link rel="stylesheet" crossorigin href="./pages-assets/index-C0C6IBMp.css">
+  </head>
+  <body>
+    <div class="page">
+      <header class="masthead">
+        <span class="wordmark"><span class="brand-mark" aria-hidden="true"></span>Flan Studio</span>
+        <span class="backend" id="backend" hidden></span>
+      </header>
+      <main class="layout">
+        <section class="intro" aria-labelledby="title">
+          <div class="title"><h1 id="title" lang="en">Caramel<br> <em>Flan.</em></h1><p>캐러멜 푸딩</p></div>
+          <p class="instructions" id="instructions">푸딩을 꾹 누르거나 옆으로 끌어 보세요.<br>손을 떼면 작은 떨림이 가장자리까지 퍼져요.</p>
+          <div class="actions">
+            <button id="shake" class="shake" type="button" disabled><span class="wave" aria-hidden="true">∿</span>흔들기</button>
+            <button id="reset" class="reset" type="button" disabled><span aria-hidden="true">↺</span> 되돌리기</button>
+          </div>
+        </section>
+        <figure id="stage" class="stage" aria-label="캐러멜 푸딩 3D 장면" aria-describedby="instructions">
+          <div id="status" class="status" role="status">푸딩을 준비하는 중…</div>
+        </figure>
+      </main>
+    </div>
+  </body>
+</html>
