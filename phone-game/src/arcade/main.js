@@ -3,6 +3,8 @@ import { PadInput } from '../shared/input.js';
 import { hostRoom, roomQr } from '../shared/room.js';
 import { coverFor, defaultOptions, games, importGame, previewFor, scoreText } from '../platform/catalog.js';
 import { poseText, stepText } from '../platform/calibration.js';
+import { mascot, pixelIcon } from '../platform/brand.js';
+import { fullscreenControls } from '../platform/fullscreen.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
@@ -18,6 +20,9 @@ const content = document.querySelector('#scene-content');
 const shell = document.querySelector('#shell');
 const stage = document.querySelector('#stage');
 const playTools = document.querySelector('#play-tools');
+const fullscreen = fullscreenControls();
+document.querySelector('#fullscreen-slot').append(fullscreen.control('fullscreen'));
+const playFullscreen = fullscreen.control('play-fullscreen');
 const account = document.querySelector('#account');
 const connection = document.querySelector('#connection');
 const strip = document.querySelector('#players');
@@ -279,8 +284,7 @@ function sensorTestLink() {
   const link = element('a', 'panel sensor-test');
   link.href = labAddress;
   const icon = element('span', 'sensor-icon');
-  icon.setAttribute('aria-hidden', 'true');
-  icon.innerHTML = '<svg viewBox="0 0 32 32" fill="none"><rect x="10" y="4" width="12" height="24" rx="3"/><path d="M14 24h4M4 11a8 8 0 0 0 0 10m24-10a8 8 0 0 1 0 10"/></svg>';
+  icon.append(pixelIcon('sensor'));
   const copy = element('div');
   copy.append(element('strong', '', '센서 시험'), element('span', 'muted', '폰 센서가 잘 되는지 확인해요'));
   const arrow = element('span', 'sensor-arrow', '↗');
@@ -366,6 +370,7 @@ function browse(direction, source, by) {
 async function updateBoard() {
   const request = ++boardRequest;
   const title = element('h2', '', '아카데미 순위');
+  title.prepend(pixelIcon('trophy'));
   board.replaceChildren(title, element('p', 'muted', '기록을 불러오는 중이에요…'));
   const parameters = new URLSearchParams({ game: game.id, variant: variant(), room });
   const data = await json('/api/leaderboard?' + parameters);
@@ -390,7 +395,17 @@ function renderHome() {
   changeScene('home');
   const layout = element('div', 'home-layout');
   const main = element('section', 'main-column');
-  main.append(heading('함께 할 게임을 골라요', '폰을 연결하면 누구나 게임을 고를 수 있어요.'));
+  const hero = element('section', 'panel arcade-hero');
+  const figure = element('div', 'hero-figure');
+  figure.append(mascot('hero-mascot'));
+  const actions = element('div', 'actions');
+  const demoButton = button('게임 시연 보기', () => startPlay(true));
+  demoButton.dataset.action = 'demo';
+  actions.append(button('대기실 열기', openLobby, 'primary'), demoButton);
+  const copy = element('div', 'hero-copy');
+  copy.append(heading('함께 할 게임을 골라요', '폰을 연결하면 누구나 게임을 고를 수 있어요.'), actions);
+  hero.append(copy, figure);
+  main.append(hero);
   const grid = element('div', 'cards');
   cards = games.map((entry) => {
     const card = button('', () => { selectGame(entry); openLobby(); }, 'game-card');
@@ -422,11 +437,7 @@ function renderHome() {
     grid.append(card);
     return { game: entry, card, preview, video };
   });
-  const actions = element('div', 'actions');
-  const demoButton = button('게임 시연 보기', () => startPlay(true));
-  demoButton.dataset.action = 'demo';
-  actions.append(button('대기실 열기', openLobby, 'primary'), demoButton);
-  main.append(grid, actions);
+  main.append(grid);
   if (loadError) main.append(element('p', 'muted', loadError));
   const rail = element('aside', 'rail');
   board = element('section', 'panel board');
@@ -672,7 +683,7 @@ async function startPlay(preview = false) {
   changeScene('play');
   loadError = '';
   stage.replaceChildren(element('p', 'loading-game', '게임을 여는 중이에요…'));
-  playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', demo ? stopPlay : askToEnd));
+  playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', demo ? stopPlay : askToEnd), playFullscreen);
   if (audio?.state !== 'running') playTools.append(button('소리 켜기', (event) => { unlockAudio(); event.currentTarget.remove(); }));
   broadcast();
   if (!audio && window.AudioContext) audio = new AudioContext();
@@ -811,10 +822,14 @@ function renderResults() {
   const actions = element('div', 'actions');
   actions.append(button('한 번 더', openLobby, 'primary'), button('홈으로', goHome));
   const summary = resultsUnavailable ? serverWaiting : `${game.title} · ${game.score.label}`;
-  content.replaceChildren(heading('결과를 확인해요', summary), list, actions);
+  const title = heading('결과를 확인해요', summary);
+  title.classList.add('results-intro');
+  title.querySelector('h1').prepend(pixelIcon('trophy'));
+  content.replaceChildren(title, list, actions);
 }
 
 document.addEventListener('keydown', (event) => {
+  if (fullscreen.handle(event)) return;
   if (event.key === 'Escape') {
     if (event.repeat) {
       event.preventDefault();

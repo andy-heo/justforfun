@@ -78,3 +78,18 @@ export function createPad(ctx) {
 ## Player choices inside a game
 
 The arcade lobby uses `game.roles` and `game.options`. A game with its own setup screen can import `playerMarker` and `rosterGrid` from `../../platform/lobby-ui.js` to reuse the same slot colours and player labels. Pass `playerMarker` an object with `slot`, `name`, and `color`. Pass `rosterGrid(players, roles, { ownId })` your current roster and role definitions. Its optional `ready` and `active` values describe your setup screen and can be supplied on copies of the game players. The helper renders state you provide.
+
+## Pixel HUD and phone controls
+
+Import `../../platform/pixel.css` in your host or pad module. Apply `.pixel-ui` to your own wrapper to use Galmuri and the palette. The shared tokens include `--qa-font`, `--qa-surface`, `--qa-blue`, `--qa-mint`, `--qa-gold`, `--qa-border`, `--qa-panel-shadow`, and `--qa-button-shadow`. Use `.pixel-art` on raster sprites for crisp edges.
+
+```html
+<section class="pixel-ui pixel-panel">
+  <span class="pixel-badge pixel-player" style="--player-color: #f2c14e">P1</span>
+  <progress class="pixel-meter" value="3" max="5" aria-label="남은 에너지"></progress>
+  <button type="button" class="pixel-button" data-tone="primary">다시 하기</button>
+  <p class="pixel-toast" data-tone="warning" role="status">에너지가 얼마 남지 않았어요.</p>
+</section>
+```
+
+The button supports `primary` and `warning` tones. The meter uses native `progress` semantics, and the toast uses the role you supply. Galmuri 11 is bundled locally under the [SIL Open Font License 1.1](../src/public/licenses/galmuri-ofl.md).

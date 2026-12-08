@@ -10,6 +10,7 @@ import { PadInput } from '../shared/input.js';
 import { LatencyWindow } from '../shared/latency.js';
 import { HostLink } from '../shared/link.js';
 import { deviceQuaternion } from '../shared/orientation.js';
+import { fullscreenControls } from '../platform/fullscreen.js';
 import { BUTTON, makeRoomCode } from '../shared/protocol.js';
 import { hostRoom, roomQr } from '../shared/room.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
@@ -27,6 +28,8 @@ const visual = document.querySelector('.lab-visual');
 const waiting = document.querySelector('#lab-waiting');
 const connection = document.querySelector('#lab-status');
 const back = document.querySelector('#arcade-back');
+const fullscreen = fullscreenControls();
+back.after(fullscreen.control('lab-fullscreen'));
 const room = hostRoom();
 const slots = roomSlots(room);
 const visit = makeRoomCode() + makeRoomCode();
@@ -36,6 +39,7 @@ const qr = document.querySelector('#lab-qr');
 qr.href = padHref('/pad/sensors.html', room);
 qr.innerHTML = roomQr(qr.href);
 document.addEventListener('keydown', (event) => {
+  if (fullscreen.handle(event)) return;
   if (event.key === 'Escape') location.assign(back.href);
 });
 

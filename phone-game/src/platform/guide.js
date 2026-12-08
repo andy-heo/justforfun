@@ -12,6 +12,8 @@ const arrows = {
   swipeUp: ['M120 146 V69', 'M111 79l9-10 9 10'],
   swipeDown: ['M120 69 V146', 'M111 136l9 10 9-10']
 };
+const frame = 'M120 8H164V14H182V24H199V40H209V63H216V144H209V168H199V183H182V194H164V199H76V194H58V183H41V168H31V144H24V63H31V40H41V24H58V14H76V8Z';
+const hand = 'M92 111H84V104H76V125H69V116H59V129H63V142H71V154H80V164H99V156H108V133H102V120H92Z';
 
 export function guide(pose, step, progress = 0) {
   const node = element('div', 'cal-guide');
@@ -24,18 +26,18 @@ export function guide(pose, step, progress = 0) {
       : step.kind === 'shake' ? 'shake' : step.direction;
   node.innerHTML = `
     <svg viewBox="0 0 240 207" aria-hidden="true">
-      <circle class="guide-ring-bg" cx="120" cy="103" r="97" />
-      <circle class="guide-ring" cx="120" cy="103" r="97" pathLength="100" transform="rotate(-90 120 103)" />
+      <path class="guide-ring-bg" d="${frame}" />
+      <path class="guide-ring" d="${frame}" pathLength="100" />
       <path class="guide-grid" d="M120 18V189 M35 103H205 M72 55l96 96m0-96-96 96" />
       <g class="guide-target"><circle cx="120" cy="32" r="15"/><circle cx="120" cy="32" r="5"/><path d="M120 12v8m0 24v8m-20-20h8m24 0h8"/></g>
       <g class="guide-device">
         <g class="guide-hands">
-          <path d="M92 109c-7-10-14-8-16-3-2 5 1 11 0 14l-8-11c-7-8-15-1-12 5l12 25c4 9 11 13 15 21l8 9 21-14-11-31z"/>
-          <path d="M148 109c7-10 14-8 16-3 2 5-1 11 0 14l8-11c7-8 15-1 12 5l-12 25c-4 9-11 13-15 21l-8 9-21-14 11-31z"/>
+          <path d="${hand}"/>
+          <path d="${hand}" transform="translate(240 0) scale(-1 1)"/>
         </g>
-        <rect class="guide-frame" x="87" y="42" width="66" height="123" rx="14"/>
-        <rect class="guide-screen" x="92" y="47" width="56" height="113" rx="10"/>
-        <path class="guide-glass" d="M96 70V58q0-7 9-7h30L96 114z"/>
+        <path class="guide-frame" d="M93 42H147V47H153V160H147V165H93V160H87V47H93Z"/>
+        <rect class="guide-screen" x="92" y="49" width="56" height="109"/>
+        <path class="guide-glass" d="M96 55H134V63H126V71H118V79H110V87H102V95H96Z"/>
         <path class="guide-notch" d="M112 52h16m-13 101h10"/>
         <path class="guide-cross" d="M112 103h16m-8-8v16"/>
       </g>

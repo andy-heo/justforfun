@@ -3,6 +3,7 @@ import { encodeState, isRoomCode, isValues, normalizeRoomCode } from '../shared/
 import { holdSide } from '../shared/steering.js';
 import { coverFor, games, importPad, scoreText } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
+import { mascot, pixelIcon } from '../platform/brand.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
@@ -215,7 +216,7 @@ function start() {
   }
   card.append(confirm);
   if (!isSecureContext) card.append(element('p', 'muted', '센서를 쓰려면 HTTPS로 열어 주세요.'));
-  view('start', intro, card);
+  view('start', mascot('pad-mascot'), intro, card);
 }
 
 function connect() {
@@ -316,8 +317,10 @@ function renderHome() {
     card.append(picker);
   }
   const controls = element('div', 'remote');
-  const previous = button('◀', () => send('browse', { direction: -1 }));
-  const next = button('▶', () => send('browse', { direction: 1 }));
+  const previous = button('', () => send('browse', { direction: -1 }));
+  const next = button('', () => send('browse', { direction: 1 }));
+  previous.append(pixelIcon('left'));
+  next.append(pixelIcon('right'));
   previous.setAttribute('aria-label', '이전 게임');
   next.setAttribute('aria-label', '다음 게임');
   controls.append(previous, button('선택', () => { vibrate(16); send('select'); }, 'primary'), next);
@@ -624,7 +627,10 @@ function renderResults() {
     if (scene) setScene(scene, true);
   }, 'primary'));
   else actions.append(button('홈으로', () => send('home')), button('한 번 더', () => send('replay'), 'primary'));
-  view('results', title('내 기록을 확인해요', entry.title), card, actions);
+  const heading = title('내 기록을 확인해요', entry.title);
+  heading.classList.add('pad-result-title');
+  heading.prepend(pixelIcon('trophy'));
+  view('results', heading, card, actions);
 }
 
 if (query.get('g') !== 'lab') {
