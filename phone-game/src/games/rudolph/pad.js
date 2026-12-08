@@ -1,6 +1,7 @@
 import { GestureDetector, gestureSettings } from './gesture.js';
-import { clockText } from './run.js';
+import { STUMBLE_LENGTH, clockText } from './run.js';
 import './rudolph.css';
+import './scene-light.css';
 
 const labels = {
   jump: ['↑', '뛰어요!'],
@@ -22,6 +23,7 @@ export function createPad(ctx) {
       <div class="rd-pad-icon" aria-hidden="true">❄</div>
       <strong class="rd-pad-pose" aria-live="polite">출발을 기다려요</strong>
       <time>00:00.0</time>
+      <span class="rd-pad-speed">26 km/h</span>
     </div>
     <div class="rd-pad-actions">
       <button type="button" data-action="jump"><b>↑</b> 뛰어요</button>
@@ -33,6 +35,7 @@ export function createPad(ctx) {
   panel.querySelector('.rd-pad-head strong').textContent = ctx.player.name;
   const hearts = panel.querySelector('.rd-pad-hearts');
   const clock = panel.querySelector('time');
+  const speed = panel.querySelector('.rd-pad-speed');
   const title = panel.querySelector('.rd-pad-pose');
   const icon = panel.querySelector('.rd-pad-icon');
   const hint = panel.querySelector('.rd-pad-hint');
@@ -122,11 +125,12 @@ export function createPad(ctx) {
     hearts.textContent = '♥'.repeat(event.hearts) + '♡'.repeat(3 - event.hearts);
     hearts.setAttribute('aria-label', `하트 ${event.hearts}개`);
     clock.textContent = clockText(event.time);
+    speed.textContent = event.speed;
     cheer.hidden = !out;
     controls.hidden = out;
     if (event.type === 'hit') {
       ctx.vibrate(105);
-      stumbleUntil = performance.now() + 280;
+      stumbleUntil = performance.now() + STUMBLE_LENGTH * 1000;
       flashUntil = performance.now() + 430;
       show('hit');
     } else if (event.type === 'cheered') {
