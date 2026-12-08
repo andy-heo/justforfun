@@ -1,0 +1,18 @@
+import { CIRCUITS, TEAMS, circuitFor } from './tuning.js';
+
+export default {
+  id: 'grandprix',
+  title: '포뮬러 그랑프리',
+  blurb: '팀과 머신을 골라요. 폰을 핸들처럼 돌려 결승선을 노려요.',
+  players: [1, 4],
+  pose: 'wheel',
+  roles: TEAMS.map(({ id, name }) => ({ id, name, limit: 2 })),
+  options: [
+    { id: 'track', name: '서킷', choices: CIRCUITS.map(({ id, name, profile }) => ({ id, name: `${name} · ${profile}` })), default: CIRCUITS[0].id },
+    { id: 'laps', name: '바퀴 수', choices: [1, 2, 3, 5].map((laps) => ({ id: String(laps), name: `${laps}바퀴` })), default: '2' },
+    { id: 'grid', name: 'AI 참가', choices: [{ id: 'none', name: '없어요' }, { id: 'few', name: '3대' }, { id: 'full', name: '12대까지 채워요' }], default: 'full' }
+  ],
+  calibration: [{ kind: 'hold', seconds: .8 }, { kind: 'turn', direction: 'left' }, { kind: 'turn', direction: 'right' }],
+  score: { label: '최고 랩 타임', unit: 'ms', better: 'lower' },
+  variant: (options) => circuitFor(options?.track).id
+};

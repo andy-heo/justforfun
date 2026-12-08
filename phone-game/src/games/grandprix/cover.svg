@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" role="img" aria-label="서킷을 달리는 파란색 포뮬러 머신">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#12243e"/><stop offset="1" stop-color="#73a2a9"/></linearGradient>
+    <linearGradient id="road" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#526486"/><stop offset="1" stop-color="#101627"/></linearGradient>
+    <linearGradient id="paint" x2=".15" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#7596ff"/><stop offset=".52" stop-color="#3446e6"/><stop offset="1" stop-color="#1823b4"/></linearGradient>
+    <linearGradient id="tire" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#46516a"/><stop offset=".42" stop-color="#232b3d"/><stop offset="1" stop-color="#101523"/></linearGradient>
+    <linearGradient id="steel" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#b8daeb"/><stop offset="1" stop-color="#54637e"/></linearGradient>
+    <g id="wheel">
+      <path fill="url(#tire)" stroke="#0e1525" stroke-width="3" d="M-41-48C-25-55 14-54 35-44C56-34 57 24 39 43C24 57-15 58-37 42C-57 28-56-34-41-48Z"/>
+      <ellipse cx="28" cy="3" rx="21" ry="44" fill="#141a2a" stroke="#5c6884" stroke-width="2"/>
+      <ellipse cx="29" cy="4" rx="14" ry="28" fill="#192539" stroke="#8b9aae" stroke-width="3"/>
+      <path fill="none" stroke="#8b9aae" stroke-width="3" d="M29-23v54M17-9l24 26M17 17 41-9"/>
+      <ellipse cx="29" cy="4" rx="5" ry="9" fill="#94f5ff"/>
+      <path d="M-36-36Q-16-47 13-40" fill="none" stroke="#707c95" opacity=".6" stroke-width="3"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v480H0z"/>
+  <path fill="#b9e8d9" opacity=".28" d="M712 72h248v3H712zm74 10h174v2H786zM59 127h244v2H59z"/>
+  <path fill="#304b63" d="M0 199 115 99l47 28 68-57 101 97 78-31 41 31 61-73 84 85 75-66 103 58 111-95 106 107v130H0Z"/>
+  <path fill="#284151" d="m0 216 129-44 113 19 91-34 88 54 94-23 41 11 96-29 60 23 113-24 135 39v272H0z"/>
+  <path fill="#638079" d="M0 254c184-46 376-19 553-34l407-38v298H0Z"/>
+  <path fill="url(#road)" d="M0 380c130-57 254-107 423-133 120-22 321-36 537-47v280H0Z"/>
+  <path fill="none" stroke="#9cc8c2" stroke-width="3" d="M0 378c145-62 280-111 423-134 136-22 310-36 537-47"/>
+  <path fill="none" stroke="#eef1d9" stroke-width="18" d="M0 427c144-80 269-127 480-161 134-23 285-34 480-50"/>
+  <path fill="none" stroke="#e95553" stroke-width="18" stroke-dasharray="45 34" d="M0 427c144-80 269-127 480-161 134-23 285-34 480-50"/>
+  <path fill="none" stroke="#7694bb" stroke-width="2" opacity=".4" d="M33 467 272 377m-208 96 157-54m535 41 204-32M93 323l131-35m632 23 104-12m-113 30 113-14"/>
+  <path fill="#0a1023" opacity=".77" d="m379 350 207-155 226-7 86 57-184 170-257 31-95-51z"/>
+  <g transform="translate(638 216) scale(.75 .68) rotate(-8)"><use href="#wheel"/></g>
+  <g transform="translate(815 259) scale(.82 .75) rotate(8)"><use href="#wheel"/></g>
+  <path fill="#111a30" d="m677 181 146 39-10 15-140-32zM678 183l-13 47 13 5 17-45zm137 34-15 50 18 7 14-51z"/>
+  <path fill="url(#paint)" stroke="#90b9ff" stroke-width="2" d="m656 153 166 36 33-28-179-32-25 12z"/>
+  <path fill="#1823b4" stroke="#79b6ff" stroke-width="2" d="m651 140 204 21-3 18-203-23z"/>
+  <path fill="#94f5ff" d="m690 146 90 9-6 4-91-9z"/>
+  <path fill="#111a2b" d="m655 145-9 37 15 4 13-41-4-19-12-3zm190 12-11 36 18 4 14-32-2-13-14-4z"/>
+  <path fill="url(#steel)" d="m601 295 10-11 103 67-6 8zm37-43 5-10 82 106-12 4zm-81 37-9-9-103 33 4 11zm14-28-15-9-106 56 3 8z"/>
+  <path fill="#131a2c" stroke="#435170" stroke-width="3" d="m476 326 23-31 115-86 87-11 97 34-9 62-121 87-153 20z"/>
+  <path fill="#2439be" stroke="#8299f9" stroke-width="2" d="m542 262 45-27 43-12-39 40-51 43-59 10 29-34zm90 51 57-74 55-18 38 20-9 29-77 52-57 20z"/>
+  <path fill="#94f5ff" d="m629 312 30-36 22-12-32 39 45-19 30-30 43-17 9 4-45 30-24 32-68 27zM508 289l60-38-9 12-55 37-15 3z"/>
+  <g transform="translate(436 336) scale(.95 .93) rotate(-12)"><use href="#wheel"/></g>
+  <g transform="translate(705 367) scale(1.04 .99) rotate(9)"><use href="#wheel"/></g>
+  <path fill="url(#paint)" stroke="#9eaaff" stroke-width="2" d="m517 356 15-30 74-76 18-40 52-45 36 5 17 16 8 31-29 38-44 29-108 93-36 2z"/>
+  <path fill="#1b2d91" d="m715 176-20 7-24 32 5 27-31 31-106 94 17 10 112-94 42-28 28-37-8-31z"/>
+  <path fill="#94f5ff" d="m532 356 38-40 62-55 3 8-84 82-12 19-12-1zm130-126 17-38 34-20 11 4-28 20-21 34z"/>
+  <path fill="#111827" d="m597 253 18-36 27-17 40 7 11 16-26 33-39 15z"/>
+  <path fill="#183760" stroke="#78d7ee" stroke-width="2" d="M642 209c3-7 10-10 20-9 11 1 16 9 13 17-3 10-14 16-23 14-12-3-14-13-10-22z"/>
+  <path fill="#a8f5ec" d="m642 210 33 6-6 9-26-4z"/>
+  <path fill="none" stroke="#0d1526" stroke-width="10" stroke-linejoin="round" d="m604 252 9-22 14-14 41-15 19 13-14 30-17 11m-33-19-15 28"/>
+  <path fill="none" stroke="#94f5ff" stroke-width="5" stroke-linejoin="round" d="m604 250 11-23 15-13 39-16 20 13-14 30-17 11m-35-19-15 29"/>
+  <path fill="#0f192c" d="m388 373 115-12 36 13 110 24 25 11-12 12-141-15-130-14z"/>
+  <path fill="url(#paint)" stroke="#9babff" stroke-width="2" d="m381 354 140 15 39 6 100 28-5 13-136-24-137-14z"/>
+  <path fill="#94f5ff" d="m391 360 130 15 135 32-2 4-134-26-128-20z"/>
+  <path fill="#202b80" stroke="#779ef8" stroke-width="2" d="m379 345 15 8 1 31-11 10-9-15zm281 43 12 3 4 23-14 15-7-13z"/>
+  <path fill="none" stroke="#baf7ed" stroke-width="2" opacity=".64" d="m50 358 144-58m-92 97 87-38m46 78 93-30m452-241 119-12m-4 222 65-12"/>
+  <path fill="#071220" opacity=".48" d="M0 0h960v34H0zM0 451h960v29H0z"/>
+  <path fill="#94f5ff" d="M49 66h54v4H49z"/>
+  <g fill="#f4fbff" font-family="'Malgun Gothic',sans-serif" font-weight="900" font-size="61" letter-spacing="-6">
+    <text x="46" y="139">포뮬러</text><text x="46" y="204">그랑프리</text>
+  </g>
+</svg>

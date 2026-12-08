@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import game from '../src/games/grandprix/game.js';
+import { angle, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
+import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan } from '../src/games/grandprix/race.js';
+import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
+import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
+
+function atSpeed(track, speed, index = 0, lateral = 0) {
+  const car = createCar(track, index, lateral);
+  car.speed = speed;
+  car.vx = Math.sin(car.heading) * speed;
+  car.vz = Math.cos(car.heading) * speed;
+  return car;
+}
+
+test('the lobby accepts teammates and each circuit keeps its own best-lap board', () => {
+  assert.equal(game.pose, 'wheel');
+  assert.equal(game.score.better, 'lower');
+  assert.equal(TEAMS.find(({ id }) => id === 'quest').color, '#1823b4');
+  assert.equal(game.roles.length, 6);
+  assert.ok(game.roles.every(({ limit }) => limit === 2));
+  assert.deepEqual(CIRCUITS.map(({ id }) => game.variant({ track: id })), CIRCUITS.map(({ id }) => id));
+  assert.equal(aiCount('none', 1), 0);
+  assert.equal(aiCount('few', 2), 3);
+  assert.equal(aiCount('full', 4), 8);
+});
+
+test('the circuits close smoothly and support an unambiguous 12-car grid', () => {
+  for (const circuit of CIRCUITS) {
+    const track = createTrack(circuit.points);
+    assert.ok(track.length > 850);
+    assert.ok(Math.abs(angle(track.heading(0) - track.heading(track.size - 1))) < .08);
+    for (let i = 0; i < track.size; i++) {
+      const next = (i + 1) % track.size;
+      const curvature = Math.abs(angle(track.heading(next) - track.heading(i))) / track.spacing;
+      assert.ok(curvature * TUNE.wallOffset < .88, `${circuit.id}: 안쪽 벽이 접히지 않아요`);
+      for (let j = i + 40; j < Math.min(track.size, track.size - 39 + i); j++) {
+        assert.ok(Math.hypot(track.x[i] - track.x[j], track.z[i] - track.z[j]) > 2 * TUNE.wallOffset);
+      }
+    }
+    const locations = Array.from({ length: 12 }, (_, i) => gridPosition(track, i));
+    for (const [i, { index, lateral }] of locations.entries()) {
+      const point = track.point(index, lateral);
+      const here = track.locate(...point);
+      assert.equal(here.index, index);
+      assert.ok(Math.abs(here.lateral - lateral) < .02);
+      for (const other of locations.slice(i + 1)) {
+        const [x, z] = track.point(other.index, other.lateral);
+        assert.ok(Math.hypot(x - point[0], z - point[1]) > 6);
+      }
+    }
+  }
+});
+
+test('the phone wheel uses a calibrated center and keeps the same sign on either side', () => {
+  const samples = [6, -29, 34].map((beta) => ({ orientation: [0, beta, -90] }));
+  const profile = wheelProfile(samples);
+  assert.equal(wheelSteering([180, 7, -90], profile), 0);
+  assert.ok(wheelSteering([0, -31, -90], profile) < -.7);
+  assert.ok(wheelSteering([0, 30, -90], profile) > .6);
+  assert.equal(wheelSteering([0, 0, 0], profile), 0);
+  const opposite = wheelProfile(samples.map(({ orientation: [, beta] }) => ({ orientation: [0, -beta, 90] })));
+  assert.ok(Math.abs(wheelSteering([0, 30, -90], profile) - wheelSteering([0, -30, 90], opposite)) < .001);
+});
+
+test('machine differences affect speed, launch and downforce', () => {
+  const [arrow, wing, spark] = MACHINES;
+  assert.ok(arrow.speed > spark.speed && spark.speed > wing.speed);
+  assert.ok(wing.engine < spark.engine);
+  assert.ok(gripAt(wing, 65) > gripAt(wing, 30) * 1.8);
+  assert.ok(gripAt(wing, 50) > gripAt(arrow, 50));
+  const track = createTrack();
+  const launches = MACHINES.map((machine) => {
+    const car = createCar(track, 0);
+    for (let i = 0; i < 90; i++) stepCar(car, { gas: 1, brake: 0, steer: 0 }, machine, 'road', TUNE.step);
+    return car.speed;
+  });
+  assert.ok(launches[2] > launches[1] && launches[1] > launches[0]);
+});
+
+test('braking dives the nose, kerbs remain driveable, and grass cuts grip and speed', () => {
+  const track = createTrack();
+  const machine = MACHINES[1];
+  const braked = atSpeed(track, 56);
+  const road = atSpeed(track, 56);
+  const kerb = atSpeed(track, 56);
+  const grass = atSpeed(track, 56);
+  for (let i = 0; i < 36; i++) {
+    stepCar(braked, { gas: 0, brake: 1, steer: 0 }, machine, 'road', TUNE.step);
+    stepCar(road, { gas: 0, brake: 0, steer: .7 }, machine, 'road', TUNE.step);
+    stepCar(kerb, { gas: 0, brake: 0, steer: .7 }, machine, surface(TUNE.roadHalf + .5), TUNE.step);
+    stepCar(grass, { gas: 0, brake: 0, steer: .7 }, machine, surface(TUNE.wallOffset - 1), TUNE.step);
+  }
+  assert.ok(braked.speed < 44 && braked.pitch > .03);
+  assert.ok(Math.abs(road.roll) > .01);
+  assert.ok(road.speed - kerb.speed < 1);
+  assert.ok(grass.speed < road.speed - 9);
+  assert.ok(Math.abs(grass.slip) > Math.abs(road.slip));
+  for (let i = 0; i < 180; i++) stepCar(road, { gas: 0, brake: 0, steer: 0 }, machine, 'road', TUNE.step);
+  assert.ok(Math.abs(road.slip) < .1);
+});
+
+test('contact corrects overlap and redirects velocity', () => {
+  const track = createTrack();
+  const car = createCar(track, 0, TUNE.wallOffset);
+  car.vx = -track.tz[0] * 23;
+  car.vz = track.tx[0] * 23;
+  assert.ok(hitWall(car, track, track.locate(car.x, car.z, 0), TUNE.step) > 20);
+  assert.ok(track.locate(car.x, car.z, 0).lateral < TUNE.wallOffset - 1);
+  assert.ok(Math.hypot(car.vx, car.vz) < 6);
+  const front = atSpeed(track, 15);
+  const back = { ...atSpeed(track, 10), x: front.x + track.tx[0] * 3, z: front.z + track.tz[0] * 3 };
+  assert.ok(hitCar(front, back) > 2);
+  assert.ok(Math.hypot(front.x - back.x, front.z - back.z) >= TUNE.bodyLength * 2 - 1e-6);
+});
+
+test('lap counting rejects repeated start-line crossings and separates race position from score', () => {
+  const timer = new LapTimer(100, 95);
+  timer.update(1, 1);
+  for (let i = 0; i < 5; i++) {
+    timer.update(99, 2 + i);
+    assert.equal(timer.update(1, 2.5 + i), null);
+  }
+  for (const i of [20, 40, 60, 80, 99]) timer.update(i, 12);
+  assert.ok(Math.abs(timer.update(.5, 32.568) - 31.568) < 1e-9);
+  const a = { grid: 0, timer, finishPlace: 3, scorable: true };
+  const b = { grid: 1, timer: { distance: 100, best: 38 }, finishPlace: 1, scorable: true };
+  const c = { grid: 2, timer: { distance: 80, best: null }, finishPlace: null, scorable: true };
+  const d = { grid: 3, timer: { distance: 100, best: 34 }, finishPlace: 2, scorable: false };
+  assert.deepEqual(raceOrder([a, b, c, d]), [b, d, a, c]);
+  assert.deepEqual([a, b, c, d].map(scoreFor), [31568, 38000, null, null]);
+  assert.equal(raceComplete([a, b], 32, 30, 1), true);
+  assert.equal(raceComplete([a, c], 55, 30, 1), false);
+  assert.equal(raceComplete([a, c], 60, 30, 1), true);
+  assert.equal(raceComplete([c], 100, null, 1), true);
+});
+
+test('every machine races a full timed lap on every circuit without hitting a wall', () => {
+  for (const circuit of CIRCUITS) {
+    const track = createTrack(circuit.points);
+    for (const machine of MACHINES) {
+      const { index, lateral } = gridPosition(track, 0);
+      const car = createCar(track, index, lateral);
+      const timer = new LapTimer(track.size, index);
+      const entry = { car, index, lateral, gridLateral: lateral, line: 0, pace: .97, machine, targets: speedPlan(track, machine) };
+      for (let i = 0; i < 65 / TUNE.step && !timer.laps; i++) {
+        stepCar(car, aiControls(track, entry, [entry], i * TUNE.step), machine, surface(entry.lateral), TUNE.step);
+        const here = track.locate(car.x, car.z, entry.index);
+        assert.ok(Math.abs(here.lateral) < TUNE.wallOffset - TUNE.bodyLength);
+        entry.index = here.index;
+        entry.lateral = here.lateral;
+        timer.update(here.progress, i * TUNE.step);
+      }
+      assert.equal(timer.laps, 1, `${circuit.id} / ${machine.id}`);
+      assert.ok(timer.best > 18 && timer.best < 55);
+    }
+  }
+});
