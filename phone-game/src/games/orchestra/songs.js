@@ -26,16 +26,18 @@ export const SONGS = [
   {
     id: 'joy-to-the-world',
     title: '기쁘다 구주 오셨네',
-    bpm: 100,
+    bpm: 116,
     beats: 4,
     melody: [
-      'C5/1 B4/1.5 A4/.5 G4/1 | F4/1.5 E4/.5 D4/1 C4/1 |',
-      'G4/1.5 A4/.5 A4/1.5 B4/.5 | C5/2 C5/2 |',
-      'C5/1 C5/1 B4/1.5 A4/.5 | A4/1.5 G4/.5 G4/1.5 F4/.5 |',
-      'C5/1 C5/1 B4/1.5 A4/.5 | A4/1.5 G4/.5 G4/1.5 F4/.5 |',
-      'E4/1 E4/1 E4/1 E4/.5 F4/.5 | G4/1.5 F4/.5 E4/.5 D4/.5 C4/1 | G4/1.5 F4/.5 E4/1 D4/1 | C4/4 |'
+      'C5/2 B4/1.5 A4/.5 | G4/3 F4/1 | E4/2 D4/2 | C4/3 G4/1 |',
+      'A4/3 A4/1 | B4/3 B4/1 | C5/3 C5/1 |',
+      'C5/1 B4/1 A4/1 G4/1 | G4/1.5 F4/.5 E4/1 C5/1 |',
+      'C5/1 B4/1 A4/1 G4/1 | G4/1.5 F4/.5 E4/1 E4/1 |',
+      'E4/1 E4/1 E4/1 E4/.5 F4/.5 | G4/3 F4/.5 E4/.5 |',
+      'D4/1 D4/1 D4/1 D4/.5 E4/.5 | F4/3 E4/.5 D4/.5 |',
+      'C4/1 C5/2 A4/1 | G4/1.5 F4/.5 E4/1 F4/1 | E4/2 D4/2 | C4/4 |'
     ].join(' '),
-    chords: 'C C G G C F C F C G G C'.split(/[ ]+/),
+    chords: 'C G C C F G C F C F C C C G G7 C C C C'.split(/[ ]+/),
     repeat: 2,
     lift: [0, 0],
     drums: 'rock',
@@ -51,10 +53,11 @@ export const SONGS = [
       const a = 'G4/1.5 F4/.5 E4/1 D4/1 | C4/1 D4/1 E4/1 C4/1 |';
       const b = 'D4/.5 E4/.5 F4/.5 D4/.5 E4/1.5 D4/.5 | C4/1 B3/1 C4/2 |';
       const c = 'D4/1.5 E4/.5 F4/1 D4/1 | E4/1.5 F4/.5 G4/1 D4/1 |';
-      const d = 'E4/.5 F4/.5 G4/1 E4/.5 F4/.5 G4/1 | E4/.5 D4/.5 C4/1 D4/1 G3/1 |';
-      return [a, b, a, b, c, d, a, b].join(' ');
+      const d = 'E4/.5 F#4/.5 G4/1 A4/.5 B4/.5 C5/1 | B4/1 A4/1 G4/2 |';
+      const e = 'A4/.5 A4/.5 A4/.5 A4/.5 G4/1.5 F4/.5 | E4/1 D4/1 C4/2 |';
+      return [a, b, a, b, c, d, a, e].join(' ');
     })(),
-    chords: 'C C G C  C C G C  G C  C G  C C G C'.split(/[ ]+/),
+    chords: 'C C G C C C G C G7 C Am G C C F C'.split(/[ ]+/),
     repeat: 2,
     lift: [0, 0],
     drums: 'rock',
@@ -71,7 +74,7 @@ export const SONGS = [
       'G4/1 G4/.5 A4/.5 G4/.5 F#4/.5 | E4/1 E4/1 E4/1 | A4/1 A4/.5 B4/.5 A4/.5 G4/.5 | F#4/1 D4/1 D4/1 |',
       'B4/1 B4/.5 C5/.5 B4/.5 A4/.5 | G4/1 E4/1 D4/.5 D4/.5 | E4/1 A4/1 F#4/1 | G4/3 |'
     ].join(' '),
-    chords: 'D G C D D G C D G'.split(/[ ]+/),
+    chords: 'D G C D D G C A7 G'.split(/[ ]+/),
     repeat: 4,
     lift: [0, 0, 2, 2],
     drums: 'waltz',
