@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" role="img" aria-label="타워 브리치 옥상과 방어 드론">
+  <defs>
+    <linearGradient id="sky" x2=".11" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#101e36"/><stop offset=".64" stop-color="#416a87"/><stop offset="1" stop-color="#a6898f"/>
+    </linearGradient>
+    <linearGradient id="roof" x2=".3" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#527386"/><stop offset="1" stop-color="#101e30"/>
+    </linearGradient>
+    <linearGradient id="hull" x2=".3" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#b4ded6"/><stop offset="1" stop-color="#527086"/>
+    </linearGradient>
+    <pattern id="windows" width="19" height="18" patternUnits="userSpaceOnUse">
+      <path fill="#81adb8" opacity=".55" d="M3 5h11v2H3z"/>
+    </pattern>
+    <pattern id="stripe" width="14" height="14" patternTransform="rotate(40)" patternUnits="userSpaceOnUse">
+      <path fill="#ffc585" d="M0 0h5v14H0z"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v480H0z"/>
+  <circle fill="#ffd2a1" cx="771" cy="128" r="67"/>
+  <path stroke="#edc0ac" stroke-width="2" opacity=".38" d="M661 138h220m-233 16h222m-186 12h211"/>
+  <path fill="#567b91" d="M0 224h34v-32h35v43h42v-17h46v-32h32v25h61v-24h61v36h50v-16h67v53h73v-20h61v-49h56v39h38v-12h42v51h43v-22h42v-53h23v-42h16v42h25v52h35v-21h51v-35h48v240H0z"/>
+  <path fill="#344f6b" d="M0 260h62v-14h25v-71h59v13h19v77h41v-50h76v10h16v74h37v-27h75v40h39v-21h45v-58h45v-17h20v17h6v66h66v-39h24v-31h34v44h83v-43h87v14h66v-64h35v302H0z"/>
+  <path fill="url(#windows)" d="M87 189h78v111H87zm119 44h92v75h-92zm288 12h71v60h-71zm324 1h87v89h-87z"/>
+  <path fill="#15263b" d="m0 333 164-62 55 2-127 91v116H0zm960-40-129-44-66 6 132 105v120h63z"/>
+  <path fill="#95b2b9" d="m0 331 166-66 53 4-7 15-54-4L0 352zm960-48-127-41-70 7 6 19 60-4 131 39z"/>
+  <path fill="url(#roof)" d="m168 280 661-16 131 103v113H0v-82z"/>
+  <path fill="#b2bec0" opacity=".7" d="m373 280 6-.2-187 200h-20zm189-3 6-.1L783 480h-20zm-392 39 638-24 6 5-653 25zm-72 53 778-31 7 6-794 32z"/>
+  <path fill="#c88d67" d="M0 429l169-74 18 2-187 89zm960-44-145-63-21 2 166 82z"/>
+  <ellipse cx="511" cy="365" rx="235" ry="46" fill="#101e32" opacity=".75"/>
+  <ellipse cx="511" cy="359" rx="235" ry="46" fill="none" stroke="#79baad" stroke-width="4" stroke-dasharray="18 8"/>
+  <path fill="#9fc6bd" opacity=".31" d="m336 350 334-4 28 30-397 9z"/>
+  <g stroke="#102335" stroke-width="6" stroke-linejoin="round">
+    <path fill="#2b495f" d="m261 215 118-36 62 20 147-24 133 19 45 22-12 42-121 28-126 41-137-29-99-22z"/>
+    <path fill="#7192a3" d="m247 221 117-42 84 20-39 51-130 32-42-17zm342-39 104-7 69 29 14 26-47 27-121-18z"/>
+    <path fill="#182f45" d="m238 242 116-20 37 23-54 34-63 9-37-19zm388-8 44-24 92 1 17 20-43 38-88-4z"/>
+    <path fill="#76eecc" d="m261 255 85-17 14 9-32 14-66 12zm388-15 27-10 80-4-26 21-72 4z"/>
+    <path fill="url(#hull)" d="m360 197 66-70 142-22 84 52 27 77-77 60-117 30-95-53z"/>
+    <path fill="#365769" d="m360 197 112 17 180-57 27 77-77 60-117 30-95-53z"/>
+    <path fill="#163149" d="m466 209 122-40 68 15 4 55-67 41-106 14-41-45z"/>
+    <path fill="#f5a874" d="m401 175 32-36 48-7-28 47zm178-55 49 30-38 12-46-24z"/>
+    <path fill="#9cffe2" d="m509 225 49-21 49 2 13 28-39 31-49 3-34-21z"/>
+    <path fill="#e7fff0" d="m530 231 47-20 22 5 5 15-35 22-38-4z"/>
+  </g>
+  <g fill="none" stroke="#acfde3" stroke-width="3">
+    <path d="M484 210v-15h19m109-2h16v14m-126 51v18h18m91-9h19v-15"/>
+    <circle cx="560" cy="236" r="72" opacity=".62" stroke-dasharray="12 8"/>
+    <path opacity=".57" d="M212 219h-50m13 17h-62m682-34h61m-47 13h34M304 310h-57m433-17h94"/>
+  </g>
+  <path fill="#0b1c2c" stroke="#6fdcbf" stroke-width="2" d="M0 31h281l25 24v82H0z"/>
+  <path fill="url(#stripe)" d="M0 137h177v8H0z"/>
+  <text x="38" y="79" fill="#8cf1d0" font-family="system-ui, Malgun Gothic, sans-serif" font-size="16" font-weight="700" letter-spacing="4">옥상 구조 작전</text>
+  <text x="36" y="116" fill="#f0fff8" font-family="system-ui, Malgun Gothic, sans-serif" font-size="39" font-weight="900">타워 브리치</text>
+  <path fill="none" stroke="#a2e8d9" opacity=".64" stroke-width="3" d="M28 399v53h71m763 0h70v-53m0-316V29h-70"/>
+</svg>
