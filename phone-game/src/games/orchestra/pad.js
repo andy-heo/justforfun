@@ -5,21 +5,16 @@ import { buildChart } from './chart.js';
 import { ClockEstimator, estimateLatency } from './clock.js';
 import { PartJudge, Score, windowsFor } from './judge.js';
 import { difficultyById } from './songs.js';
-import { drawIcon, LANE_COLORS } from './stage.js';
+import { drawIcon } from './stage.js';
+import { createPadArt } from './pad-art.js';
 import { StrumDetector } from './strum.js';
 import './orchestra.css';
 
 const FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif";
-const DRUM = [
-  { voice: 'hat', name: '하이햇', color: '#ffe08a' },
-  { voice: 'snare', name: '스네어', color: '#ff9d7a' },
-  { voice: 'kick', name: '킥', color: '#8fb8ff' },
-  { voice: 'tom', name: '탐', color: '#c9a0ff' }
-];
 const GUIDE = {
   piano: ['떨어지는 음표가 선에 닿을 때', '그 줄을 톡 눌러요', '긴 음표는 끝까지 꾹 눌러요'],
-  drum: ['링이 패드에 닿을 때 톡 눌러요', '패드 네 개는 소리가 서로 달라요'],
-  guitar: ['화살표가 선에 닿을 때', '화면을 위·아래로 쓸어요'],
+  drum: ['고리가 악기에 닿을 때 눌러요', '하이햇, 스네어, 킥, 탐을 연주해요'],
+  guitar: ['기호가 줄에 닿을 때', '화면을 위·아래로 쓸어요'],
   bell: ['박자에 맞춰 폰을 흔들어요', '흔들기 어려우면 종을 눌러도 돼요']
 };
 const NAMES = { piano: '피아노', drum: '드럼', guitar: '기타', bell: '종' };
@@ -29,16 +24,6 @@ const rgba = (hex, alpha) => {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${alpha})`;
 };
-
-function roundRect(g, x, y, w, h, r) {
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + w, y, x + w, y + h, r);
-  g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r);
-  g.arcTo(x, y, x + w, y, r);
-  g.closePath();
-}
 
 // 이벤트가 만들어진 시각(초). 어떤 브라우저는 에포크 시각을 줘서 걸러내요.
 function eventTime(event) {
@@ -78,6 +63,7 @@ export function createPad(ctx) {
   let phase = 'wait';
   let setup = null;
   let chart = null;
+  let drawInstrument = null;
   let part = [];
   let judge = null;
   let difficulty = difficultyById('normal');
@@ -94,6 +80,7 @@ export function createPad(ctx) {
   let sub = false;
   let flashes = [];
   let ripple = null;
+  let bellSwing = -Infinity;
   const holds = new Map();
   let lastShakes = ctx.sensors.shakes;
   let tickIndex = 0;
@@ -119,6 +106,7 @@ export function createPad(ctx) {
       chart = buildChart(message.song, message.difficulty);
       difficulty = chart.difficulty;
       part = chart.parts[inst];
+      drawInstrument = createPadArt(chart, inst);
       judge = new PartJudge(part, windowsFor(difficulty, inst));
       tickIndex = 0;
     }
@@ -255,6 +243,7 @@ export function createPad(ctx) {
       strum.down(y);
       pointers.set(event.pointerId, { y });
     } else if (inst === 'bell') {
+      bellSwing = now();
       if (phase === 'tune' && tune && !tune.done) {
         tune.pressed.push(hostTime(time));
         flashes.push({ lane: 0, at: now(), grade: 'tune' });
@@ -297,6 +286,7 @@ export function createPad(ctx) {
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
   function actBell(time, shaken) {
+    bellSwing = now();
     if (phase === 'tune' && tune) {
       if (!tune.done) {
         if (shaken) tune.shakes.push(hostTime(time));
@@ -371,9 +361,10 @@ export function createPad(ctx) {
   }
 
   function background() {
-    const sky = g.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#0d1633');
-    sky.addColorStop(1, '#0a1226');
+    const sky = g.createRadialGradient(W * .43, H * .4, 0, W * .43, H * .4, H * .69);
+    sky.addColorStop(0, '#583643');
+    sky.addColorStop(.47, '#301f31');
+    sky.addColorStop(1, '#170f1d');
     g.fillStyle = sky;
     g.fillRect(0, 0, W, H);
   }
@@ -403,185 +394,6 @@ export function createPad(ctx) {
       text(label, W / 2, H * .38 - k * 26, 34 - k * 6, pop.grade === 'perfect' ? '#ffe08a' : pop.grade === 'good' ? '#7cf5c4' : '#ff7b7b', 900);
       g.globalAlpha = 1;
     }
-  }
-
-  function noteVisual(note, tv, look) {
-    const f = (note.t - tv) / look;
-    if (f > 1.02 || f < -.25) return null;
-    const state = judge.state[note.i];
-    if (note.auto || state === 1 || state === 3 || state === 4) return null;
-    return { f, missed: state === 2 };
-  }
-
-  function drawPiano(tv) {
-    const top = hudHeight();
-    const keyH = Math.min(120, H * .18);
-    const line = H - keyH - 6;
-    const laneW = W / 4;
-    const span = line - top;
-    for (let l = 0; l < 4; l++) {
-      g.fillStyle = rgba(LANE_COLORS[l], l % 2 ? .05 : .09);
-      g.fillRect(l * laneW, top, laneW, H - top);
-      g.fillStyle = 'rgba(255,255,255,.05)';
-      g.fillRect(l * laneW, top, 1, H - top);
-    }
-    for (const note of part) {
-      const hold = holds.get(note.i);
-      const v = hold ? { f: 0, missed: false } : noteVisual(note, tv, difficulty.look);
-      if (!v) continue;
-      const x = note.lane * laneW + 5;
-      const w = laneW - 10;
-      const y = line - v.f * span;
-      const full = note.hold ? note.dur / difficulty.look * span : 0;
-      const length = hold ? Math.max(0, (hold.end - tv) / difficulty.look * span) : full;
-      g.globalAlpha = v.missed ? .25 : 1;
-      if (note.hold && length > 0) {
-        g.fillStyle = rgba(v.missed ? '#8892aa' : LANE_COLORS[note.lane], hold ? .7 : .38);
-        roundRect(g, x + 10, y - length, w - 20, length, 12);
-        g.fill();
-      }
-      if (!hold) {
-        g.shadowColor = LANE_COLORS[note.lane];
-        g.shadowBlur = v.missed ? 0 : 14;
-        g.fillStyle = v.missed ? '#8892aa' : LANE_COLORS[note.lane];
-        roundRect(g, x, y - 26, w, 30, 12);
-        g.fill();
-        g.shadowBlur = 0;
-        g.fillStyle = 'rgba(255,255,255,.5)';
-        roundRect(g, x + 6, y - 23, w - 12, 7, 3);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-    }
-    g.fillStyle = 'rgba(255,255,255,.8)';
-    g.fillRect(0, line, W, 3);
-    for (let l = 0; l < 4; l++) {
-      const down = [...pointers.values()].some((p) => p.lane === l);
-      const flash = flashes.findLast?.((item) => item.lane === l);
-      const glow = flash ? clamp(1 - (now() - flash.at) / .28) : 0;
-      g.fillStyle = rgba(LANE_COLORS[l], .2 + (down ? .45 : 0) + glow * .4);
-      roundRect(g, l * laneW + 4, line + 10, laneW - 8, keyH - 8, 14);
-      g.fill();
-      if (glow > 0) {
-        const beam = g.createLinearGradient(0, line, 0, line - 180);
-        beam.addColorStop(0, rgba(LANE_COLORS[l], .5 * glow));
-        beam.addColorStop(1, rgba(LANE_COLORS[l], 0));
-        g.fillStyle = beam;
-        g.fillRect(l * laneW + 4, line - 180, laneW - 8, 180);
-      }
-    }
-  }
-
-  function padCenters() {
-    const top = hudHeight() + 6;
-    const cellW = W / 2;
-    const cellH = (H - top) / 2;
-    const radius = Math.min(cellW, cellH) * .31;
-    return DRUM.map((_, i) => ({ x: cellW * (i % 2 + .5), y: top + cellH * (Math.floor(i / 2) + .5), r: radius }));
-  }
-
-  function drawDrum(tv) {
-    const centers = padCenters();
-    const look = 1.25;
-    DRUM.forEach((pad, i) => {
-      const c = centers[i];
-      const flash = flashes.findLast?.((item) => item.lane === i);
-      const glow = flash ? clamp(1 - (now() - flash.at) / .25) : 0;
-      g.fillStyle = rgba(pad.color, .14 + glow * .5);
-      g.beginPath(); g.arc(c.x, c.y, c.r, 0, 7); g.fill();
-      g.strokeStyle = pad.color;
-      g.lineWidth = 6;
-      g.beginPath(); g.arc(c.x, c.y, c.r, 0, 7); g.stroke();
-      text(pad.name, c.x, c.y, Math.max(15, c.r * .26), '#f2f5ff', 800);
-    });
-    for (const note of part) {
-      if (note.lane < 0) continue;
-      const state = judge.state[note.i];
-      if (note.auto || state === 1 || state === 3 || state === 4) continue;
-      const f = (note.t - tv) / look;
-      if (f > 1 || f < -.2) continue;
-      const c = centers[note.lane];
-      const radius = c.r * (1 + Math.max(0, f) * 1.45);
-      g.globalAlpha = state === 2 ? .25 : clamp(1.25 - f * .55);
-      g.strokeStyle = state === 2 ? '#8892aa' : DRUM[note.lane].color;
-      g.lineWidth = 9;
-      g.beginPath(); g.arc(c.x, c.y, radius, 0, 7); g.stroke();
-      g.globalAlpha = 1;
-    }
-  }
-
-  function drawGuitar(tv) {
-    const top = hudHeight();
-    const line = H * .74;
-    const span = line - top;
-    const wobble = swing ? clamp(1 - (now() - swing.at) / .5) : 0;
-    for (let s = 0; s < 6; s++) {
-      const x = W * (s + 1) / 7;
-      g.strokeStyle = `rgba(240,228,196,${.4 + s * .07})`;
-      g.lineWidth = 1.5 + (6 - s) * .6;
-      g.beginPath();
-      for (let y = top; y <= H; y += 8) {
-        const offset = Math.sin(y * .08 + now() * 45) * 8 * wobble * Math.sin((y - top) / (H - top) * Math.PI);
-        if (y === top) g.moveTo(x + offset, y);
-        else g.lineTo(x + offset, y);
-      }
-      g.stroke();
-    }
-    for (const note of part) {
-      const v = noteVisual(note, tv, difficulty.look);
-      if (!v) continue;
-      const y = line - v.f * span;
-      const down = note.dir === 'D';
-      const fill = v.missed ? '#8892aa' : down ? '#ffd166' : '#8fe3ff';
-      g.globalAlpha = v.missed ? .25 : 1;
-      g.shadowColor = fill;
-      g.shadowBlur = v.missed ? 0 : 16;
-      g.fillStyle = fill;
-      roundRect(g, 14, y - 20, W - 28, 40, 20);
-      g.fill();
-      g.shadowBlur = 0;
-      text(down ? '↓  아래로' : '↑  위로', W / 2, y + 1, 22, '#10182e', 900);
-      g.globalAlpha = 1;
-    }
-    g.fillStyle = 'rgba(255,255,255,.85)';
-    g.fillRect(0, line + 24, W, 3);
-    const trail = [...pointers.values()][0];
-    if (trail) {
-      g.fillStyle = rgba(color, .3);
-      g.fillRect(0, line - 4, W, 8);
-    }
-  }
-
-  function drawBell(tv) {
-    const top = hudHeight();
-    const cx = W / 2;
-    const line = H * .66;
-    const span = line - top - 20;
-    const shaken = flashes.at(-1);
-    const swingAmount = shaken ? Math.sin((now() - shaken.at) * 28) * .4 * clamp(1 - (now() - shaken.at) / .6) : 0;
-    for (const note of part) {
-      const v = noteVisual(note, tv, difficulty.look);
-      if (!v || v.f < -.05) continue;
-      const y = line - v.f * span;
-      const r = 40;
-      g.globalAlpha = v.missed ? .25 : clamp(1.4 - v.f * .35);
-      g.strokeStyle = v.missed ? '#8892aa' : '#ffe08a';
-      g.lineWidth = 9;
-      g.shadowColor = '#ffe08a';
-      g.shadowBlur = v.missed ? 0 : 18;
-      g.beginPath(); g.arc(cx, y, r, 0, 7); g.stroke();
-      g.shadowBlur = 0;
-      g.fillStyle = rgba('#ffe08a', v.missed ? .05 : .18);
-      g.beginPath(); g.arc(cx, y, r - 4, 0, 7); g.fill();
-      g.globalAlpha = 1;
-    }
-    g.save();
-    g.translate(cx, line + 4);
-    g.rotate(swingAmount);
-    drawIcon(g, 'bell', 0, 70, Math.min(W * .5, 220), '#f2c14e');
-    g.restore();
-    text(mode === 'shake' ? '폰을 흔들어요' : '종을 눌러요', cx, H - 34, 22, '#f7f9ff', 800);
-    text(mode === 'shake' ? '고리가 종에 닿을 때 한 번!' : '고리가 종에 닿을 때 톡!', cx, H - 10, 14, '#aab6d6', 600);
   }
 
   function drawGuide() {
@@ -654,10 +466,10 @@ export function createPad(ctx) {
     g.beginPath();
     g.rect(0, hudHeight(), W, H - hudHeight());
     g.clip();
-    if (inst === 'piano') drawPiano(tv);
-    if (inst === 'drum') drawDrum(tv);
-    if (inst === 'guitar') drawGuitar(tv);
-    if (inst === 'bell') drawBell(tv);
+    drawInstrument(g, {
+      w: W, h: H, hud: hudHeight(), t: tv, time: now(), judge, flashes, ripple,
+      holds, pointers, swing, color, mode, bellSwing
+    });
     g.restore();
     hud();
     if (tv < 0) drawCount(tv + latency);

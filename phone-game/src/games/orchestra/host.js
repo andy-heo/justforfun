@@ -35,7 +35,7 @@ export function createGame(ctx) {
   Object.assign(canvas.style, { position: 'absolute', inset: '0', display: 'block' });
   ctx.stage.style.position = 'relative';
   ctx.stage.append(canvas);
-  const stage = createStage(canvas);
+  const stage = createStage(canvas, chart);
   const resize = () => stage.resize(ctx.stage.clientWidth || innerWidth, ctx.stage.clientHeight || innerHeight);
   addEventListener('resize', resize);
   resize();
