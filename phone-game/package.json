@@ -1,0 +1,21 @@
+{
+  "name": "phone-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "preview": "vite build && wrangler dev",
+    "deploy": "vite build && wrangler deploy",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.0",
+    "wrangler": "4.171.1"
+  }
+}

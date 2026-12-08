@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0e1118">
+    <meta name="description" content="폰 센서 값과 지연을 확인하는 시험 화면">
+    <title>센서 시험 | 폰 컨트롤러</title>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="폰의 기울기를 따라 움직이는 3D 모델"></canvas>
+    <section id="pads" class="pads" aria-label="연결된 폰" aria-live="polite"></section>
+
+    <template id="pad-card">
+      <article class="card">
+        <header>
+          <h2 data-field="name"></h2>
+          <span class="badge" data-field="path"></span>
+        </header>
+        <dl>
+          <div class="main"><dt>지연</dt><dd data-field="latency">측정 중</dd></div>
+          <div data-row="relay" hidden><dt>중계 서버로 보낼 때</dt><dd data-field="relay"></dd></div>
+          <div><dt>수신</dt><dd data-field="rate"></dd></div>
+          <div><dt>기울기</dt><dd data-field="tilt"></dd></div>
+          <div><dt>가속도</dt><dd data-field="accel"></dd></div>
+        </dl>
+      </article>
+    </template>
+
+    <script type="module" src="./lab.js"></script>
+  </body>
+</html>

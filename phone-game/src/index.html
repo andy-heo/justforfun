@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0e1118">
+    <meta name="description" content="폰을 핸들처럼 돌려서 달리는 운전 게임">
+    <title>폰 핸들 서킷</title>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="운전 게임 화면"></canvas>
+    <div id="huds" class="huds"></div>
+    <p id="hint" class="hint">폰을 <b>가로로</b> 잡고 핸들처럼 돌리면 방향이 바뀌어요. 오른손은 가속, 왼손은 브레이크예요.</p>
+
+    <template id="hud">
+      <section class="hud">
+        <p class="clock" data-field="time"></p>
+        <p class="flash" data-field="flash" hidden></p>
+        <dl class="laps">
+          <div><dt>바퀴</dt><dd data-field="laps">0</dd></div>
+          <div><dt>직전</dt><dd data-field="last">–</dd></div>
+          <div><dt>최고</dt><dd data-field="best">–</dd></div>
+        </dl>
+        <p class="who">
+          <strong data-field="name"></strong>
+          <span class="badge" data-field="path"></span>
+          <span data-field="latency"></span>
+        </p>
+        <p class="speed"><strong data-field="speed">0</strong> km/h</p>
+      </section>
+    </template>
+
+    <script type="module" src="./drive/main.js"></script>
+  </body>
+</html>

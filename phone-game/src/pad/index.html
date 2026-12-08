@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0e1118">
+    <title>폰 컨트롤러</title>
+  </head>
+  <body>
+    <main id="setup" class="setup">
+      <h1>폰 컨트롤러</h1>
+      <p id="room-line" class="room-line">방 <strong id="room"></strong></p>
+      <label id="room-entry" class="room-entry" hidden>
+        컴퓨터 화면의 방 코드
+        <input id="room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="4" placeholder="ABCD">
+      </label>
+      <button id="start" class="start" type="button">시작하기</button>
+      <p class="hint">센서를 써도 되는지 물어보면 <b>허용</b>을 눌러 주세요.</p>
+      <p class="hint" data-for="drive" hidden>시작한 뒤 폰을 <b>가로로</b> 잡고 핸들처럼 돌려요.</p>
+      <p id="warning" class="warning" hidden></p>
+    </main>
+
+    <main id="play" class="play" hidden>
+      <header class="bar">
+        <span id="status" class="status" role="status">연결 중…</span>
+        <label id="sim-wheel-row" class="sim-wheel" hidden>핸들 <input id="sim-wheel" type="range" min="-60" max="60" value="0"></label>
+        <span id="player" class="player"></span>
+      </header>
+      <p id="trouble" class="warning" hidden></p>
+
+      <!-- 센서 시험용 화면 -->
+      <div class="lab" data-for="lab" hidden>
+        <section class="readout" aria-label="센서 값">
+          <p id="tilt" class="tilt">센서 값을 기다리는 중</p>
+          <p id="rate" class="rate"></p>
+        </section>
+        <section id="sim" class="sim" hidden aria-label="센서 없이 시험하기">
+          <div id="sim-area" class="sim-area"><span id="sim-dot" class="sim-dot"></span></div>
+          <label>좌우 회전 <input id="sim-turn" type="range" min="-180" max="180" value="0"></label>
+        </section>
+        <section class="keys">
+          <button class="key center" type="button" data-button="CENTER">가운데 맞춤</button>
+          <button class="key a" type="button" data-button="A">A</button>
+          <button class="key b" type="button" data-button="B">B</button>
+        </section>
+      </div>
+
+      <!-- 운전용 화면: 왼손 브레이크, 오른손 가속 -->
+      <div class="pedals" data-for="drive" hidden>
+        <button class="key pedal brake" type="button" data-button="A">브레이크</button>
+        <button class="key pedal gas" type="button" data-button="B">가속</button>
+      </div>
+    </main>
+
+    <script type="module" src="./pad.js"></script>
+  </body>
+</html>

@@ -1,0 +1,111 @@
+.huds {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 참가자 한 명의 화면 칸. 위치와 크기는 main.js가 정한다. */
+.hud {
+  position: absolute;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .45);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgb(0 0 0 / .55);
+}
+
+.hud p, .hud dl { margin: 0; }
+
+.clock {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  padding: 6px 16px;
+  border-radius: 12px;
+  background: rgb(14 17 24 / .55);
+  font-size: 26px;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.flash {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  padding: 6px 16px;
+  border-radius: 12px;
+  background: rgb(14 17 24 / .7);
+  font-size: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.flash.record { background: var(--mint); color: #06281c; text-shadow: none; }
+
+.laps {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgb(14 17 24 / .55);
+  font-size: 14px;
+}
+
+.laps div { display: flex; justify-content: space-between; gap: 14px; }
+.laps dt { color: rgb(255 255 255 / .7); }
+.laps dd { margin: 0; font-weight: 600; }
+
+.who {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgb(14 17 24 / .6);
+  font-size: 13px;
+  text-shadow: none;
+}
+
+.who strong { font-size: 15px; }
+
+.speed {
+  position: absolute;
+  right: 20px;
+  bottom: 14px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.speed strong {
+  display: inline-block;
+  min-width: 2.4ch;
+  font-size: 58px;
+  line-height: 1;
+  text-align: right;
+}
+
+.hint {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 250px);
+  max-width: min(520px, calc(100% - 40px));
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgb(14 17 24 / .7);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.hint b { color: var(--mint); }
