@@ -1,0 +1,22 @@
+/* 크리스마스 오케스트라 폰 화면: 캔버스가 남은 공간을 모두 써요. */
+.orch-pad {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #0a1226;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.orch-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
