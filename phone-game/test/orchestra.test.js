@@ -211,3 +211,37 @@ test('game metadata follows the contract', () => {
   for (const option of game.options) assert.ok(option.choices.some((c) => c.id === option.default));
   assert.ok(game.variant({ song: SONGS[0].id }).length <= 40);
 });
+
+test('songs: corrected melodies keep their bar counts and opening notes', () => {
+  const bars = Object.fromEntries(SONGS.map((song) => [song.id, parseScore(song.melody).length / song.beats]));
+  assert.deepEqual(bars, { 'jingle-bells': 24, 'joy-to-the-world': 19, 'deck-the-halls': 16, 'we-wish-you': 9 });
+  const joy = parseScore(SONGS.find((s) => s.id === 'joy-to-the-world').melody).notes;
+  assert.deepEqual(joy.slice(0, 3).map((n) => [n.midi, n.dur]), [[noteToMidi('C5'), 2], [noteToMidi('B4'), 1.5], [noteToMidi('A4'), .5]]);
+  assert.equal(joy.length, 57);
+  const deck = parseScore(SONGS.find((s) => s.id === 'deck-the-halls').melody).notes;
+  assert.ok(deck.some((n) => n.midi === noteToMidi('F#4')), 'phrase d has F#');
+  assert.deepEqual(deck.slice(-3).map((n) => n.midi), ['E4', 'D4', 'C4'].map(noteToMidi));
+});
+
+test('songs: each bar chord shares a pitch class with the strong-beat melody notes', () => {
+  for (const song of SONGS) {
+    const { notes } = parseScore(song.melody);
+    const strong = song.beats === 4 ? [0, 2] : [0];
+    song.chords.forEach((name, bar) => {
+      const chord = new Set(parseChord(name).guitar.map((m) => m % 12));
+      const heard = notes
+        .filter((n) => strong.some((beat) => n.start === bar * song.beats + beat))
+        .map((n) => n.midi % 12);
+      if (!heard.length) return;
+      assert.ok(heard.some((pc) => chord.has(pc)), `${song.id} bar ${bar + 1}: ${name} vs ${heard}`);
+    });
+  }
+});
+
+test('songs: lengths with repeats stay between 30 and 90 seconds', () => {
+  for (const song of SONGS) {
+    const chart = buildChart(song.id, 'normal');
+    assert.ok(chart.duration >= 30 && chart.duration <= 90, `${song.id} ${chart.duration}`);
+    for (const { id } of INSTRUMENTS) assert.ok(chart.parts[id].at(-1).t < chart.duration);
+  }
+});
