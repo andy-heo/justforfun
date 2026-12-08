@@ -2,7 +2,7 @@ import game from './game.js';
 
 export const MAGAZINE = 8;
 export const RELOAD = 10;
-export const REVIVE = 100;
+export const REVIVE = 50;
 export const WIPE_SECONDS = 48;
 export const SHOT_INTERVAL = .14;
 const SILENCE_SECONDS = 18;
