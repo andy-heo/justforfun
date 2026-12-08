@@ -1,11 +1,12 @@
 import { playerColors } from '../../platform/catalog.js';
 import {
-  RUN_LIMIT, DUCK_LENGTH, clockText, courseFromSeed, meetObstacle, newRunner,
-  runnerAction, runnerPose, scoreTime
+  RUN_LIMIT, EXIT_LENGTH, actionLead, clockText, courseFromSeed, meetObstacle, newRunner,
+  runnerAction, runnerPose, scoreTime, setRunnerHold, speedText
 } from './run.js';
 import { makeWinterTrack } from './winter.js';
 import { winterBeat } from './beat.js';
 import './rudolph.css';
+import './scene-light.css';
 
 const COUNT_IN = 3;
 const DEMO_SEED = 726951;
@@ -18,12 +19,13 @@ export function createGame(ctx) {
   overlay.className = 'rd-hud';
   overlay.innerHTML = `
     <header class="rd-title"><span>❄</span><h1>가장 빠른 루돌프</h1></header>
-    <div class="rd-clock"><span>생존 시간</span><strong>00:00.0</strong></div>
+    <div class="rd-clock"><span>생존 시간</span><strong>00:00.0</strong><small>26 km/h</small></div>
     <div class="rd-start"><strong>3</strong><p>눈길을 달릴 준비를 해요</p></div>
     <footer class="rd-key"><span><i>↑</i> 바위를 뛰어넘어요</span><span><i>↓</i> 나뭇가지 아래로 숙여요</span></footer>
   `;
   ctx.stage.append(canvas, overlay);
   const headsUp = overlay.querySelector('.rd-clock strong');
+  const speed = overlay.querySelector('.rd-clock small');
   const count = overlay.querySelector('.rd-start');
   const countValue = count.querySelector('strong');
   const countLabel = count.querySelector('p');
@@ -54,16 +56,17 @@ export function createGame(ctx) {
   let threat = 0;
   let clock = 0;
   let nextStatus = 0;
+  let finishedAt = null;
   let done = false;
   let frame;
   let snow = [];
   const held = (player) => !ctx.demo && player.input.alive && player.input.values[0] === 1;
 
   function stateOf(racer) {
-    const { player, runner } = racer;
+    const { runner } = racer;
     return {
       type: 'status', hearts: runner.hearts, time: scoreTime(runner, clock),
-      pose: runnerPose(runner, clock, held(player)), out: runner.ended !== null,
+      pose: runnerPose(runner, clock), out: runner.ended !== null, speed: speedText(runner.ended ?? clock),
       count: Math.max(0, Math.ceil((began - performance.now()) / 1000))
     };
   }
@@ -98,7 +101,7 @@ export function createGame(ctx) {
       while (racer.botIndex < course.length) {
         const sequence = racer.botIndex;
         const item = course[sequence];
-        const actionAt = item.at - (item.kind === 'jump' ? .24 : DUCK_LENGTH * .49)
+        const actionAt = item.at - actionLead(item.kind)
           + (Math.sin(sequence * 14 + index * 5) * .055);
         if (actionAt > until) break;
         racer.botIndex++;
@@ -114,15 +117,18 @@ export function createGame(ctx) {
       if (ctx.demo) stepBots(obstacle.at);
       clock = obstacle.at;
       for (const racer of racers) {
-        if (meetObstacle(racer.runner, obstacle, held(racer.player))) {
+        if (meetObstacle(racer.runner, obstacle)) {
           beat.hit();
           notify(racer, 'hit');
         }
       }
+      if (finishedAt === null && racers.every(({ runner }) => runner.ended !== null)) finishedAt = obstacle.at;
     }
     if (ctx.demo) stepBots(until);
     clock = until;
-    if (!ctx.demo && (clock >= RUN_LIMIT || racers.every(({ runner }) => runner.ended !== null))) finish();
+    for (const { runner, player } of racers) setRunnerHold(runner, held(player), clock);
+    const finishedExiting = finishedAt !== null && clock - finishedAt >= EXIT_LENGTH;
+    if (!ctx.demo && (clock >= RUN_LIMIT || finishedExiting)) finish();
   }
 
   function finish() {
@@ -145,6 +151,7 @@ export function createGame(ctx) {
     if (ctx.demo && clock >= 29) {
       began = now + 550;
       threat = 0;
+      finishedAt = null;
       clock = 0;
       for (const racer of racers) Object.assign(racer, { runner: newRunner(), botIndex: 0 });
       beat.reset();
@@ -153,13 +160,15 @@ export function createGame(ctx) {
     count.hidden = startsIn < -.67;
     countValue.textContent = startsIn > 0 ? Math.ceil(startsIn) : '출발!';
     countLabel.hidden = startsIn <= 0;
-    headsUp.textContent = clockText(clock);
+    const time = clockText(finishedAt ?? clock);
+    if (headsUp.textContent !== time) headsUp.textContent = time;
     const sceneryTime = (now - began) / 1000;
     snow = snow.filter((puff) => clock - puff.at < 1.15);
-    track.draw({ now: sceneryTime, clock, course, racers, held, snow });
+    track.draw({ now: sceneryTime, clock, course, racers, snow });
     if (startsIn <= 0) beat.tick(clock);
     if (now >= nextStatus) {
       nextStatus = now + 110;
+      speed.textContent = speedText(finishedAt ?? clock);
       for (const racer of racers) {
         const { runner, card, player } = racer;
         const hearts = card.querySelector('.rd-hearts');

@@ -1,79 +1,63 @@
-export const RUN_LIMIT = 150;
-export const JUMP_LENGTH = .62;
-export const DUCK_LENGTH = .39;
-export const STUMBLE_LENGTH = .28;
-export const INVULNERABILITY = .87;
+import { BRANCH_HEIGHT, ROCK_HEIGHT, RUN_LIMIT, clamp, speedAt } from './course.js';
+import { JUMP_LENGTH, STUMBLE_LENGTH, animationValues, duckLevel, skeletonFor, verticalShape } from './motion.js';
 
-const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
-const difficulty = (time) => clamp(time / 127);
-export const tempo = (time) => 93 + 60 * difficulty(time);
+export { RUN_LIMIT, courseFromSeed, obstacleProgress, tempo, speedAt, distanceAt } from './course.js';
+export { EXIT_LENGTH, JUMP_LENGTH, STUMBLE_LENGTH } from './motion.js';
 
-function randomFrom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
-    return state / 4294967296;
+export const DUCK_LENGTH = .55;
+export const INVULNERABILITY = .96;
+export const actionLead = (kind) => kind === 'jump' ? .36 : .27;
+
+export function newRunner() {
+  return {
+    hearts: 3, ended: null, jumpAt: -Infinity, duckAt: -Infinity, duckFrom: 0, duckUntil: -Infinity,
+    releaseAt: -Infinity, hitAt: -Infinity, held: false
   };
 }
 
-export function courseFromSeed(seed) {
-  const random = randomFrom(seed);
-  const obstacles = [];
-  let at = 4.8;
-  let previous;
-  while (at < RUN_LIMIT - .5) {
-    const level = difficulty(at);
-    const combo = random() < .14 + level * .68 ? (level > .48 && random() < level * .62 ? 3 : 2) : 1;
-    for (let i = 0; i < combo && at < RUN_LIMIT - .5; i++) {
-      const kind = (previous && random() < .7)
-        ? (previous === 'jump' ? 'duck' : 'jump')
-        : (random() < .5 ? 'jump' : 'duck');
-      obstacles.push({ at, kind });
-      previous = kind;
-      if (i + 1 < combo) at += 1.36 - .58 * level + random() * .16;
-    }
-    at += 2.58 - 1.43 * level + random() * .42;
-  }
-  return obstacles;
+function startDuck(runner, time) {
+  runner.duckFrom = duckLevel(runner, time);
+  runner.duckAt = time;
 }
 
-export function obstacleProgress(at, elapsed) {
-  return (at - elapsed) / (3.7 - 1.85 * difficulty(at));
-}
-
-export function newRunner() {
-  return { hearts: 3, ended: null, jumpAt: -Infinity, duckUntil: -Infinity, hitAt: -Infinity };
+export function setRunnerHold(runner, held, time) {
+  if (runner.held === held || runner.ended !== null) return;
+  if (held && time >= runner.duckUntil) startDuck(runner, time);
+  if (!held) runner.releaseAt = time;
+  runner.held = held;
 }
 
 export function runnerAction(runner, action, time) {
-  if (runner.ended !== null || time < runner.hitAt + STUMBLE_LENGTH) return false;
-  if (action === 'jump' && time >= runner.jumpAt + JUMP_LENGTH) {
+  if (runner.ended !== null || time < runner.hitAt + STUMBLE_LENGTH || time < runner.jumpAt + JUMP_LENGTH) return false;
+  if (action === 'jump') {
+    runner.jumpFrom = animationValues(runner, time);
     runner.jumpAt = time;
     runner.duckUntil = -Infinity;
     return true;
   }
-  if (action === 'duck' && time >= runner.jumpAt + JUMP_LENGTH) {
+  if (action === 'duck') {
+    if (!runner.held && time >= runner.duckUntil) startDuck(runner, time);
     runner.duckUntil = time + DUCK_LENGTH;
     return true;
   }
   return false;
 }
 
-export function runnerPose(runner, time, held = false) {
-  const airborne = time - runner.jumpAt;
-  if (airborne >= 0 && airborne < JUMP_LENGTH) return 'jump';
+export function runnerPose(runner, time) {
   if (time < runner.hitAt + STUMBLE_LENGTH) return 'hit';
-  if (held || time < runner.duckUntil) return 'duck';
+  if (time < runner.jumpAt + JUMP_LENGTH) return 'jump';
+  if (duckLevel(runner, time) > .38) return 'duck';
   return 'run';
 }
 
-export function meetObstacle(runner, obstacle, held = false) {
+export function meetObstacle(runner, obstacle) {
   const { at, kind } = obstacle;
   if (runner.ended !== null || at < runner.hitAt + INVULNERABILITY) return false;
-  const sinceJump = at - runner.jumpAt;
-  const cleared = kind === 'jump' ? sinceJump >= .075 && sinceJump <= .54
-    : runnerPose(runner, at, held) === 'duck';
+  const impact = animationValues(runner, at);
+  const { bottom, top } = verticalShape(skeletonFor(impact));
+  const cleared = kind === 'jump' ? bottom >= ROCK_HEIGHT : top <= BRANCH_HEIGHT;
   if (cleared) return false;
+  runner.hitFrom = impact;
   runner.hitAt = at;
   runner.jumpAt = -Infinity;
   runner.duckUntil = -Infinity;
@@ -88,4 +72,8 @@ export function scoreTime(runner, elapsed) {
 export function clockText(time) {
   const tenths = Math.floor(time * 10 + 1e-6);
   return `${String(Math.floor(tenths / 600)).padStart(2, '0')}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')}.${tenths % 10}`;
+}
+
+export function speedText(time) {
+  return `${Math.round(speedAt(time) * 3.6)} km/h`;
 }

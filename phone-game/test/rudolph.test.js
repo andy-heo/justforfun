@@ -1,33 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RUN_LIMIT, clockText, courseFromSeed, meetObstacle, newRunner, obstacleProgress,
-  runnerAction, runnerPose, scoreTime, tempo
+  RUN_LIMIT, actionLead, clockText, courseFromSeed, distanceAt, meetObstacle, newRunner,
+  obstacleProgress, runnerAction, runnerPose, scoreTime, setRunnerHold, speedAt, tempo
 } from '../src/games/rudolph/run.js';
+import { BRANCH_HEIGHT, ROCK_HEIGHT, strideAt } from '../src/games/rudolph/course.js';
+import { EXIT_LENGTH, JUMP_LENGTH, animationValues, skeletonFor, verticalShape } from '../src/games/rudolph/motion.js';
 import { GestureDetector, gestureSettings } from '../src/games/rudolph/gesture.js';
 
-test('같은 시드는 같은 코스를 만들고 후반에는 장애물이 빨리 와요', () => {
+test('거리, 스텝, 음악은 가속하고 장애물은 끝까지 1초 넘게 보여요', () => {
   const course = courseFromSeed(384);
   assert.deepEqual(course, courseFromSeed(384));
   assert.notDeepEqual(course, courseFromSeed(385));
-  assert.equal(course[0].at, 4.8);
+  assert.deepEqual(course.slice(0, 3).map(({ kind }) => kind), ['jump', 'duck', 'jump']);
+  assert.equal(course[0].at, 6.2);
   assert.ok(course.at(-1).at < RUN_LIMIT);
-  assert.ok(course.filter(({ at }) => at > 120).length > course.filter(({ at }) => at < 30).length);
-  assert.ok(obstacleProgress(140, 139) > obstacleProgress(10, 9));
-  assert.ok(tempo(135) > tempo(10));
+  assert.ok(course.filter(({ at }) => at > 165).length > course.filter(({ at }) => at < 45).length);
+  for (let t = 1; t < RUN_LIMIT; t++) {
+    assert.ok(speedAt(t) > speedAt(t - 1));
+    assert.ok(tempo(t) > tempo(t - 1));
+    assert.ok(strideAt(t + 1) - strideAt(t) > strideAt(t) - strideAt(t - 1));
+    assert.ok(Math.abs((distanceAt(t + .001) - distanceAt(t - .001)) / .002 - speedAt(t)) < 1e-6);
+  }
+  for (const { at, distance } of course) {
+    assert.equal(obstacleProgress(distance, at), 0);
+    assert.ok(obstacleProgress(distance, at - 1.2) < 1);
+  }
+  assert.ok(obstacleProgress(distanceAt(180), 179) > obstacleProgress(distanceAt(10), 9));
 });
 
-test('오차를 둔 점프와 숙이기로 시드 200개의 모든 조합을 통과해요', () => {
-  for (let seed = 0; seed < 200; seed++) {
+test('시드 250개에서 70ms 빨리 또는 늦게 움직여도 모든 조합을 통과해요', () => {
+  for (let seed = 0; seed < 250; seed++) {
     const course = courseFromSeed(seed);
-    for (const [i, { at }] of course.entries()) {
-      if (i > 0) assert.ok(at - course[i - 1].at >= .7799);
+    for (const [i, { at, kind }] of course.entries()) {
+      if (i > 0) assert.ok(at - course[i - 1].at > JUMP_LENGTH + .20);
+      if (i > 1 && course[i - 1].kind === kind) assert.notEqual(course[i - 2].kind, kind);
     }
-    for (const offset of [-.06, .06]) {
+    for (const offset of [-.07, .07]) {
       const runner = newRunner();
-      for (const [index, item] of course.entries()) {
-        const extra = index % 2 === 0 ? offset : -offset;
-        assert.ok(runnerAction(runner, item.kind, item.at - (item.kind === 'jump' ? .24 : .19) + extra));
+      for (const [i, item] of course.entries()) {
+        const extra = i % 2 === 0 ? offset : -offset;
+        assert.ok(runnerAction(runner, item.kind, item.at - actionLead(item.kind) + extra));
         assert.equal(meetObstacle(runner, item), false);
       }
       assert.equal(runner.hearts, 3);
@@ -36,26 +49,49 @@ test('오차를 둔 점프와 숙이기로 시드 200개의 모든 조합을 통
   }
 });
 
-test('높은 가지 아래에서 계속 숙여요. 바위 앞에서는 뛰어야 해요', () => {
-  const runner = newRunner();
-  assert.equal(meetObstacle(runner, { at: 5, kind: 'duck' }, true), false);
-  assert.equal(meetObstacle(runner, { at: 6, kind: 'jump' }, true), true);
-  assert.equal(runnerPose(runner, 6.15), 'hit');
-  assert.equal(runnerAction(runner, 'jump', 6.15), false);
-  assert.equal(runnerAction(runner, 'jump', 7.72), true);
-  assert.equal(runnerPose(runner, 7.9, true), 'jump');
-  assert.equal(meetObstacle(runner, { at: 8, kind: 'jump' }, true), false);
-  assert.equal(runnerPose(runner, 8.7, true), 'duck');
+const jointsAt = (runner, at) => skeletonFor(animationValues(runner, at));
+const shapeAt = (runner, at) => verticalShape(jointsAt(runner, at));
+
+test('점프의 준비와 착지는 바위에 걸리고 네 발을 접어 올리면 지나가요', () => {
+  const jump = () => {
+    const runner = newRunner();
+    assert.ok(runnerAction(runner, 'jump', 9));
+    return runner;
+  };
+  assert.ok(shapeAt(jump(), 9.088).bottom < ROCK_HEIGHT);
+  assert.ok(shapeAt(jump(), 9.36).bottom > ROCK_HEIGHT);
+  assert.ok(shapeAt(jump(), 9.72).bottom < ROCK_HEIGHT);
+  assert.equal(meetObstacle(jump(), { at: 9.088, kind: 'jump' }), true);
+  assert.equal(meetObstacle(jump(), { at: 9.36, kind: 'jump' }), false);
+  assert.equal(meetObstacle(jump(), { at: 9.72, kind: 'jump' }), true);
 });
 
-test('세 번 부딪히면 탈락하고 시간은 고정돼요', () => {
+test('숙이면 목과 뿔의 높이가 내려가고 발은 낮은 보폭을 유지해요', () => {
+  const occupied = newRunner();
+  setRunnerHold(occupied, true, 4);
+  assert.ok(shapeAt(newRunner(), 5).top > BRANCH_HEIGHT);
+  assert.ok(shapeAt(occupied, 5).top < BRANCH_HEIGHT);
+  assert.ok(shapeAt(occupied, 5).bottom < 10);
+  assert.equal(meetObstacle(occupied, { at: 5, kind: 'duck' }), false);
+  assert.notDeepEqual(jointsAt(occupied, 5).legs, jointsAt(occupied, 5.075).legs);
+  setRunnerHold(occupied, false, 5.1);
+  assert.ok(shapeAt(occupied, 5.11).top < BRANCH_HEIGHT);
+  assert.equal(meetObstacle(occupied, { at: 6, kind: 'duck' }), true);
+});
+
+test('넘어질 때 직전 자세에서 이어지고 탈락하면 트랙 바깥으로 물러나요', () => {
   const runner = newRunner();
+  const pose = animationValues(runner, 7);
   const rock = (at) => ({ at, kind: 'jump' });
   assert.equal(meetObstacle(runner, rock(7)), true);
+  assert.deepEqual(animationValues(runner, 7), pose);
+  assert.equal(runnerPose(runner, 7.15), 'hit');
+  assert.equal(runnerAction(runner, 'jump', 7.15), false);
   assert.equal(meetObstacle(runner, rock(7.79)), false);
   assert.equal(runner.hearts, 2);
   assert.equal(meetObstacle(runner, rock(8.5)), true);
   assert.equal(meetObstacle(runner, rock(10.137)), true);
+  assert.ok(jointsAt(runner, 10.137 + EXIT_LENGTH).root[0] < -90);
   assert.equal(meetObstacle(runner, rock(11.75)), false);
   assert.equal(runnerAction(runner, 'jump', 11), false);
   assert.equal(scoreTime(runner, 45), 10.14);
