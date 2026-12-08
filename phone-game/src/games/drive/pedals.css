@@ -1,0 +1,9 @@
+.drive-controls { width:100%; min-height:160px; flex:1; display:flex; flex-direction:column; gap:9px; }
+.drive-controls p { margin:0; text-align:center; color:var(--soft); font-size:.83rem; }
+.drive-pedals { flex:1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; user-select:none; }
+.drive-pedals button { touch-action:none; font-size:clamp(18px,5vw,29px); font-weight:850; }
+.drive-pedals .brake { color:#ffa28e; background:linear-gradient(160deg,#4c2e39,#211d2c); }
+.drive-pedals .gas { color:var(--mint); background:linear-gradient(160deg,#214a45,#152b32); }
+.drive-pedals button.down { transform:scale(.97); border-color:currentColor; }
+.drive-touch { display:flex; align-items:center; gap:9px; color:var(--soft); }
+.drive-touch input { flex:1; }

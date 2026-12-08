@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAR, createCar, stepCar } from '../src/drive/car.js';
-import { createTrack, LapTimer, ROAD_HALF, WALL_OFFSET } from '../src/drive/track.js';
+import { CAR, createCar, stepCar } from '../src/games/drive/car.js';
+import { botControls } from '../src/games/drive/bot.js';
+import { createTrack, LapTimer, ROAD_HALF, WALL_OFFSET } from '../src/games/drive/track.js';
 
 const DT = 1 / 120;
 const track = createTrack();
@@ -110,35 +111,21 @@ test('Grass is much slower than the road', () => {
   assert.ok(car.speed > 5 && car.speed < 15, `grass speed ${car.speed}`);
 });
 
-test('A simple driver can lap the circuit on the road without touching a wall', () => {
+test('The demo driver completes three laps on the road without touching a wall', () => {
   const start = track.size - 8;
   const [x, z] = track.point(start);
   const car = createCar(x, z, track.heading(start));
   const timer = new LapTimer(track.size, start);
   let index = start;
   let widest = 0;
-  let lap = null;
-  for (let time = 0; time < 180 && lap === null; time += DT) {
+  for (let time = 0; time < 360 && timer.laps < 3; time += DT) {
     const here = track.locate(car.x, car.z, index);
     index = here.index;
     widest = Math.max(widest, Math.abs(here.lateral));
-    const ahead = (index + 6 + Math.round(Math.abs(car.speed) * .35)) % track.size;
-    const wanted = Math.atan2(track.x[ahead] - car.x, track.z[ahead] - car.z);
-    const error = Math.atan2(Math.sin(car.heading - wanted), Math.cos(car.heading - wanted));
-    const far = (index + 10 + Math.round(Math.abs(car.speed) * 1.2)) % track.size;
-    const bend = Math.abs(Math.atan2(
-      Math.sin(track.heading(far) - track.heading(index)),
-      Math.cos(track.heading(far) - track.heading(index))
-    ));
-    const target = bend > .5 ? 17 : bend > .25 ? 26 : CAR.topSpeed;
-    stepCar(car, {
-      steer: Math.max(-1, Math.min(1, error * 2.5)),
-      gas: car.speed < target ? 1 : 0,
-      brake: car.speed > target + 3 ? 1 : 0
-    }, Math.abs(here.lateral) <= ROAD_HALF, DT);
-    lap = timer.update(index, time);
+    stepCar(car, botControls(track, car, index), Math.abs(here.lateral) <= ROAD_HALF, DT);
+    timer.update(index, time);
   }
-  assert.ok(lap !== null, 'the driver should finish a lap');
-  assert.ok(lap > 25 && lap < 120, `lap time ${lap?.toFixed(1)} s`);
+  assert.equal(timer.laps, 3);
+  assert.ok(timer.best > 25 && timer.best < 120, `lap time ${timer.best?.toFixed(1)} s`);
   assert.ok(widest < WALL_OFFSET - CAR.radius, `strayed ${widest.toFixed(1)} m from the centre line`);
 });

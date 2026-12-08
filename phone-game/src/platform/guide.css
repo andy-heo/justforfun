@@ -1,0 +1,33 @@
+.cal-guide { width:min(100%,240px); margin-inline:auto; color:var(--mint); }
+.cal-guide svg { display:block; width:100%; overflow:visible; }
+.guide-ring-bg,.guide-ring { fill:none; stroke:#283645; stroke-width:3; }
+.guide-ring { stroke:currentColor; stroke-dasharray:100; transition:stroke-dashoffset .14s linear; }
+.cal-guide[data-status=done] { color:#a1ffb0; filter:drop-shadow(0 0 18px #7cf5c478); }
+.cal-guide[data-status=skipped] { color:var(--amber); }
+.guide-grid,.guide-target { fill:none; stroke:#4d7483; stroke-width:1; stroke-dasharray:3 5; opacity:.55; }
+.guide-target { display:none; stroke:currentColor; stroke-dasharray:none; opacity:1; }
+.guide-device { transform-origin:120px 103px; --pose:rotate(-7deg); --move:rotate(6deg); transform:var(--pose); animation:device 1.6s ease-in-out infinite; }
+[data-pose=wheel] .guide-device { --pose:rotate(-90deg); --move:rotate(8deg); }
+[data-pose=gun] .guide-device { --pose:translateY(22px) scaleY(.63); --move:translateY(-6px); }
+[data-pose=flat] .guide-device { --pose:rotate(-15deg) scaleY(.52); --move:translateY(-5px); }
+[data-motion=hold] .guide-device { animation:none; }
+[data-motion=turn][data-direction=right] .guide-device { --move:rotate(26deg); }
+[data-motion=turn][data-direction=left] .guide-device { --move:rotate(-26deg); }
+[data-motion=shake] .guide-device { --move:translateX(14px) rotate(12deg); animation-duration:.42s; animation-direction:alternate; }
+[data-motion=flick][data-direction=up] .guide-device { --move:translateY(-19px) scaleY(.88); }
+[data-motion=flick][data-direction=down] .guide-device { --move:translateY(19px) scaleY(.88); }
+[data-motion=aim-center] .guide-target { display:block; }
+.guide-hands { fill:#b7836d; stroke:#f6bd99; stroke-width:1.4; }
+[data-pose=flat] .guide-hands { display:none; }
+.guide-frame { fill:#2a4155; stroke:#9dc4d9; stroke-width:2; }
+.guide-screen { fill:#112331; }
+.guide-glass { fill:#1a3847; }
+.guide-cross,.guide-notch { fill:none; stroke:#83b6bd; stroke-width:2; stroke-linecap:round; }
+.guide-arrow { fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round; stroke-dasharray:9 6; animation:arrows 1s linear infinite; }
+.guide-arrowhead { fill:none; stroke:currentColor; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+.guide-touch { display:none; transform-origin:120px 103px; fill:none; stroke:currentColor; stroke-width:3; animation:tap 1.2s ease-out infinite; }
+[data-motion=tap] .guide-touch { display:block; }
+@keyframes device { 0%,100% { transform:var(--pose); } 55% { transform:var(--pose) var(--move); } }
+@keyframes arrows { to { stroke-dashoffset:-30; } }
+@keyframes tap { 0% { transform:scale(.6); opacity:1; } 85%,100% { transform:scale(2.8); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { .cal-guide * { animation:none !important; } }

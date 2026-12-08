@@ -78,21 +78,23 @@ class Relay {
 }
 
 function padKey() {
+  const makeKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   try {
     let key = sessionStorage.getItem('pad-key');
     if (!key) {
-      key = crypto.randomUUID();
+      key = makeKey();
       sessionStorage.setItem('pad-key', key);
     }
     return key;
   } catch {
-    return crypto.randomUUID();
+    return makeKey();
   }
 }
 
 // 폰 쪽. onStatus({ relay, direct, id, host, fatal }), onMessage(message)
 export class PadLink {
   status = { relay: false, direct: false, id: 0, host: false, fatal: null };
+  tabId = padKey();
   #relay;
   #handlers;
   #peer = null;
@@ -106,7 +108,7 @@ export class PadLink {
 
   constructor(room, handlers) {
     this.#handlers = handlers;
-    this.#relay = new Relay(relayUrl(room, `role=pad&k=${padKey()}`), {
+    this.#relay = new Relay(relayUrl(room, `role=pad&k=${this.tabId}`), {
       message: (text) => this.#fromRelay(text),
       close: (fatal) => this.#set({ relay: false, host: this.status.direct && this.status.host, fatal })
     });
@@ -128,6 +130,10 @@ export class PadLink {
     this.#relay.send(text);
   }
 
+  sendReliable(message) {
+    return this.#relay.send(JSON.stringify(message));
+  }
+
   #set(change) {
     Object.assign(this.status, change);
     this.#handlers.onStatus(this.status);
@@ -137,6 +143,7 @@ export class PadLink {
     const message = decode(text);
     if (!message) return;
     if (message.t === 'welcome') {
+      this.#handlers.onMessage(message);
       this.#set({ relay: true, id: message.id, host: message.host, fatal: null });
       if (message.host && !this.#channel) this.#startDirect(true);
     } else if (message.t === 'host') {
@@ -223,8 +230,8 @@ export class PadLink {
 }
 
 // 게임 화면 쪽.
-// handlers: status({ relay, fatal }), join(id), leave(id), state(id, message),
-//           latency(id, path, roundTripMs), path(id, direct)
+// handlers: status, join(id, user), leave(id), state(id, message), event(id, event),
+//           user(id, user), result(message), latency, path
 export class HostLink {
   #relay;
   #handlers;
@@ -246,12 +253,14 @@ export class HostLink {
     return this.#relay.send(frame(id, JSON.stringify(message)));
   }
 
-  #peerFor(id) {
+  #peerFor(id, user) {
     let peer = this.#peers.get(id);
     if (!peer) {
       peer = { id, connection: null, channel: null, chain: Promise.resolve(), pending: new Map(), directSeen: 0 };
       this.#peers.set(id, peer);
-      this.#handlers.join(id);
+      this.#handlers.join(id, user);
+    } else if (user !== undefined) {
+      this.#handlers.user?.(id, user);
     }
     return peer;
   }
@@ -269,13 +278,17 @@ export class HostLink {
       const message = decode(text);
       if (message?.t === 'welcome') {
         this.#handlers.status({ relay: true, fatal: null });
-        const present = new Set(message.pads);
+        const present = new Set(message.pads ?? []);
         for (const id of [...this.#peers.keys()]) if (!present.has(id)) this.#remove(id);
-        for (const id of present) this.#peerFor(id);
+        for (const id of present) this.#peerFor(id, message.users?.[id]);
       } else if (message?.t === 'join') {
-        this.#peerFor(message.id);
+        this.#peerFor(message.id, message.user);
       } else if (message?.t === 'leave') {
         this.#remove(message.id);
+      } else if (message?.t === 'user') {
+        this.#peerFor(message.id, message.user);
+      } else if (message?.t === 'result') {
+        this.#handlers.result?.(message);
       }
       return;
     }
@@ -293,9 +306,11 @@ export class HostLink {
       if (!sent) return;
       peer.pending.delete(message.k);
       if (sent.path === 'direct') peer.directSeen = performance.now();
-      this.#handlers.latency(peer.id, sent.path, performance.now() - sent.time);
+      this.#handlers.latency?.(peer.id, sent.path, performance.now() - sent.time);
     } else if (message.t === 'rtc' && path === 'relay') {
       peer.chain = peer.chain.then(() => this.#signal(peer, message)).catch(() => {});
+    } else if (message.t === 'event' && path === 'relay') {
+      this.#handlers.event?.(peer.id, message.event);
     }
   }
 
@@ -349,7 +364,7 @@ export class HostLink {
       if (peer.connection !== connection || peer.channel === channel) return;
       peer.channel = channel;
       peer.directSeen = performance.now();
-      this.#handlers.path(peer.id, true);
+      this.#handlers.path?.(peer.id, true);
     };
     channel.onopen = opened;
     channel.onmessage = (event) => this.#fromPad(peer, event.data, 'direct');
@@ -365,6 +380,6 @@ export class HostLink {
     peer.connection = null;
     peer.channel = null;
     connection?.close();
-    if (wasDirect && this.#peers.has(peer.id)) this.#handlers.path(peer.id, false);
+    if (wasDirect && this.#peers.has(peer.id)) this.#handlers.path?.(peer.id, false);
   }
 }

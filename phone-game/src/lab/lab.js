@@ -29,7 +29,7 @@ const SPACING = 1.5;
 
 const cards = document.querySelector('#pads');
 const cardTemplate = document.querySelector('#pad-card');
-const room = openRoom('lab', { href: '/', label: '운전 게임으로 가기' });
+const room = openRoom('lab', { href: '/', label: '아케이드로 가기' });
 
 // ── 3D 장면 ──────────────────────────────────────────────
 

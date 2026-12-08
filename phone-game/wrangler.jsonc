@@ -8,8 +8,20 @@
   "assets": {
     "directory": "./dist"
   },
-  "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  // 공개 값만 여기에 둔다. TORCH_CLIENT_SECRET, SESSION_SECRET 은 Worker secret 으로,
+  // 내 컴퓨터에서는 .dev.vars 로 넣는다. DEV_LOGIN 은 절대 여기에 넣지 않는다(.dev.vars 전용).
+  // PUBLIC_ORIGIN (예: https://example.workers.dev)을 정하면 로그인 redirect_uri 의 주소로 쓴다.
+  "vars": {
+    "TORCH_CLIENT_ID": "lca_DO9P--UTIiZaZDkfTqE_DnH0"
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "BOARDS", "class_name": "Board" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Board"] }
+  ]
 }

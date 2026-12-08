@@ -1,0 +1,58 @@
+.arcade .shell { min-height:100dvh; height:100%; overflow:auto; display:flex; flex-direction:column; background:radial-gradient(ellipse at 13% 0%,#233b5d77,transparent 45%),#0d1320; }
+.top,.foot,.scene-content { margin-inline:auto; width:min(1510px,100%); padding-inline:clamp(24px,5vw,84px); }
+.top { min-height:76px; display:flex; align-items:center; gap:24px; border-bottom:1px solid var(--stroke); }
+.top .brand { font-size:24px; }
+.players { flex:1; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+.account .action { font-size:.86rem; }
+.scene-content { flex:1; padding-block:clamp(26px,5vh,56px); display:grid; align-content:start; gap:24px; }
+.scene-content > button { justify-self:start; }
+.foot { min-height:52px; display:flex; align-items:center; justify-content:space-between; color:var(--soft); border-top:1px solid var(--stroke); font-size:.86rem; }
+.foot a { color:inherit; }
+.home-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(235px,310px); gap:clamp(20px,3vw,44px); }
+.main-column,.rail { display:flex; flex-direction:column; gap:22px; min-width:0; }
+.intro h1 { font-size:clamp(33px,4.3vw,67px); line-height:1.1; margin:0; letter-spacing:-.055em; }
+.intro p { margin:12px 0 0; font-size:clamp(15px,1.35vw,20px); }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,246px),1fr)); gap:16px; }
+.game-card { display:flex; flex-direction:column; padding:0; overflow:hidden; text-align:left; border-radius:20px; background:var(--surface); }
+.game-card[aria-pressed=true] { border-color:var(--mint); box-shadow:0 0 0 1px #7cf5c456; }
+.card-media { width:100%; aspect-ratio:16/8; overflow:hidden; background:#172434; }
+.card-cover { width:100%; height:100%; display:block; object-fit:cover; }
+.card-copy { padding:16px 20px 19px; width:100%; display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; }
+.card-copy strong { font-size:clamp(18px,2vw,27px); letter-spacing:-.035em; }
+.card-blurb { grid-column:1/-1; font-weight:450; font-size:.92rem; }
+.join-card { display:flex; gap:13px; align-items:center; padding:14px; }
+.join-card .qr { flex:0 0 clamp(72px,8vw,116px); border-radius:11px; padding:8px; }
+.join-details { display:grid; gap:4px; font-size:.86rem; min-width:0; }
+.room-code { font:800 24px ui-monospace,monospace; letter-spacing:.16em; color:var(--mint); }
+.join-url { font-size:.71rem; overflow-wrap:anywhere; }
+.board { padding:18px; }
+.board h2 { margin:0; font-size:1.18rem; }
+.board p { line-height:1.5; margin:10px 0 0; }
+.board-list,.result-list { list-style:none; padding:0; margin:0; }
+.board-list li { display:grid; grid-template-columns:23px 1fr auto; gap:8px; padding:8px 0; border-bottom:1px solid var(--stroke); }
+.board-list .me,.board-rank { color:var(--mint); }
+.slot-grid,.cal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:12px; }
+.slot { display:grid; gap:8px; padding:18px; border-top:3px solid var(--player-color); }
+.slot-label { font:800 .98rem ui-monospace,monospace; color:var(--player-color); }
+.slot strong { font-size:1.35rem; }
+.settings { padding:12px 16px; display:flex; gap:12px; flex-wrap:wrap; }
+.settings label { display:flex; align-items:center; gap:8px; }
+.settings select { padding:8px; }
+.cal-card { padding:18px 10px; text-align:center; }
+.cal-card h2 { font-size:clamp(14px,1.7vw,23px); margin:8px 0; }
+.cal-card p { margin:4px 0; }
+.result-list { display:grid; gap:12px; }
+.result-row { display:grid; grid-template-columns:minmax(50px,8%) minmax(80px,22%) 1fr auto; align-items:center; gap:14px; padding:15px clamp(12px,3vw,28px); }
+.result-row .chip { justify-self:start; }
+.rank { color:var(--amber); font-size:1.35rem; font-weight:850; }
+.score { font-size:clamp(18px,2.8vw,35px); }
+.game-stage { position:fixed; inset:0; }
+.loading-game { display:grid; place-items:center; height:100%; margin:0; }
+.play-tools { display:flex; position:fixed; bottom:76px; left:50%; z-index:5; gap:6px; transform:translateX(-50%); }
+.play-tools button { font-size:.83rem; background:#151d2bed; }
+@media (max-width:750px) {
+  .home-layout { grid-template-columns:1fr; }
+  .top { flex-wrap:wrap; padding-block:12px; gap:10px; }
+  .players { order:3; flex-basis:100%; justify-content:start; }
+  .account { margin-left:auto; }
+}

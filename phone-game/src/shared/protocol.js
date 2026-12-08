@@ -41,14 +41,17 @@ function triple(values, digits) {
 }
 
 // n: 순번, o: 방향(alpha, beta, gamma 도), a: 중력 포함 가속도(m/s²), r: 회전 속도(도/초), b: 버튼
-export function encodeState(n, sensors, buttons) {
+export function encodeState(n, sensors, buttons, values, shakes, epoch) {
   return JSON.stringify({
     t: 's',
     n,
     o: triple(sensors.o, 2),
     a: triple(sensors.a, 2),
     r: triple(sensors.r, 1),
-    b: buttons
+    b: buttons,
+    v: values,
+    k: shakes,
+    e: epoch
   });
 }
 
@@ -66,10 +69,17 @@ function isTriple(value) {
   return value === null || (Array.isArray(value) && value.length === 3 && value.every(Number.isFinite));
 }
 
+export function isValues(values) {
+  return Array.isArray(values) && values.length <= 8 && values.every(Number.isFinite);
+}
+
 export function isState(message) {
   return message?.t === 's'
-    && Number.isInteger(message.n)
+    && Number.isSafeInteger(message.n) && message.n >= 0
     && Number.isInteger(message.b)
+    && (message.v === undefined || isValues(message.v))
+    && (message.k === undefined || (Number.isInteger(message.k) && message.k >= 0 && message.k <= 65535))
+    && (message.e === undefined || (Number.isSafeInteger(message.e) && message.e >= 0))
     && isTriple(message.o)
     && isTriple(message.a)
     && isTriple(message.r);

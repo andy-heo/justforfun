@@ -27,6 +27,25 @@ test('Newly pressed buttons are reported once', () => {
   assert.equal(input.accept(state(5, 1)), 1);
 });
 
+test('Values and shakes survive packet loss, counter wrap and a quick reload', () => {
+  const input = new PadInput();
+  assert.equal(input.alive, false);
+  input.accept({ ...state(2), e: 1, k: 65534, v: [.7] });
+  assert.equal(input.alive, true);
+  assert.deepEqual(input.values, [.7]);
+  input.accept({ ...state(6), e: 1, k: 2 });
+  assert.equal(input.shakes, 65538);
+  assert.deepEqual(input.values, []);
+  input.accept({ ...state(1), e: 2, k: 1 });
+  assert.equal(input.shakes, 65539);
+  assert.equal(input.accept({ ...state(7), e: 1, k: 3 }), null);
+  input.disconnect();
+  assert.equal(input.alive, false);
+  input.accept({ ...state(3), e: 2, k: 4 }, performance.now() - 501);
+  assert.equal(input.shakes, 65542);
+  assert.equal(input.alive, false);
+});
+
 test('A phone lying flat reads straight up, matching the +9.8 the accelerometer shows', () => {
   const [x, y, z] = upVector(0, 0);
   assert.ok(Math.abs(x) < 1e-9 && Math.abs(y) < 1e-9 && Math.abs(z - 1) < 1e-9);

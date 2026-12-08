@@ -14,7 +14,7 @@ export function openRoom(game, other) {
     history.replaceState(null, '', `#${room}`);
   }
 
-  const address = new URL('/pad/', location.origin);
+  const address = new URL('/pad/sensors.html', location.origin);
   address.searchParams.set('r', room);
   address.searchParams.set('g', game);
   const code = qrcode(0, 'M');

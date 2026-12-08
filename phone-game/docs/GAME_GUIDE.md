@@ -1,0 +1,76 @@
+# Add a Quest Arcade game
+
+Create a folder under `src/games/` with `game.js`, `host.js`, `pad.js`, and `cover.svg`. The folder name and the manifest ID must match. The arcade discovers the game automatically. Add `preview.webm` in the same folder to play a muted loop on the game card.
+
+This example uses a phone's main button to count taps. Keep your real game-specific drawing, input and assets inside its folder.
+
+### game.js
+
+```js
+export default {
+  id: 'tap-party',
+  title: '톡톡 파티',
+  blurb: '폰을 눌러 점수를 모아요.',
+  players: [1, 4],
+  pose: 'upright',
+  roles: null,
+  options: [],
+  calibration: [{ kind: 'tap' }],
+  score: { label: '누른 횟수', unit: 'pts', better: 'higher' },
+  variant: () => 'default'
+};
+```
+
+### host.js
+
+```js
+export function createGame(ctx) {
+  const scores = new Map(ctx.players.map((p) => [p.id, 0]));
+  const display = document.createElement('p');
+  ctx.stage.append(display);
+  const draw = () => {
+    display.textContent = ctx.players.map((p) => p.name + ' ' + scores.get(p.id)).join(' · ');
+  };
+  draw();
+
+  const add = (p) => {
+    scores.set(p.id, scores.get(p.id) + 1);
+    draw();
+  };
+  const unsubscribe = ctx.onPadEvent((player, event) => {
+    if (event.type === 'tap') add(player);
+  });
+  const finish = () => {
+    ctx.finish(ctx.players.map((p) => ({ playerId: p.id, score: scores.get(p.id), detail: '' })));
+  };
+  const stop = ctx.onEnd(finish);
+  const timer = ctx.demo
+    ? setInterval(() => ctx.players.forEach(add), 600)
+    : setTimeout(finish, 15_000);
+  return {
+    dispose() {
+      unsubscribe();
+      stop();
+      clearInterval(timer);
+      display.remove();
+    }
+  };
+}
+```
+
+### pad.js
+
+```js
+export function createPad(ctx) {
+  const pad = document.createElement('button');
+  pad.textContent = '톡!';
+  pad.onclick = () => { ctx.vibrate(20); ctx.send({ type: 'tap' }); };
+  ctx.root.append(pad);
+  return { dispose() { pad.remove(); } };
+}
+```
+
+- Read continuous input from `player.input` in the host loop. Check `alive` before applying held buttons or axes. Use `ctx.setValues` for analog controls and reliable events for discrete actions.
+- Find calibration results by `kind` in `player.calibration`. Use the `skipped` flag to provide touch controls. For pointing controls, import `aimFromOrientation` from `../../platform/sensors.js` and pass the sensor orientation and the `aim-center` step's `zero`. Recenter by copying the current orientation into your own zero.
+- Give each leaderboard variant a stable ID. Finish by returning each player's numeric score or `null` when they have no record. Use `ctx.onEnd` to finish with the current scores when the host presses the end button.
+- Join with `/pad/?r=ROOM&sim=1` on a desktop to try the calibration and send simulated shakes. To see the SDK in a full game, start with `src/games/drive/`.

@@ -1,3 +1,5 @@
+.drive-canvas { display:block; width:100%; height:100%; }
+
 .huds {
   position: fixed;
   inset: 0;
@@ -92,20 +94,7 @@
   text-align: right;
 }
 
-.hint {
-  position: fixed;
-  left: 50%;
-  top: calc(50% + 250px);
-  max-width: min(520px, calc(100% - 40px));
-  margin: 0;
-  padding: 10px 16px;
-  border-radius: 12px;
-  background: rgb(14 17 24 / .7);
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
-  transform: translateX(-50%);
+@media (max-width:900px) {
+  .clock { left:12px; transform:none; font-size:16px; }
+  .speed strong { font-size:36px; }
 }
-
-.hint b { color: var(--mint); }

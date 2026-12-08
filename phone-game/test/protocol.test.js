@@ -37,3 +37,16 @@ test('Malformed packets are rejected instead of reaching the game', () => {
   assert.equal(isState({ ...good, b: '1' }), false);
   assert.equal(isState({ ...good, t: 'pong' }), false);
 });
+
+test('Game values, shake count and epoch round-trip and have bounded wire types', () => {
+  const packet = decode(encodeState(1, { o: null, a: null, r: null }, 0, [.25, -1], 65535, 42));
+  assert.ok(isState(packet));
+  assert.deepEqual(packet.v, [.25, -1]);
+  assert.equal(packet.k, 65535);
+  assert.equal(packet.e, 42);
+  assert.equal(isState({ ...packet, k: 65536 }), false);
+  assert.equal(isState({ ...packet, k: -.5 }), false);
+  assert.equal(isState({ ...packet, v: Array(9).fill(0) }), false);
+  assert.equal(isState({ ...packet, v: [Infinity] }), false);
+  assert.equal(isState({ ...packet, e: -1 }), false);
+});

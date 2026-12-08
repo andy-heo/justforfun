@@ -1,257 +1,541 @@
 import { PadLink } from '../shared/link.js';
-import { BUTTON, encodeState, isRoomCode, normalizeRoomCode } from '../shared/protocol.js';
+import { encodeState, isRoomCode, isValues, normalizeRoomCode } from '../shared/protocol.js';
 import { holdSide } from '../shared/steering.js';
+import { coverFor, games, importPad, scoreText } from '../platform/catalog.js';
+import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
+import { guide, updateGuide } from '../platform/guide.js';
+import { ShakeDetector } from '../platform/sensors.js';
+import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
+import '../shared/room.css';
+import '../platform/shell.css';
+import '../platform/guide.css';
 import './pad.css';
 
-const SEND_GAP = 14; // 초당 약 70회까지만 보낸다
-const HEARTBEAT = 100; // 센서가 없어도 버튼과 연결 상태가 전해지도록 보내는 최소 주기
-
 const query = new URLSearchParams(location.search);
-const game = query.get('g') === 'drive' ? 'drive' : 'lab'; // 게임 화면이 QR에 적어 준 버튼 배치
-const simulated = query.has('sim');
-const inApp = navigator.userAgent.match(/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i)?.[0];
+if (query.get('g') === 'lab') location.replace('./sensors.html' + location.search);
 
-const setup = document.querySelector('#setup');
-const play = document.querySelector('#play');
-const start = document.querySelector('#start');
-const roomInput = document.querySelector('#room-input');
-const warning = document.querySelector('#warning');
-const status = document.querySelector('#status');
-const player = document.querySelector('#player');
-const tilt = document.querySelector('#tilt');
-const rate = document.querySelector('#rate');
-const trouble = document.querySelector('#trouble');
-
-document.body.dataset.game = game;
-document.body.dataset.hold = 'ccw';
-for (const element of document.querySelectorAll('[data-for]')) element.hidden = element.dataset.for !== game;
-
-let room = normalizeRoomCode(query.get('r'));
-if (isRoomCode(room)) {
-  document.querySelector('#room').textContent = room;
-} else {
-  document.querySelector('#room-line').hidden = true;
-  document.querySelector('#room-entry').hidden = false;
-  start.disabled = true;
-  roomInput.addEventListener('input', () => {
-    room = normalizeRoomCode(roomInput.value);
-    start.disabled = !isRoomCode(room);
-  });
-}
-
-if (!isSecureContext) {
-  warning.textContent = '이 주소는 https가 아니라서 센서를 쓸 수 없어요. https 주소로 열어 주세요.';
-  warning.hidden = false;
-} else if (inApp) {
-  warning.textContent = '앱 안의 브라우저로 열렸어요. 센서가 안 되면 메뉴에서 "다른 브라우저로 열기"를 눌러 Safari나 Chrome에서 열어 주세요.';
-  warning.hidden = false;
-}
-
-// ── 센서 ─────────────────────────────────────────────────
-
-const sensors = { o: null, a: null, r: null };
+const simulated = query.get('sim') === '1';
+document.body.toggleAttribute('data-sim', simulated);
+const content = document.querySelector('#pad-content');
+const status = document.querySelector('#pad-status');
+const identity = document.querySelector('#pad-player');
+const detector = new ShakeDetector();
+const packet = { o: null, a: null, r: null };
+const sensors = {
+  get orientation() { return packet.o; },
+  get motion() { return packet.a; },
+  get shakes() { return detector.count; }
+};
+let values = [];
 let buttons = 0;
-let order = 0;
-let lastSent = 0;
-let sensorEvents = 0;
-let link = null;
-
-function push(force) {
-  const now = performance.now();
-  if (!link || (!force && now - lastSent < SEND_GAP)) return;
-  lastSent = now;
-  link.send(encodeState(++order, sensors, buttons));
-}
-
-// 아이폰은 사용자가 누른 순간에만 센서 허용을 물어볼 수 있다. 안드로이드는 묻지 않고 바로 된다.
-async function allowSensors() {
-  if (!isSecureContext) return 'insecure';
-  if (typeof DeviceOrientationEvent === 'undefined') return 'unsupported';
-  const askers = [DeviceOrientationEvent, window.DeviceMotionEvent]
-    .filter((type) => typeof type?.requestPermission === 'function');
+let sequence = 0;
+let lastSent = -Infinity;
+function makeEpoch() {
+  const now = Date.now();
   try {
-    const answers = await Promise.all(askers.map((type) => type.requestPermission()));
-    return answers.every((answer) => answer === 'granted') ? 'granted' : 'denied';
-  } catch {
-    return 'denied';
-  }
+    const epoch = Math.max(now, Number(sessionStorage.getItem('quest-page')) + 1);
+    sessionStorage.setItem('quest-page', String(epoch));
+    return epoch;
+  } catch { return now; }
 }
+const epoch = makeEpoch();
+let room = normalizeRoomCode(query.get('r'));
+let link;
+let scene;
+let game;
+let lifecycle = 0;
+let roomMessage = null;
+const resultUpdates = new Map();
+let padInstance;
+let padListeners = new Set();
+let earlyHostEvents = [];
+let calibration;
+let wake;
+let returningResult;
+
+function push(force = false) {
+  const now = performance.now();
+  if (!link || (!force && now - lastSent < 14)) return;
+  lastSent = now;
+  link.send(encodeState(++sequence, packet, buttons, values, detector.count & 65535, epoch));
+}
+
+function send(type, data = {}) {
+  return link?.sendReliable({ t: 'event', event: { type, run: scene?.run, phase: scene?.phase, ...data } });
+}
+
+function vibrate(ms) {
+  if (Number.isFinite(ms)) navigator.vibrate?.(Math.max(0, Math.min(200, ms)));
+}
+
+async function keepAwake() {
+  if (wake && !wake.released) return;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+
+async function lockScreen(fullscreen = false) {
+  if (simulated) return;
+  try {
+    if (fullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen?.();
+    if (document.body.dataset.pose === 'wheel') await screen.orientation?.lock?.('landscape');
+    else screen.orientation?.unlock?.();
+  } catch {}
+}
+
+async function allowSensors() {
+  if (!isSecureContext) return;
+  const askers = [window.DeviceOrientationEvent, window.DeviceMotionEvent]
+    .filter((type) => typeof type?.requestPermission === 'function');
+  try { await Promise.all(askers.map((type) => type.requestPermission())); } catch {}
+}
+
+const triple = (list) => list.every(Number.isFinite) ? list : null;
 
 function listenSensors() {
   addEventListener('deviceorientation', (event) => {
-    if (event.beta === null || event.gamma === null) return;
-    sensors.o = [event.alpha ?? 0, event.beta, event.gamma];
-    sensorEvents++;
-    push(false);
-  });
-  addEventListener('devicemotion', (event) => {
-    const gravity = event.accelerationIncludingGravity;
-    const spin = event.rotationRate;
-    if (gravity?.x != null) sensors.a = [gravity.x, gravity.y, gravity.z];
-    if (spin?.alpha != null) sensors.r = [spin.alpha, spin.beta, spin.gamma];
-  });
-}
-
-// 센서가 없는 컴퓨터에서 시험하는 용도.
-// 운전: 슬라이더가 핸들 각도다(폰을 가로로 세워 잡은 자세를 흉내 낸다).
-// 센서 시험: 네모 안을 끌면 기울기가, 슬라이더를 밀면 좌우 회전이 바뀐다.
-function simulateSensors() {
-  if (game === 'drive') {
-    const wheel = document.querySelector('#sim-wheel');
-    document.querySelector('#sim-wheel-row').hidden = false;
-    sensors.o = [0, 0, -90];
-    wheel.addEventListener('input', () => {
-      sensors.o[1] = Number(wheel.value);
-    });
-  } else {
-    const area = document.querySelector('#sim-area');
-    const dot = document.querySelector('#sim-dot');
-    const turn = document.querySelector('#sim-turn');
-    document.querySelector('#sim').hidden = false;
-    sensors.o = [0, 0, 0];
-
-    const drag = (event) => {
-      if (!area.hasPointerCapture(event.pointerId)) return;
-      const box = area.getBoundingClientRect();
-      const x = Math.min(1, Math.max(-1, (event.clientX - box.left) / box.width * 2 - 1));
-      const y = Math.min(1, Math.max(-1, (event.clientY - box.top) / box.height * 2 - 1));
-      sensors.o[2] = x * 80;
-      sensors.o[1] = y * 80;
-      dot.style.left = `${(x + 1) * 50}%`;
-      dot.style.top = `${(y + 1) * 50}%`;
-    };
-    area.addEventListener('pointerdown', (event) => {
-      area.setPointerCapture(event.pointerId);
-      drag(event);
-    });
-    area.addEventListener('pointermove', drag);
-    turn.addEventListener('input', () => {
-      sensors.o[0] = Number(turn.value);
-    });
-  }
-  setInterval(() => {
-    sensorEvents++;
-    push(false);
-  }, 1000 / 60);
-}
-
-// ── 화면 유지와 방향 고정 ────────────────────────────────
-
-async function keepAwake() {
-  try {
-    await navigator.wakeLock?.request('screen');
-  } catch {}
-}
-
-// 안드로이드만 된다. 아이폰은 화면 방향을 고정할 수 없어서, 운전 화면은 CSS로 직접 돌린다(pad.css).
-async function lockScreen() {
-  try {
-    await document.documentElement.requestFullscreen?.();
-    await screen.orientation?.lock?.(game === 'drive' ? 'landscape' : 'portrait');
-  } catch {}
-}
-
-// ── 버튼 ─────────────────────────────────────────────────
-
-function listenButtons() {
-  for (const key of document.querySelectorAll('[data-button]')) {
-    const bit = BUTTON[key.dataset.button];
-    const set = (down) => {
-      buttons = down ? buttons | bit : buttons & ~bit;
-      key.classList.toggle('down', down);
-      push(true);
-    };
-    key.addEventListener('pointerdown', (event) => {
-      set(true);
-      navigator.vibrate?.(12);
-      key.setPointerCapture(event.pointerId);
-    });
-    key.addEventListener('pointerup', () => set(false));
-    key.addEventListener('pointercancel', () => set(false));
-    key.addEventListener('contextmenu', (event) => event.preventDefault());
-  }
-}
-
-// ── 상태 표시 ────────────────────────────────────────────
-
-function showStatus({ relay, direct, id, host, fatal }) {
-  let text = '연결 중…';
-  if (fatal === 'full') text = '방이 가득 찼어요';
-  else if (fatal === 'replaced') text = '다른 탭에서 같은 컨트롤러가 열렸어요';
-  else if (direct) text = '연결됨 · 직접 연결';
-  else if (relay && host) text = '연결됨 · 중계 서버';
-  else if (relay) text = '컴퓨터에서 게임 화면을 기다리는 중';
-  status.textContent = text;
-  status.classList.toggle('ready', direct || (relay && host));
-  player.textContent = id ? `폰 ${id}` : '';
-}
-
-// 게임 화면이 보내는 요청. 지금은 진동뿐이다(안드로이드만 울린다).
-function fromGame(message) {
-  if (message.t === 'buzz' && Number.isFinite(message.ms)) navigator.vibrate?.(Math.min(200, Math.max(0, message.ms)));
-}
-
-function explainSilence(permission) {
-  const reasons = {
-    insecure: 'https 주소가 아니라서 센서를 쓸 수 없어요.',
-    denied: '센서 사용이 허용되지 않았어요. 이 탭을 닫고 QR을 다시 찍은 뒤 "허용"을 눌러 주세요. 그래도 묻지 않으면 브라우저 앱을 완전히 껐다 켜 주세요.',
-    unsupported: '이 브라우저는 기울기 센서를 지원하지 않아요.'
-  };
-  const reason = reasons[permission]
-    ?? (inApp
-      ? '센서 값이 오지 않아요. 앱 안의 브라우저가 막았을 수 있으니 Safari나 Chrome에서 열어 주세요.'
-      : '센서 값이 오지 않아요. 이 기기에 기울기 센서가 없을 수 있어요.');
-  const simulate = new URL(location.href);
-  simulate.searchParams.set('r', room);
-  simulate.searchParams.set('sim', '1');
-  trouble.textContent = `${reason} `;
-  const anchor = document.createElement('a');
-  anchor.href = simulate.href;
-  anchor.textContent = '센서 없이 시험하기';
-  trouble.append(anchor);
-  trouble.hidden = false;
-}
-
-function watchSensors(permission) {
-  setTimeout(() => {
-    if (!sensorEvents) explainSilence(permission);
-  }, 2000);
-  setInterval(() => {
-    if (!sensors.o) return;
-    const [alpha, beta, gamma] = sensors.o;
-    tilt.textContent = `회전 ${Math.round(alpha)}°  앞뒤 ${Math.round(beta)}°  좌우 ${Math.round(gamma)}°`;
-    trouble.hidden = true;
-    // 폰을 어느 쪽으로 눕혀 잡았는지. 세로로 고정된 화면을 그쪽에 맞춰 돌리는 데 쓴다.
-    const side = holdSide(beta, gamma);
+    const orientation = triple([event.alpha ?? 0, event.beta, event.gamma]);
+    if (!orientation) return;
+    packet.o = orientation;
+    const side = holdSide(event.beta, event.gamma);
     if (side) document.body.dataset.hold = side;
-  }, 200);
-  setInterval(() => {
-    rate.textContent = `센서 ${sensorEvents}회/초`;
-    sensorEvents = 0;
-  }, 1000);
+    push();
+  });
+  addEventListener('devicemotion', ({ accelerationIncludingGravity: gravity, acceleration, rotationRate }) => {
+    const motion = gravity && triple([gravity.x, gravity.y, gravity.z]);
+    if (motion) {
+      packet.a = motion;
+      detector.update(motion, performance.now(), acceleration && triple([acceleration.x, acceleration.y, acceleration.z]));
+    }
+    if (rotationRate) packet.r = triple([rotationRate.alpha, rotationRate.beta, rotationRate.gamma]);
+    push();
+  });
 }
 
-// ── 시작 ─────────────────────────────────────────────────
+function showStatus(current) {
+  const { relay, direct, host, fatal } = current;
+  status.dataset.ready = String(host && (relay || direct));
+  status.textContent = fatal === 'full' ? '방이 가득 찼어요.'
+    : fatal === 'replaced' ? '다른 탭에서 같은 컨트롤러를 열었어요.'
+      : host && (relay || direct) ? `방 ${room} · 연결됐어요`
+        : relay ? '컴퓨터에서 방을 열어 주세요.' : '방에 연결하는 중이에요…';
+}
 
-start.addEventListener('click', async () => {
-  start.disabled = true;
-  // 센서 허용 요청은 누른 직후, 다른 일을 기다리기 전에 해야 아이폰이 받아 준다.
-  const asking = simulated ? Promise.resolve('simulated') : allowSensors();
-  if (!simulated) lockScreen();
-  keepAwake();
-  const permission = await asking;
+function fromHost(message) {
+  if (message.t === 'welcome') roomMessage = message.user ?? null;
+  if (message.t === 'welcome' || message.t === 'host' && message.on) send('ready', { tab: link.tabId });
+  if (message.t === 'scene') setScene(message);
+  if (message.t === 'buzz') vibrate(message.ms);
+  if (message.t === 'event' && scene?.phase === 'play' && scene.run === message.run) {
+    if (!padInstance && !padListeners.size && earlyHostEvents.length < 64) earlyHostEvents.push(message.event);
+    for (const callback of padListeners) callback(message.event);
+  }
+  if (message.t === 'result') {
+    resultUpdates.set(resultKey(message.game, message.variant, message.score), message);
+    if (resultUpdates.size > 24) resultUpdates.delete(resultUpdates.keys().next().value);
+    if (scene?.phase === 'results' || returningResult) renderResults();
+  }
+}
 
-  setup.hidden = true;
-  play.hidden = false;
-  link = new PadLink(room, { onStatus: showStatus, onMessage: fromGame });
-  if (simulated) simulateSensors();
-  else listenSensors();
-  listenButtons();
-  watchSensors(permission);
+function view(name, ...children) {
+  content.dataset.scene = name;
+  content.classList.remove('scene-in');
+  void content.offsetWidth;
+  content.classList.add('scene-in');
+  content.replaceChildren(...children);
+}
+
+function title(heading, description) {
+  const intro = element('div', 'pad-intro');
+  intro.append(element('h1', '', heading));
+  if (description) intro.append(element('p', 'muted', description));
+  return intro;
+}
+
+function start() {
+  const joined = isRoomCode(room);
+  const card = element('div', 'panel start-card');
+  const intro = title('폰으로 플레이해요', '센서를 써도 되는지 물으면 허용을 눌러 주세요.');
+  const confirm = button('방에 들어가기', () => {
+    confirm.disabled = true;
+    if (!simulated) {
+      allowSensors();
+      lockScreen(true);
+    }
+    keepAwake();
+    connect();
+  }, 'primary');
+  if (joined) card.append(element('strong', 'room-code', room));
+  else {
+    const label = element('label', 'entry-label', '컴퓨터 화면의 방 코드');
+    const input = element('input', 'room-entry');
+    Object.assign(input, { type: 'text', maxLength: 4, autocapitalize: 'characters', autocomplete: 'off', spellcheck: false, placeholder: 'ABCD' });
+    input.oninput = () => {
+      room = normalizeRoomCode(input.value);
+      confirm.disabled = !isRoomCode(room);
+    };
+    input.onkeydown = (event) => { if (event.key === 'Enter' && !confirm.disabled) confirm.click(); };
+    confirm.disabled = true;
+    label.append(input);
+    card.append(label);
+  }
+  card.append(confirm);
+  if (!isSecureContext) card.append(element('p', 'muted', '센서를 쓰려면 HTTPS로 열어 주세요.'));
+  view('start', intro, card);
+}
+
+function connect() {
+  query.set('r', room);
+  history.replaceState(null, '', location.pathname + '?' + query);
+  try {
+    sessionStorage.setItem('quest-room', room);
+    const key = 'quest-result:' + room;
+    const cached = JSON.parse(sessionStorage.getItem(key));
+    sessionStorage.removeItem(key);
+    if (cached && Date.now() - cached.at < 600_000) returningResult = cached;
+  } catch {}
+  view('waiting', title('컴퓨터 화면을 기다려요', '방이 열리면 컨트롤러가 자동으로 연결돼요.'));
+  status.textContent = '방에 연결하는 중이에요…';
+  link = new PadLink(room, { onStatus: showStatus, onMessage: fromHost });
+  if (!simulated) listenSensors();
   setInterval(() => {
-    if (performance.now() - lastSent > HEARTBEAT) push(true);
-  }, HEARTBEAT);
+    if (performance.now() - lastSent >= 70) push(true);
+    if (scene?.phase === 'calibrate') calibration?.tick();
+  }, 50);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) keepAwake();
+    if (!document.hidden) {
+      keepAwake();
+      send('ready', { tab: link.tabId });
+    } else releaseInput();
   });
-});
+  addEventListener('pagehide', releaseInput);
+}
+
+function releaseInput() {
+  values = [];
+  buttons = 0;
+  push(true);
+}
+
+function setScene(next, resume = false) {
+  const previous = scene;
+  const unchanged = !resume && previous?.phase === next.phase && previous.run === next.run && previous.active === next.active;
+  scene = next;
+  game = games.find((item) => item.id === scene.game);
+  if (!game) return;
+  const player = scene.player;
+  identity.hidden = !player;
+  if (player) {
+    const name = player.name || roomMessage?.name || `P${player.slot}`;
+    identity.textContent = name;
+    identity.style.setProperty('--player-color', player.color);
+    document.body.style.setProperty('--accent', player.color);
+  }
+  if (returningResult && next.phase === 'results' && next.game === returningResult.game && next.run === returningResult.run) {
+    returningResult = null;
+  }
+  const nextPose = !returningResult && next.active && ['play', 'calibrate'].includes(next.phase) ? game.pose : 'upright';
+  if (document.body.dataset.pose !== nextPose) {
+    document.body.dataset.pose = nextPose;
+    lockScreen();
+  }
+  if (!unchanged) {
+    lifecycle++;
+    calibration = null;
+    padInstance?.dispose();
+    padInstance = null;
+    padListeners = new Set();
+    earlyHostEvents = [];
+    releaseInput();
+    if (next.phase !== 'results' && previous?.phase === 'results') resultUpdates.clear();
+  }
+  if (returningResult) {
+    renderResults();
+    return;
+  }
+  if (next.phase === 'home') renderHome();
+  if (next.phase === 'lobby') renderLobby();
+  if (next.phase === 'calibrate' && (!unchanged || next.step !== previous.step)) renderCalibration();
+  if (next.phase === 'play' && !unchanged) renderPlay();
+  if (next.phase === 'results') renderResults();
+}
+
+function renderHome() {
+  const card = element('div', 'panel pad-selection');
+  const cover = element('img');
+  cover.alt = '';
+  cover.src = coverFor(game.id);
+  card.append(cover, title(game.title, game.blurb));
+  const controls = element('div', 'remote');
+  const previous = button('◀', () => send('browse', { direction: -1 }));
+  const next = button('▶', () => send('browse', { direction: 1 }));
+  previous.setAttribute('aria-label', '이전 게임');
+  next.setAttribute('aria-label', '다음 게임');
+  controls.append(previous, button('선택', () => { vibrate(16); send('select'); }, 'primary'), next);
+  view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls);
+}
+
+function renderLobby() {
+  const slots = element('div', 'pad-slots');
+  for (const slot of [1, 2, 3, 4]) {
+    const occupant = scene.roster.find((player) => player.slot === slot);
+    const control = button(`P${slot}${occupant && occupant.name !== `P${slot}` ? ' · ' + occupant.name : ''}`,
+      () => { vibrate(16); send('slot', { slot }); });
+    control.setAttribute('aria-pressed', String(scene.player.slot === slot));
+    slots.append(control);
+  }
+  const panel = element('div', 'panel pad-settings');
+  panel.append(element('h2', '', '자리를 골라요'), slots);
+  if (scene.active && game.roles?.length) {
+    const roles = element('div', 'pad-options');
+    for (const role of game.roles) {
+      const control = button(role.name, () => send('role', { role: role.id }));
+      control.setAttribute('aria-pressed', String(scene.player.role === role.id));
+      roles.append(control);
+    }
+    panel.append(element('h2', '', '역할을 골라요'), roles);
+  }
+  const settings = element('div', 'panel pad-settings');
+  if (game.options.length) {
+    settings.append(element('h2', '', '게임 설정'));
+    for (const item of game.options) {
+      const label = element('label', '', item.name);
+      const select = element('select');
+      for (const choice of item.choices) {
+        const option = element('option', '', choice.name);
+        option.value = choice.id;
+        select.append(option);
+      }
+      select.value = scene.options[item.id];
+      select.onchange = () => send('option', { id: item.id, value: select.value });
+      label.append(select);
+      settings.append(label);
+    }
+  }
+  const items = [title(game.title, scene.active ? '컴퓨터에서 시작하면 자세를 맞춰요.' : '참가하려면 앞쪽 자리로 바꿔요.'), panel];
+  if (settings.childElementCount) items.push(settings);
+  if (scene.lobbyMessage) items.push(element('p', 'muted', scene.lobbyMessage));
+  view('lobby', ...items);
+}
+
+const simOrientation = (pose) => ({
+  upright: [0, 90, 0], wheel: [0, 0, -90], gun: [0, 0, 0], flat: [0, 0, 0]
+})[pose];
+
+let simShakeAt = 0;
+function simulateShake() {
+  const begin = Math.max(performance.now() + 5, simShakeAt);
+  simShakeAt = begin + 330;
+  for (const [time, x] of [[0, 0], [20, 11], [50, 11], [95, -11], [120, -11], [160, 0]]) {
+    setTimeout(() => {
+      packet.a = [x, 0, 9.8];
+      detector.update(packet.a, performance.now(), [x, 0, 0]);
+      push(true);
+    }, begin + time - performance.now());
+  }
+}
+
+function renderCalibration() {
+  const step = game.calibration[scene.step];
+  if (!scene.active) {
+    view('calibrate', title('다음 게임에 함께해요', '이번 게임이 끝날 때까지 잠깐 기다려 주세요.'));
+    return;
+  }
+  if (!step) {
+    const art = guide(game.pose, { kind: 'hold' }, 1);
+    updateGuide(art, 1, 'done');
+    view('calibrate', title('준비됐어요', '친구가 준비될 때까지 기다려요.'), art);
+    return;
+  }
+  const effectivePose = step.kind === 'aim-center' ? 'gun' : game.pose;
+  const art = guide(effectivePose, step);
+  const panel = element('div', 'panel pad-calibration');
+  const progress = element('p', 'muted cal-count', `${scene.step + 1} / ${game.calibration.length}`);
+  const skip = button('건너뛰기', () => finish(true), 'skip');
+  skip.hidden = true;
+  const startAt = performance.now();
+  const current = scene.step;
+  const run = scene.run;
+  const model = new CalibrationStep(step, game.pose, detector.count);
+  let finger;
+  let sent = -Infinity;
+  let complete = false;
+
+  function finish(skipped) {
+    if (complete) return;
+    complete = true;
+    updateGuide(art, 1, skipped ? 'skipped' : 'done');
+    progress.textContent = skipped ? '건너뛰었어요' : '좋아요!';
+    skip.hidden = true;
+    if (!skipped) vibrate(45);
+    const orientation = packet.o && [...packet.o];
+    send('progress', { step: current, progress: 1, feedback: skipped ? 'skipped' : 'done' });
+    const end = () => {
+      if (scene?.phase !== 'calibrate' || scene.run !== run || scene.step !== current) return;
+      if (link.status.relay && link.status.host) send('complete', { step: current, skipped, orientation });
+      setTimeout(end, 700);
+    };
+    setTimeout(end, 340);
+  }
+
+  panel.onpointerdown = (event) => {
+    if (!['tap', 'swipe'].includes(step.kind) || event.target.closest('button')) return;
+    panel.setPointerCapture(event.pointerId);
+    finger = [event.clientX, event.clientY];
+  };
+  panel.onpointerup = (event) => {
+    if (!finger) return;
+    const [x, y] = finger;
+    finger = null;
+    let dx = event.clientX - x;
+    let dy = event.clientY - y;
+    if (!simulated && game.pose === 'wheel' && matchMedia('(orientation: portrait)').matches) {
+      [dx, dy] = document.body.dataset.hold === 'cw' ? [-dy, dx] : [dy, -dx];
+    }
+    model.gesture(dx, dy);
+  };
+  panel.onpointercancel = () => { finger = null; };
+
+  panel.append(art, progress);
+  if (simulated) {
+    packet.o = simOrientation(effectivePose);
+    const simulate = () => {
+      if (step.kind === 'shake') { simulateShake(); return; }
+      if (step.kind === 'tap') model.gesture(0, 0);
+      if (step.kind === 'swipe') model.gesture(
+        { left: -70, right: 70 }[step.direction] ?? 0,
+        { up: -70, down: 70 }[step.direction] ?? 0
+      );
+      if (step.kind === 'turn') packet.o = [0, step.direction === 'left' ? -28 : 28, -90];
+      if (step.kind === 'flick') {
+        const started = performance.now();
+        model.sample(packet.o, detector.count, started);
+        packet.o = [0, packet.o[1] + (step.direction === 'up' ? 28 : -28), packet.o[2]];
+        model.sample(packet.o, detector.count, started + 1);
+      }
+    };
+    // 멈추는 동작은 실제 센서처럼 시작 버튼을 누른 뒤 시간을 재요.
+    if (step.kind === 'hold' || step.kind === 'aim-center') {
+      const steady = packet.o;
+      packet.o = null;
+      panel.append(button('동작 해 보기', () => { packet.o = steady; }, 'simulate-step'));
+    } else panel.append(button(step.kind === 'shake' ? '한 번 흔들기' : '동작 해 보기', simulate, 'simulate-step'));
+  }
+  panel.append(skip);
+  view('calibrate', title(stepText(step), poseText[effectivePose]), panel);
+  calibration = {
+    tick() {
+      if (complete) return;
+      const now = performance.now();
+      if (now - startAt >= 5000) skip.hidden = false;
+      const amount = model.sample(packet.o, detector.count, now);
+      updateGuide(art, amount);
+      if (amount >= 1) finish(false);
+      else if (now - sent > 150) {
+        send('progress', { step: current, progress: amount });
+        sent = now;
+      }
+    }
+  };
+}
+
+async function renderPlay() {
+  if (!scene.active) {
+    view('play', title('다음 게임에 함께해요', '이번 게임이 끝날 때까지 잠깐 기다려 주세요.'));
+    return;
+  }
+  const mount = element('div', 'game-pad');
+  const ready = [mount];
+  if (simulated && game.pose === 'wheel') {
+    const steer = element('input');
+    Object.assign(steer, { type: 'range', min: '-55', max: '55', value: '0' });
+    const label = element('label', 'sim-controls', '핸들');
+    steer.oninput = () => { packet.o = [0, Number(steer.value), -90]; push(true); };
+    packet.o = simOrientation('wheel');
+    label.append(steer, button('흔들기', simulateShake));
+    ready.push(label);
+  } else if (simulated) ready.push(button('흔들기', simulateShake, 'sim-controls'));
+  mount.textContent = '컨트롤러를 여는 중이에요…';
+  view('play', ...ready);
+  const ticket = lifecycle;
+  try {
+    const module = await importPad(game.id);
+    if (ticket !== lifecycle) return;
+    const callbacks = padListeners;
+    mount.replaceChildren();
+    padInstance = module.createPad({
+      root: mount, player: scene.player, options: scene.options, sensors,
+      setButton(bit, down) {
+        if (ticket !== lifecycle || !Number.isInteger(bit)) return;
+        buttons = down ? buttons | bit : buttons & ~bit;
+        push(true);
+      },
+      setValues(numbers) {
+        if (ticket !== lifecycle || !isValues(numbers)) return;
+        values = [...numbers];
+        push(true);
+      },
+      send: (event) => ticket === lifecycle && send('game', { event }),
+      onMessage(callback) {
+        callbacks.add(callback);
+        return () => callbacks.delete(callback);
+      },
+      vibrate
+    });
+    for (const event of earlyHostEvents.splice(0)) {
+      for (const callback of callbacks) callback(event);
+    }
+  } catch (error) {
+    console.error(error);
+    if (ticket === lifecycle) mount.textContent = '컨트롤러를 열지 못했어요. 다시 연결해 주세요.';
+  }
+}
+
+const resultKey = (gameId, variant, score) => JSON.stringify([gameId, variant, score]);
+
+function renderResults() {
+  const data = returningResult ?? scene;
+  const entry = games.find(({ id }) => id === data.game);
+  if (!entry) return;
+  const row = data.result;
+  const update = resultUpdates.get(resultKey(entry.id, data.variant, row?.score));
+  const saved = row?.status === 'saved' || update?.status === 'saved';
+  const pending = !saved && (row?.status === 'pending' || update?.status === 'pending');
+  const card = element('div', 'panel pad-score');
+  card.append(
+    element('span', 'chip', row?.rank ? `${row.rank}위` : entry.score.label),
+    element('strong', 'pad-score-value', scoreText(row?.score, entry.score.unit))
+  );
+  if (row?.detail) card.append(element('p', 'muted', row.detail));
+  if (Number.isFinite(row?.score)) {
+    const feedback = saved ? '기록을 저장했어요.' : data.unavailable ? serverWaiting
+      : pending ? '로그인하면 이 기록을 남길 수 있어요.'
+        : data.posting ? '기록을 확인하는 중이에요…' : '기록을 저장하지 못했어요.';
+    card.append(element('p', 'muted', feedback));
+    if (!saved && (!data.posting || pending)) {
+      const login = loginLink('Torch로 로그인하고 기록 남기기');
+      login.onclick = () => {
+        const { game, variant, run, result, unavailable } = data;
+        try {
+          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, result, unavailable, at: Date.now() }));
+        } catch {}
+      };
+      card.append(login);
+    }
+  }
+  const actions = element('div', 'actions');
+  if (returningResult) actions.append(button('방으로 돌아가기', () => {
+    returningResult = null;
+    if (scene) setScene(scene, true);
+  }, 'primary'));
+  else actions.append(button('홈으로', () => send('home')), button('한 번 더', () => send('replay'), 'primary'));
+  view('results', title('내 기록을 확인해요', entry.title), card, actions);
+}
+
+if (query.get('g') !== 'lab') {
+  let returning = false;
+  try { returning = isRoomCode(room) && sessionStorage.getItem('quest-room') === room; } catch {}
+  if (returning) {
+    connect();
+    keepAwake();
+  } else start();
+}

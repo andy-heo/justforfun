@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const page = (path) => fileURLToPath(new URL(path, import.meta.url));
+const worker = `127.0.0.1:${process.env.WRANGLER_PORT || 8787}`;
 
 export default defineConfig({
   root: 'src',
@@ -11,15 +12,18 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        drive: page('./src/index.html'),
+        arcade: page('./src/index.html'),
         lab: page('./src/lab/index.html'),
-        pad: page('./src/pad/index.html')
+        pad: page('./src/pad/index.html'),
+        sensors: page('./src/pad/sensors.html')
       }
     }
   },
   server: {
     proxy: {
-      '/ws': { target: 'ws://127.0.0.1:8787', ws: true }
+      '/ws': { target: `ws://${worker}`, ws: true },
+      '/api': { target: `http://${worker}` },
+      '/auth': { target: `http://${worker}` }
     }
   }
 });

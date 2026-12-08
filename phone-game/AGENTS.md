@@ -90,34 +90,55 @@ export default {
 - `ctx.players`: `[{ id, slot, name, color, role, calibration, input, send(message), buzz(ms) }]`.
   `input` exposes the latest phone state: `state` (packet or null), `buttons`, `values`, `shakes`
   (monotonic count), `alive` (false when the phone has been silent > 0.5 s — treat as hands off).
-- `ctx.options`, `ctx.audio` (an unlocked `AudioContext`), `ctx.onPadEvent((player, event) => …)`.
+- `ctx.options`, `ctx.audio` (`AudioContext` or `null` if unavailable),
+  `ctx.onPadEvent((player, event) => …)`. The host unlocks audio on its first interaction.
+  If a phone starts play before the host has interacted, the host can tap **소리 켜기**.
+- `ctx.onEnd(callback)`: call `ctx.finish` with the current scores when the host ends a session.
+  Both listener registration functions return an unsubscribe callback.
 - `ctx.demo`: true when the arcade plays the game by itself for a preview (no phones). The game
   must then drive every player with a bot and loop for at least 12 s.
-- `ctx.finish(results)`: `[{ playerId, score, detail }]`. The platform shows results and submits them.
+- `ctx.finish(results)`: `[{ playerId, score, detail }]`. Use a finite numeric score or `null`
+  for an unrecorded attempt, and an optional text detail. The platform ranks finite scores and
+  submits them. A game keeps the same player objects for the duration of a run.
 - Games render split-screen or shared-screen as fits; they must handle 1, 2, 3 and 4 players and a
   phone that goes silent mid-game.
 
 `src/games/<id>/pad.js` — `export function createPad(ctx)` returns `{ dispose() }`:
 
 - `ctx.root`: element inside the pad shell (the shell owns status bar, orientation, wake lock).
-- `ctx.player` (`slot`, `color`, `role`, `name`), `ctx.options`, `ctx.sensors` (live `orientation`,
+- `ctx.player` (`id`, `slot`, `color`, `role`, `name`, `calibration`), `ctx.options`, `ctx.sensors` (live `orientation`,
   `motion`, `shakes`), `ctx.setButton(bit, down)`, `ctx.setValues(numbers)`, `ctx.send(event)`
   (reliable, to the host game), `ctx.onMessage(cb)` (reliable, from the host game), `ctx.vibrate(ms)`.
+  `orientation` is `[alpha, beta, gamma]` in degrees or `null`, `motion` is
+  `[x, y, z]` with gravity or `null`, and `shakes` counts from phone page start.
+  `ctx.onMessage` returns an unsubscribe callback. Reliable events are JSON values sent over
+  the connected relay. `send` returns `false` when the relay is unavailable.
 
 Games are discovered with `import.meta.glob('../games/*/game.js')`; adding a game never edits a
 shared file. A game owns only its own folder.
 
 ### State packet additions
 
-- `v`: up to 8 game-defined numbers set with `ctx.setValues` (touch position, scroll offset, …).
+- `v`: up to 8 finite game-defined numbers set with `ctx.setValues` (touch position, scroll offset, …).
 - `k`: cumulative shake count (uint16, wraps) from the platform's shake detector. Counted on the
-  phone so lost packets never lose shakes.
+  phone so the host recovers shakes across lost packets using the wrapped difference.
+- `e`: increasing, nonnegative safe-integer page epoch. It distinguishes a restart from old
+  out-of-order packets. Older senders may omit these fields. `PadInput` exposes `[]` for missing
+  values and keeps its monotonic shake total across page epochs.
 
 ### Calibration step kinds (provided by the platform)
 
 `hold` (keep the pose still, `seconds`), `turn` (`direction`: left | right, for wheels),
-`aim-center` (point at the middle of the screen and hold; stores the aim zero), `shake` (`count`),
-`tap`, `swipe` (`direction`), `flick` (`direction`: up | down). Results are on `player.calibration`.
+`aim-center` (point at the middle of the screen and hold; optional `seconds`), `shake` (`count`),
+`tap`, `swipe` (`direction`: left | right | up | down), `flick` (`direction`: up | down).
+`player.calibration` is an ordered array of `{ kind, skipped, orientation?, zero? }`.
+`orientation` is the most recent orientation on completion when available. A completed
+`aim-center` stores the same orientation as `zero`. A skipped step has no orientation or zero.
+The array is available on both host and pad.
+
+`aimFromOrientation(orientation, zero, range = 35)` in `src/platform/sensors.js` maps the
+phone's top edge relative to zero to `{ x, y }` in −1..1 (right and down are positive).
+Save a new copy of the current orientation as zero to recenter.
 
 ## Server contract (`worker/`)
 
