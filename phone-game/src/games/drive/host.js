@@ -1,358 +1,241 @@
-// 운전 게임. 폰을 가로로 잡고 핸들처럼 돌려 조종한다. 폰마다 차 한 대와 화면 한 칸이 생긴다.
-
-import { PerspectiveCamera, WebGLRenderer } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
-import { steerFromTilt } from '../../shared/steering.js';
-import { CAR, createCar, stepCar } from './car.js';
-import { createTrack, LapTimer, ROAD_HALF, WALL_OFFSET } from './track.js';
-import { createCarModel, createWorld } from './world.js';
+import { upVector, wheelAngle } from '../../shared/steering.js';
+import { clamp, wrapAngle } from './car.js';
+import { courses } from './game.js';
+import { createHud, timeText } from './hud.js';
+import { STEP, createRace, stepRace, standings } from './race.js';
+import { createRenderer } from './renderer.js';
+import { raceSound } from './sound.js';
+import { createTrack } from './track.js';
 import './drive.css';
 
-import { botControls } from './bot.js';
+const botNames = ['소라', '모루', '누룽', '보미', '깜빡', '연두'];
+const botColors = ['#c375fa', '#f9ac81', '#7bbde4', '#e0d986', '#bfcad7', '#baec9f'];
+const labels = {
+  boost: '부스트!', stall: '너무 일찍 밟았어요', hit: '아이템에 맞았어요!',
+  block: '방패로 막았어요', reset: '코스로 돌아왔어요', haze: '비눗안개가 피었어요', finish: '완주했어요!'
+};
+const vibration = { pickup: 43, use: 32, boost: 55, hit: 125, haze: 84, block: 62, bump: 22, reset: 50, finish: 105 };
 
-const STEP = 1 / 120;
-const BRAKE = BUTTON.A;
-const GAS = BUTTON.B;
-const RESET_HOLD = 1;
-const BEST_KEY = 'drive-best-lap';
+function angle(o) { return o ? wheelAngle(o[1],o[2]) : 0; }
+
+function wheel(racer, orientation) {
+  if (!orientation) return 0;
+  const [x,y] = upVector(orientation[1],orientation[2]);
+  if (Math.hypot(x,y) < .38) return 0;
+  const neutral = angle(racer.neutral);
+  const lean = wrapAngle(angle(orientation) - neutral);
+  const taught = racer.turns[Math.sign(lean)];
+  const full = taught ? clamp(Math.abs(wrapAngle(angle(taught) - neutral)) * 1.15,.31,.69) : .64;
+  return Math.sign(lean) * clamp((Math.abs(lean) - .035) / (full - .035),0,1);
+}
 
 export function createGame(ctx) {
-  const track = createTrack();
-  const world = createWorld(track);
+  const entrants = ctx.players.map((player,i) => ({
+    player, id: player.id, name: ctx.demo ? botNames[i] : player.name, color: player.color, bot: ctx.demo
+  }));
+  if (ctx.demo || ctx.options.bots !== 'off') {
+    for (let i = entrants.length; i < 6; i++) entrants.push({ id: `ai-${i}`, name: botNames[i], color: botColors[i], bot: true });
+  }
+  const key = ctx.options.track === 'frost' ? 'frost' : 'mesa';
+  const course = courses[key];
+  const track = createTrack(course.points);
+  const laps = [2,3,4].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 3;
+  const race = createRace(track,entrants,{ laps, emit });
+  const views = race.racers.filter(racer => racer.player);
+  const controls = new Map();
+  const sound = raceSound(ctx.audio);
+
   const canvas = document.createElement('canvas');
-  canvas.className = 'drive-canvas';
-  canvas.setAttribute('aria-label', '운전 게임 화면');
-  const huds = document.createElement('div');
-  huds.className = 'huds';
-  ctx.stage.append(canvas, huds);
-  const hudTemplate = document.createElement('template');
-  hudTemplate.innerHTML = `<section class="hud">
-    <p class="clock" data-field="time"></p>
-    <p class="flash" data-field="flash" hidden></p>
-    <dl class="laps">
-      <div><dt>바퀴</dt><dd data-field="laps">0</dd></div>
-      <div><dt>직전</dt><dd data-field="last">–</dd></div>
-      <div><dt>최고</dt><dd data-field="best">–</dd></div>
-    </dl>
-    <p class="who"><strong data-field="name"></strong><span data-field="connection"></span></p>
-    <p class="speed"><strong data-field="speed">0</strong> km/h</p>
-  </section>`;
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-
-  function resize() {
-    renderer.setSize(ctx.stage.clientWidth, ctx.stage.clientHeight, false);
+  canvas.className = 'kart-canvas';
+  canvas.setAttribute('aria-label','스파크 카트 경기 화면');
+  const overlay = document.createElement('div');
+  overlay.className = 'kart-overlay';
+  const moment = document.createElement('div');
+  moment.className = 'kart-moment';
+  const card = document.createElement('div');
+  card.className = 'kart-moment-card';
+  moment.append(card);
+  ctx.stage.append(canvas,overlay,moment);
+  const remove = () => { canvas.remove(); overlay.remove(); moment.remove(); };
+  let display;
+  try {
+    display = createRenderer(ctx.stage,canvas,track,key,race);
+  } catch (error) {
+    console.error(error);
+    moment.dataset.phase = 'podium';
+    card.textContent = '이 화면에서는 3D 경기를 열 수 없어요.';
+    const fail = () => ctx.finish(ctx.players.map(p => ({ playerId: p.id, score: null, detail: '3D 화면을 열지 못했어요' })));
+    const timer = setTimeout(fail,2400);
+    const stop = ctx.onEnd(fail);
+    return { dispose() { clearTimeout(timer); stop(); remove(); } };
   }
-  addEventListener('resize', resize);
-  resize();
-
-  function readBest() {
-    try {
-      const value = Number(localStorage.getItem(BEST_KEY));
-      return value > 0 ? value : null;
-    } catch {
-      return null;
-    }
+  const hud = createHud(overlay,views,track,race);
+  for (const racer of views) {
+    const calibration = racer.player.calibration ?? [];
+    racer.neutral = calibration.find(step => step.kind === 'hold')?.orientation;
+    racer.turns = Object.fromEntries(calibration.filter(step => step.kind === 'turn')
+      .map((step,i) => [i === 0 ? -1 : 1,step.orientation]));
+    racer.lastBuzz = -Infinity;
   }
 
-  let best = readBest();
-  let clock = 0; // 게임 안에서 흐른 시간 (초). 탭이 멈춰 있던 시간은 세지 않는다.
-
-  // ── 참가자 ───────────────────────────────────────────────
-
-  const players = new Map();
+  const keyEvents = new AbortController();
   const keys = new Set();
-
-  function place(player, index, lateral) {
-    const [x, z] = track.point(index, lateral);
-    player.car = createCar(x, z, track.heading(index));
-    player.index = index;
-    player.view = player.car.heading;
-  }
-
-  function addPlayer(arcadePlayer, order) {
-    const { id, slot, color, input } = arcadePlayer;
-    const hud = hudTemplate.content.firstElementChild.cloneNode(true);
-    const fields = {};
-    for (const element of hud.querySelectorAll('[data-field]')) fields[element.dataset.field] = element;
-    fields.name.textContent = arcadePlayer.name;
-    fields.name.style.color = color;
-    huds.append(hud);
-
-    const start = (track.size - 8 - 5 * order) % track.size;
-    const player = {
-      id, slot, arcadePlayer, hud, fields, input,
-      look: createCarModel(color),
-      camera: new PerspectiveCamera(62, 1, .5, 1400),
-      timer: new LapTimer(track.size, start),
-      bothHeld: 0,
-      buzzed: 0,
-      flashUntil: 0,
-      controls: { steer: 0, gas: 0, brake: 0 }
-    };
-    place(player, start, ctx.demo ? 0 : order % 2 ? 3 : -3);
-    world.scene.add(player.look.model);
-    players.set(id, player);
-  }
-
-  // 화면을 참가자 수만큼 나눠요.
-  function arrange() {
-    const columns = players.size > 1 ? 2 : 1;
-    const rows = Math.ceil(players.size / columns);
-    [...players.values()].forEach((player, order) => {
-      player.box = { x: (order % columns) / columns, y: Math.floor(order / columns) / rows, w: 1 / columns, h: 1 / rows };
-      Object.assign(player.hud.style, {
-        left: `${player.box.x * 100}%`,
-        top: `${player.box.y * 100}%`,
-        width: `${player.box.w * 100}%`,
-        height: `${player.box.h * 100}%`
-      });
-    });
-  }
-
-  ctx.players.forEach(addPlayer);
-  arrange();
-
-  const inputEvents = new AbortController();
-  const keyOptions = { signal: inputEvents.signal };
-  addEventListener('keydown', (event) => {
+  const keyOptions = { signal: keyEvents.signal };
+  addEventListener('keydown',event => {
     if (event.target.closest?.('button') && !event.code.startsWith('Arrow')) return;
-    if (!/^(Arrow(Up|Down|Left|Right)|Key[WASDR])$/.test(event.code)) return;
+    if (!/^(Arrow(Up|Down|Left|Right)|Key[WASDRQE]|Shift(Left|Right))$/.test(event.code)) return;
     event.preventDefault();
+    if (!event.repeat && ['KeyQ','KeyE'].includes(event.code) && views[0]) views[0].queued = { rear: event.code === 'KeyQ' };
     keys.add(event.code);
-  }, keyOptions);
-  addEventListener('keyup', (event) => keys.delete(event.code), keyOptions);
-  addEventListener('blur', () => keys.clear(), keyOptions);
+  },keyOptions);
+  addEventListener('keyup',event => keys.delete(event.code),keyOptions);
+  addEventListener('blur',() => keys.clear(),keyOptions);
+  const held = (...codes) => Number(codes.some(code => keys.has(code)));
 
-  const held = (...codes) => (codes.some((code) => keys.has(code)) ? 1 : 0);
-
-  function readControls(player) {
-    const { controls, car, index } = player;
-    if (ctx.demo) {
-      Object.assign(controls, botControls(track, car, index));
-      return false;
-    }
-    if (player.id === ctx.players[0]?.id && keys.size) {
-      controls.steer = held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA');
-      controls.gas = held('ArrowUp', 'KeyW');
-      controls.brake = held('ArrowDown', 'KeyS');
-      return held('KeyR') === 1;
-    }
-    const { state, buttons, alive, values } = player.input;
-    controls.steer = !alive ? 0 : Number.isFinite(values[0])
-      ? Math.max(-1, Math.min(1, values[0]))
-      : state?.o ? steerFromTilt(state.o[1], state.o[2]) : 0;
-    controls.gas = alive && buttons & GAS ? 1 : 0;
-    controls.brake = alive && buttons & BRAKE ? 1 : 0;
-    return false;
-  }
-
-  // ── 한 걸음 ──────────────────────────────────────────────
-
-  function buzz(player, strength) {
-    if (ctx.demo || clock - player.buzzed < .25) return;
-    player.buzzed = clock;
-    player.arcadePlayer.buzz(Math.round(Math.min(120, 20 + strength * 6)));
-  }
-
-  function simulate() {
-    clock += STEP;
-    for (const player of players.values()) {
-      const wantsReset = readControls(player);
-      const { car, controls } = player;
-
-      player.bothHeld = controls.gas && controls.brake ? player.bothHeld + STEP : 0;
-      if (wantsReset || player.bothHeld > RESET_HOLD) {
-        place(player, player.index, 0);
-        player.bothHeld = 0;
-        continue;
-      }
-
-      const before = track.locate(car.x, car.z, player.index);
-      stepCar(car, controls, Math.abs(before.lateral) <= ROAD_HALF + 1.2, STEP);
-
-      // 벽: 밖으로 나간 만큼 되밀고, 벽 쪽으로 향하던 속도를 없앤다.
-      const here = track.locate(car.x, car.z, before.index);
-      const edge = WALL_OFFSET - CAR.radius;
-      if (Math.abs(here.lateral) > edge) {
-        const side = Math.sign(here.lateral);
-        const nx = -track.tz[here.index] * side;
-        const nz = track.tx[here.index] * side;
-        const over = Math.abs(here.lateral) - edge;
-        car.x -= nx * over;
-        car.z -= nz * over;
-        const into = car.vx * nx + car.vz * nz;
-        if (into > 0) {
-          car.vx -= nx * into * 1.3;
-          car.vz -= nz * into * 1.3;
-          // 세게 박을수록 많이 느려지고, 스치듯 긁으면 거의 그대로 달린다.
-          const speed = Math.hypot(car.vx, car.vz);
-          const keep = speed > 0 ? Math.max(0, speed - into * .5) / speed : 0;
-          car.vx *= keep;
-          car.vz *= keep;
-          // 벽을 밀고 있는 동안에는 차 머리를 트랙 방향으로 돌려 준다. 정면으로 박아도 끼지 않고 벽을 타고 나온다.
-          const along = Math.sin(car.heading) * track.tx[here.index] + Math.cos(car.heading) * track.tz[here.index] < 0 ? -1 : 1;
-          const alongWall = Math.atan2(track.tx[here.index] * along, track.tz[here.index] * along);
-          car.heading = turnToward(car.heading, alongWall, 3 * STEP);
-          if (into > 2) buzz(player, into);
-        }
-      }
-      player.index = here.index;
-
-      const lap = player.timer.update(here.index, clock);
-      if (lap !== null) {
-        const record = !ctx.demo && (best === null || lap < best);
-        if (record) {
-          best = lap;
-          try {
-            localStorage.setItem(BEST_KEY, String(lap));
-          } catch {}
-        }
-        player.fields.flash.textContent = record ? `새 기록  ${lapText(lap)}` : lapText(lap);
-        player.fields.flash.classList.toggle('record', record);
-        player.flashUntil = clock + 3;
-      }
-    }
-
-    // 차끼리 부딪히면 서로 밀어낸다.
-    const list = [...players.values()];
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i].car;
-        const b = list[j].car;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const distance = Math.hypot(dx, dz);
-        if (distance >= CAR.radius * 2 || distance < 1e-6) continue;
-        const nx = dx / distance;
-        const nz = dz / distance;
-        const push = (CAR.radius * 2 - distance) / 2;
-        a.x -= nx * push;
-        a.z -= nz * push;
-        b.x += nx * push;
-        b.z += nz * push;
-        const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-        if (closing <= 0) continue;
-        a.vx -= nx * closing * .75;
-        a.vz -= nz * closing * .75;
-        b.vx += nx * closing * .75;
-        b.vz += nz * closing * .75;
-        if (closing > 2) {
-          buzz(list[i], closing);
-          buzz(list[j], closing);
-        }
-      }
+  function read() {
+    for (const [i,racer] of views.entries()) {
+      const { input } = racer.player;
+      const queued = racer.queued;
+      racer.queued = null;
+      if (racer.bot) continue;
+      if (i === 0 && keys.size) {
+        controls.set(racer.id, { steer: held('ArrowRight','KeyD') - held('ArrowLeft','KeyA'),
+          gas: held('ArrowUp','KeyW'), brake: held('ArrowDown','KeyS'), drift: held('ShiftLeft','ShiftRight'),
+          reset: held('KeyR'), use: Boolean(queued), rear: queued?.rear });
+      } else if (input.alive || queued) {
+        const bits = input.alive ? input.buttons : 0;
+        controls.set(racer.id, { steer: input.alive ? input.values[0] ?? wheel(racer,input.state?.o) : 0,
+          gas: Number(Boolean(bits & BUTTON.B)), brake: Number(Boolean(bits & BUTTON.A)),
+          drift: Boolean(bits & BUTTON.CENTER), use: Boolean(queued), rear: queued?.rear });
+      } else controls.delete(racer.id);
     }
   }
 
-  // ── 그리기 ───────────────────────────────────────────────
+  const unpad = ctx.onPadEvent((player,event) => {
+    const racer = views.find(r => r.id === player.id);
+    if (racer && event?.type === 'item' && race.phase === 'race' && racer.item) racer.queued = { rear: event.rear === true };
+  });
 
-  function lapText(seconds) {
-    const minutes = Math.floor(seconds / 60);
-    return `${minutes}:${(seconds - minutes * 60).toFixed(2).padStart(5, '0')}`;
+  function emit(racer, action) {
+    if (labels[action]) {
+      racer.note = labels[action];
+      racer.noteUntil = race.elapsed + 1.35;
+    }
+    if (action === 'hit' || action === 'bump') {
+      if (action === 'hit' || racer.shakeUntil < race.elapsed) display.burst(racer,action === 'hit' ? 24 : 6);
+      racer.shakeUntil = race.elapsed + (action === 'hit' ? .55 : .11);
+    }
+    if (racer === views[0] || action === 'finish') sound.play(action);
+    if (racer.player && !ctx.demo && vibration[action] &&
+      (action !== 'bump' || race.elapsed - racer.lastBuzz > .25)) {
+      racer.lastBuzz = race.elapsed;
+      racer.player.buzz(vibration[action]);
+    }
   }
 
-  function turnToward(from, to, amount) {
-    return from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * amount;
-  }
-
-  function pose(player, dt) {
-    const { car, look, camera } = player;
-    look.model.position.set(car.x, 0, car.z);
-    look.model.rotation.y = car.heading;
-    const pace = Math.min(1, Math.abs(car.speed) / 20);
-    look.body.rotation.z = car.steer * pace * .05;
-    look.body.rotation.x = (player.controls.brake && car.speed > 1 ? .025 : 0) - player.controls.gas * .012;
-    for (const pivot of look.steering) pivot.rotation.y = -car.steer * .42;
-    for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .36;
-    look.brakeLamp.color.set(player.controls.brake ? '#ff3b30' : '#5a0f0f');
-
-    // 카메라는 차 뒤에서 조금 늦게 따라 돈다. 핸들을 꺾은 방향이 화면에 바로 보인다.
-    player.view = turnToward(player.view, car.heading, 1 - Math.exp(-5 * dt));
-    const speed = Math.max(0, car.speed) / CAR.topSpeed;
-    camera.position.set(car.x - Math.sin(player.view) * 8.6, 3.5, car.z - Math.cos(player.view) * 8.6);
-    camera.lookAt(car.x + Math.sin(car.heading) * 5, 1.2, car.z + Math.cos(car.heading) * 5);
-    camera.fov = 60 + speed * 14;
-  }
-
-  function writeHud(player) {
-    const { fields, timer, car } = player;
-    fields.speed.textContent = Math.round(Math.abs(car.speed) * 3.6);
-    fields.time.textContent = timer.running ? lapText(timer.elapsed(clock)) : '출발선을 지나면 시작';
-    fields.laps.textContent = timer.laps;
-    fields.last.textContent = timer.last === null ? '–' : lapText(timer.last);
-    fields.best.textContent = timer.best === null ? '–' : lapText(timer.best);
-    fields.flash.hidden = clock > player.flashUntil;
-    fields.name.textContent = player.arcadePlayer.name;
-    fields.connection.textContent = ctx.demo ? '시연 주행' : player.input.alive ? '' : '연결을 기다려요';
-  }
-
-  const hudTimer = setInterval(() => {
-    for (const player of players.values()) writeHud(player);
-  }, 100);
-  players.forEach(writeHud);
-
+  let finished = false;
   function finish() {
-    ctx.finish([...players.values()].map(({ id, timer }) => ({
-      playerId: id,
-      score: timer.best,
-      detail: `${timer.laps}바퀴를 달렸어요`
+    if (finished || ctx.demo) return;
+    finished = true;
+    const ordered = standings(race.racers);
+    ctx.finish(views.map(racer => ({
+      playerId: racer.id, score: racer.assisted ? null : racer.finishedAt,
+      detail: `${ordered.indexOf(racer)+1}위 · ${racer.assisted ? 'AI가 대신 달렸어요' :
+        racer.finishedAt === null ? '완주 전 종료했어요' : timeText(racer.finishedAt)}`
     })));
   }
-  const unregister = ctx.onEnd(finish);
+  const end = ctx.onEnd(finish);
+  let lastMoment = '';
+  function updateOverlay(podiumTime = 0) {
+    const phase = race.phase === 'grid' ? 'grid' : race.phase === 'podium' ?
+      (podiumTime < 1.15 ? 'finish' : 'podium') : race.elapsed < .72 ? 'go' : '';
+    const number = Math.max(1,Math.ceil(-race.elapsed));
+    const launch = phase === 'grid' && race.elapsed >= -.64 && race.elapsed <= -.12;
+    const momentKey = phase === 'grid' ? phase + number + launch : phase;
+    if (momentKey !== lastMoment) {
+      lastMoment = momentKey;
+      moment.dataset.phase = phase;
+      moment.hidden = !phase;
+      if (phase === 'grid') {
+        card.innerHTML = `<span class="kart-moment-title">${course.name}</span><strong>${launch ? '지금!' : number}</strong>
+          <small>${launch ? '가속해서 부스트를 받아요' : '출발 직전에 가속하면 부스트가 나와요'}</small>`;
+        sound.play('tick');
+      } else if (phase === 'go') {
+        card.innerHTML = '<strong>출발!</strong>';
+        sound.play('go');
+      } else if (phase === 'finish') {
+        card.innerHTML = '<strong>경기 종료!</strong>';
+      } else if (phase === 'podium') {
+        card.innerHTML = '<span class="kart-moment-title">경기가 끝났어요</span><ol></ol>';
+        const list = card.querySelector('ol');
+        for (const racer of race.ordered) {
+          const row = document.createElement('li');
+          row.style.setProperty('--slot',racer.color);
+          const name = document.createElement('b');
+          name.textContent = racer.name;
+          const time = document.createElement('span');
+          time.textContent = racer.finishedAt === null ? '미완주' : timeText(racer.finishedAt);
+          row.append(name,time);
+          list.append(row);
+        }
+      }
+    }
+    overlay.hidden = Boolean(phase);
+    hud.update();
+    for (const racer of views) racer.player.send({ type: 'kart', rank: race.ordered.indexOf(racer)+1,
+      item: racer.item, lap: Math.min(racer.laps+1,laps), laps, phase, number, launch, done: racer.finishedAt !== null });
+  }
 
-  let previous = performance.now();
-  let owed = 0;
+  function rewindDemo() {
+    const next = createRace(track,entrants,{ laps, emit });
+    race.racers.forEach((racer,i) => {
+      Object.assign(racer,next.racers[i],{ noteUntil:-Infinity, shakeUntil:-Infinity, view:next.racers[i].car.heading });
+    });
+    for (const tile of race.tiles) tile.cooldown = 0;
+    race.hazards.length = 0;
+    race.ordered = race.racers;
+    race.phase = next.phase;
+    race.elapsed = next.elapsed;
+  }
 
-  renderer.setAnimationLoop((now) => {
-    const dt = Math.min(.1, (now - previous) / 1000);
+  let previous = performance.now(), owed = 0, visualTime = 0, statusAt = -1, podiumAt = null;
+  updateOverlay();
+  display.run(now => {
+    const frame = now - previous;
+    const dt = Math.min(.15,Math.max(0,frame / 1000));
     previous = now;
+    visualTime += dt;
     owed += dt;
     while (owed >= STEP) {
-      simulate();
+      read();
+      stepRace(race,controls);
       owed -= STEP;
     }
-
-    if (!ctx.demo && [...players.values()].some((player) => player.timer.laps >= 3)) {
-      finish();
-      return;
+    if (race.phase === 'podium') {
+      podiumAt ??= visualTime;
+      if (visualTime - podiumAt > 5) {
+        if (!ctx.demo) { finish(); return; }
+        rewindDemo();
+        podiumAt = null;
+      }
     }
-    const width = ctx.stage.clientWidth;
-    const height = ctx.stage.clientHeight;
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, width, height);
-
-    for (const player of players.values()) pose(player, dt);
-    renderer.clear();
-    renderer.setScissorTest(true);
-    for (const player of players.values()) {
-      const { x, y, w, h } = player.box;
-      const left = Math.round(x * width);
-      const bottom = Math.round((1 - y - h) * height);
-      renderer.setViewport(left, bottom, Math.round(w * width), Math.round(h * height));
-      renderer.setScissor(left, bottom, Math.round(w * width), Math.round(h * height));
-      player.camera.aspect = (w * width) / (h * height);
-      player.camera.updateProjectionMatrix();
-      renderer.render(world.scene, player.camera);
+    if (visualTime - statusAt > .18) {
+      updateOverlay(podiumAt === null ? 0 : visualTime - podiumAt);
+      statusAt = visualTime;
     }
+    sound.update(views[0]?.car.speed ?? 0,race.phase === 'race');
+    display.draw(views,visualTime,dt,frame);
   });
 
   return {
     dispose() {
-      inputEvents.abort();
-      unregister();
-      clearInterval(hudTimer);
-      removeEventListener('resize', resize);
-      renderer.setAnimationLoop(null);
-      const resources = new Set();
-      world.scene.traverse(({ geometry, material }) => {
-        if (geometry) resources.add(geometry);
-        for (const item of [].concat(material ?? [])) resources.add(item);
-      });
-      resources.forEach((resource) => resource.dispose());
-      renderer.dispose();
-      canvas.remove();
-      huds.remove();
+      unpad();
+      end();
+      keyEvents.abort();
+      sound.dispose();
+      display.dispose();
+      remove();
     }
   };
 }

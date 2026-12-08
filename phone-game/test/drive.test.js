@@ -1,131 +1,173 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAR, createCar, stepCar } from '../src/games/drive/car.js';
-import { botControls } from '../src/games/drive/bot.js';
-import { createTrack, LapTimer, ROAD_HALF, WALL_OFFSET } from '../src/games/drive/track.js';
+import { CAR, bump, createCar, stepCar } from '../src/games/drive/car.js';
+import game, { courses } from '../src/games/drive/game.js';
+import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
+import { STEP, advance, createRace, launchResult, standings, stepRace } from '../src/games/drive/race.js';
+import { createTrack, WALL_OFFSET } from '../src/games/drive/track.js';
 
-const DT = 1 / 120;
-const track = createTrack();
+const track = createTrack(courses.mesa.points);
+const input = { gas: 1, brake: 0, steer: 0 };
+const silent = new Map();
+const entrant = (id, bot = true) => ({ id, bot });
+const raceWith = (...entrants) => createRace(track, entrants, { random: () => .65 });
 
-function drive(car, input, seconds, onRoad = true) {
-  for (let t = 0; t < seconds; t += DT) stepCar(car, input, onRoad, DT);
-}
-
-test('The circuit is a closed loop of evenly spaced points', () => {
-  assert.ok(track.length > 900 && track.length < 1800, `length ${track.length}`);
-  for (let i = 0; i < track.size; i++) {
-    const next = (i + 1) % track.size;
-    const gap = Math.hypot(track.x[next] - track.x[i], track.z[next] - track.z[i]);
-    assert.ok(Math.abs(gap - 2) < .15, `gap ${gap} at ${i}`);
-  }
-});
-
-test('Walls never fold over themselves or cut into another part of the circuit', () => {
-  let tightest = Infinity;
-  let closest = Infinity;
-  for (let i = 0; i < track.size; i++) {
-    const next = (i + 1) % track.size;
-    const bend = Math.abs(Math.atan2(
-      track.tx[i] * track.tz[next] - track.tz[i] * track.tx[next],
-      track.tx[i] * track.tx[next] + track.tz[i] * track.tz[next]
-    ));
-    tightest = Math.min(tightest, 2 / Math.max(bend, 1e-9));
-    for (let j = 0; j < track.size; j++) {
-      const apart = Math.min(Math.abs(i - j), track.size - Math.abs(i - j));
-      if (apart < 40) continue;
-      closest = Math.min(closest, Math.hypot(track.x[i] - track.x[j], track.z[i] - track.z[j]));
+test('Both routes are closed and uniformly sampled, and each ruleset has its own board', () => {
+  for (const { points } of Object.values(courses)) {
+    const t = createTrack(points);
+    assert.ok(t.length > 400 && t.length < 700);
+    const gap = t.length / t.size;
+    for (let i = 0; i < t.size; i++) {
+      const n = (i + 1) % t.size;
+      assert.ok(Math.abs(Math.hypot(t.x[n] - t.x[i], t.z[n] - t.z[i]) - gap) < .12);
+      const [x,z] = t.point(i, 4);
+      const here = t.locate(x,z,i);
+      assert.equal(here.index,i);
+      assert.ok(Math.abs(here.lateral - 4) < 1e-4);
     }
   }
-  assert.ok(tightest > WALL_OFFSET + 4, `tightest corner radius ${tightest.toFixed(1)} m`);
-  assert.ok(closest > 2 * WALL_OFFSET + 6, `closest sections ${closest.toFixed(1)} m apart`);
+  assert.equal(game.score.better,'lower');
+  assert.notEqual(game.variant({track:'frost'}),game.variant({track:'mesa'}));
+  assert.notEqual(game.variant({laps:'2'}),game.variant({laps:'3'}));
+  assert.notEqual(game.variant({bots:'off'}),game.variant({bots:'fill'}));
 });
 
-test('Locating a point returns its nearest track point and its offset to the right', () => {
-  for (const index of [0, 37, 200, track.size - 1]) {
-    for (const lateral of [-5, 0, 3]) {
-      const [x, z] = track.point(index, lateral);
-      const everywhere = track.locate(x, z);
-      const nearby = track.locate(x, z, (index + 10) % track.size);
-      assert.equal(everywhere.index, index);
-      assert.equal(nearby.index, index);
-      assert.ok(Math.abs(everywhere.lateral - lateral) < 1e-3);
+test('The grid holds everyone in place and only a late throttle press triggers launch boost', () => {
+  assert.equal(launchResult(-1,true),'stall');
+  assert.equal(launchResult(-.4,true),'boost');
+  assert.equal(launchResult(-.04,true),'normal');
+  assert.equal(launchResult(-.4,false),'normal');
+  const race = raceWith(entrant(1,false),entrant(2,false));
+  const [a,b] = race.racers;
+  const start = [a.car.x,b.car.x];
+  const controls = new Map([[1,input]]);
+  while (race.elapsed < -.43) stepRace(race,controls);
+  controls.set(2,input);
+  while (race.phase === 'grid') {
+    stepRace(race,controls);
+    assert.deepEqual([a.car.x,b.car.x],start);
+    assert.equal(a.car.speed,0);
+  }
+  assert.ok(a.stall > 0);
+  assert.ok(b.car.boost > 0);
+});
+
+test('Karts turn, charge and release a drift boost and slow down substantially off road', () => {
+  const car = createCar(), sand = createCar();
+  for (let i=0;i<360;i++) {
+    stepCar(car,input,true,STEP);
+    stepCar(sand,input,false,STEP);
+  }
+  assert.ok(car.speed > 29 && car.speed <= CAR.topSpeed);
+  assert.ok(sand.speed < car.speed * .45);
+  for (let i=0;i<52;i++) stepCar(car,{ ...input, steer: .45, drift: true },true,STEP);
+  assert.ok(car.heading < -.3);
+  assert.ok(car.charge > .55);
+  stepCar(car,input,true,STEP);
+  assert.ok(car.boost > .55);
+  assert.equal(car.drifting,false);
+  const rival = createCar(car.x + .4,car.z);
+  car.vx = 7;
+  assert.equal(bump(car,rival),true);
+  assert.ok(Math.hypot(car.x-rival.x,car.z-rival.z) >= CAR.radius*2 - 1e-6);
+  rival.y = 2;
+  assert.equal(bump(car,rival),false);
+});
+
+test('Rank weighting gives the pack better catch-up odds and no leader-strike item to first', () => {
+  const counts = [1,3,6].map(rank => {
+    const items = {};
+    for (let i=0;i<900;i++) {
+      const item = drawItem(rank,6,i/900);
+      items[item] = (items[item] ?? 0) + 1;
     }
+    return items;
+  });
+  assert.equal(counts[0].parcel,undefined);
+  assert.ok(counts[2].parcel > counts[1].parcel * 3);
+  assert.ok(counts[2].jet > counts[0].jet);
+  assert.ok(counts[0].shell > counts[2].shell);
+  assert.equal(Object.keys(counts[2]).length,Object.keys(ITEMS).length);
+});
+
+test('The item slot is consumed exactly once, with rear aiming and working defence', () => {
+  const race = raceWith(entrant(1),entrant(2));
+  const [a,b] = race.racers;
+  const actions = [];
+  race.emit = (r,action) => actions.push([r.id,action]);
+  a.item = 'rivet';
+  assert.equal(useItem(a,true,race),false);
+  race.phase = 'race';
+  a.car.heading = 0;
+  assert.equal(useItem(a,true,race),true);
+  assert.equal(useItem(a,true,race),false);
+  const [rivet] = race.hazards;
+  assert.ok(rivet.vz < -50 && rivet.z < a.car.z);
+  b.car.x = rivet.x;
+  b.car.z = rivet.z - 1;
+  b.item = 'shell';
+  useItem(b,false,race);
+  stepHazards(race,STEP);
+  assert.equal(b.car.guard,0);
+  assert.equal(b.car.hit,0);
+  assert.ok(actions.some(([,action]) => action === 'block'));
+  b.car.grace = 0;
+  a.item = 'haze';
+  useItem(a,false,race);
+  assert.ok(b.car.fog > 0);
+  assert.equal(a.car.fog,0);
+  b.item = 'parcel';
+  useItem(b,false,race);
+  stepHazards(race,1);
+  assert.ok(a.car.hit > 0);
+  assert.equal(b.car.hit,0);
+  hit(a,'rivet',race.emit);
+  assert.equal(a.car.hit,.62);
+});
+
+test('Line crossings only count after a whole lap and finished karts keep their order', () => {
+  const [a,b,c] = raceWith(entrant(1),entrant(2),entrant(3)).racers;
+  a.index = 94;
+  a.progress = -6;
+  for (const next of [99,1,98,2,99,3]) advance(a,next,100,2,1);
+  assert.equal(a.laps,0);
+  for (let lap=0;lap<2;lap++) {
+    for (let i=7;i<100;i+=4) advance(a,i,100,2,12+lap);
+    advance(a,2,100,2,13+lap);
+  }
+  assert.equal(a.finishedAt,14);
+  b.finishedAt = 15;
+  c.progress = a.progress + 1;
+  assert.deepEqual(standings([c,b,a]).map(r => r.id),[1,2,3]);
+  advance(a,10,100,2,20);
+  assert.equal(a.finishedAt,14);
+});
+
+test('Six bots race, drift and use items on both tracks and naturally reach the podium', () => {
+  for (const { points } of Object.values(courses)) {
+    const t = createTrack(points);
+    const events = [];
+    let drift = 0;
+    const race = createRace(t,Array.from({ length:6 },(_,i) => entrant(i)),{
+      random: () => .44, emit: (_,type) => events.push(type)
+    });
+    for (let i=0;i<240/STEP && race.phase !== 'podium';i++) {
+      stepRace(race,silent);
+      if (race.racers.some(r => r.car.drifting)) drift++;
+      assert.ok(race.racers.every(r => Math.abs(t.locate(r.car.x,r.car.z,r.index).lateral) <= WALL_OFFSET + .7));
+    }
+    assert.equal(race.phase,'podium');
+    assert.ok(drift > 50,'bots drift');
+    assert.ok(events.filter(type => type === 'use').length >= 9,'bots use items');
+    assert.equal(race.racers.filter(r => r.finishedAt !== null).length,6);
   }
 });
 
-test('A lap counts only after a full forward loop, not for wiggling over the line', () => {
-  const size = 100;
-  const timer = new LapTimer(size, size - 5);
-  assert.equal(timer.running, false);
-  assert.equal(timer.update(size - 1, 1), null);
-  assert.equal(timer.update(2, 2), null);
-  assert.equal(timer.running, true);
-  for (const index of [size - 2, 3, size - 3, 4]) assert.equal(timer.update(index, 3), null);
-  assert.equal(timer.laps, 0);
-  for (let index = 5; index < size; index += 5) assert.equal(timer.update(index, 10), null);
-  assert.equal(timer.update(1, 32), 30);
-  assert.equal(timer.laps, 1);
-  assert.equal(timer.best, 30);
-  for (let index = 5; index < size; index += 5) timer.update(index, 40);
-  assert.equal(timer.update(0, 52), 20);
-  assert.equal(timer.best, 20);
-  assert.equal(timer.last, 20);
-});
-
-test('Full throttle approaches top speed without passing it, and braking stops the car', () => {
-  const car = createCar();
-  drive(car, { steer: 0, gas: 1, brake: 0 }, 5);
-  assert.ok(car.speed > 25, `speed after 5 s: ${car.speed}`);
-  drive(car, { steer: 0, gas: 1, brake: 0 }, 40);
-  assert.ok(car.speed > CAR.topSpeed * .9 && car.speed <= CAR.topSpeed, `top speed ${car.speed}`);
-  assert.ok(Math.abs(car.x) < 1e-6 && car.z > 500);
-  drive(car, { steer: 0, gas: 0, brake: 1 }, 1.7);
-  assert.ok(Math.abs(car.speed) < .5, `speed after braking: ${car.speed}`);
-});
-
-test('Holding the brake at a standstill reverses, and throttle recovers from it', () => {
-  const car = createCar();
-  drive(car, { steer: 0, gas: 0, brake: 1 }, 4);
-  assert.ok(car.speed < -5 && car.speed >= -CAR.reverseSpeed);
-  assert.ok(car.z < 0);
-  drive(car, { steer: 0, gas: 1, brake: 0 }, 2);
-  assert.ok(car.speed > 5);
-});
-
-test('Steering right curves the car to its right, at any speed, without spinning out', () => {
-  for (const seconds of [1, 4, 12]) {
-    const car = createCar();
-    drive(car, { steer: 0, gas: 1, brake: 0 }, seconds);
-    const z = car.z;
-    drive(car, { steer: 1, gas: 1, brake: 0 }, 1);
-    assert.ok(car.x < 0, 'right of a car heading +z is -x');
-    assert.ok(car.heading < 0);
-    assert.ok(car.z > z);
-    assert.ok(Math.abs(car.slip) < Math.abs(car.speed) * .5, `slip ${car.slip} at speed ${car.speed}`);
-  }
-});
-
-test('Grass is much slower than the road', () => {
-  const car = createCar();
-  drive(car, { steer: 0, gas: 1, brake: 0 }, 30, false);
-  assert.ok(car.speed > 5 && car.speed < 15, `grass speed ${car.speed}`);
-});
-
-test('The demo driver completes three laps on the road without touching a wall', () => {
-  const start = track.size - 8;
-  const [x, z] = track.point(start);
-  const car = createCar(x, z, track.heading(start));
-  const timer = new LapTimer(track.size, start);
-  let index = start;
-  let widest = 0;
-  for (let time = 0; time < 360 && timer.laps < 3; time += DT) {
-    const here = track.locate(car.x, car.z, index);
-    index = here.index;
-    widest = Math.max(widest, Math.abs(here.lateral));
-    stepCar(car, botControls(track, car, index), Math.abs(here.lateral) <= ROAD_HALF, DT);
-    timer.update(index, time);
-  }
-  assert.equal(timer.laps, 3);
-  assert.ok(timer.best > 25 && timer.best < 120, `lap time ${timer.best?.toFixed(1)} s`);
-  assert.ok(widest < WALL_OFFSET - CAR.radius, `strayed ${widest.toFixed(1)} m from the centre line`);
+test('Silence clears live input and sustained silence can finish a race with assisted results', () => {
+  const race = raceWith(entrant(1,false));
+  while (race.elapsed < 4) stepRace(race,silent);
+  assert.ok(race.racers[0].assisted);
+  assert.ok(race.racers[0].car.speed > 5);
+  while (race.phase !== 'podium') stepRace(race,silent);
+  assert.ok(race.racers[0].finishedAt > 0);
 });
