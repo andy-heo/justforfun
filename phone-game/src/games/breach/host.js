@@ -102,6 +102,8 @@ export function createGame(ctx) {
   let regions = [];
   let frameId = 0;
   let previous = performance.now();
+  const frameStep = 1000 / 60;
+  let frameDeadline = previous + frameStep;
   let disposed = false;
   let reported = false;
 
@@ -154,8 +156,10 @@ export function createGame(ctx) {
 
   function fire(player) {
     const { state, aim } = player;
-    const result = shoot(mission, state, pickHit(regions, aim.x, aim.y));
+    const hit = pickHit(regions, aim.x, aim.y);
+    const result = shoot(mission, state, hit);
     if (!result) return;
+    world.shot(aim.x, aim.y, hit, result, player.pad.slot);
     const messages = {
       miss: '', weak: '약점 명중', hit: '명중', civilian: '구조 대상을 피해야 해요'
     };
@@ -197,7 +201,7 @@ export function createGame(ctx) {
     const visible = new Set();
     for (const marker of regions) {
       const { target, x, y, rx, ry, part } = marker;
-      if (part === 'body' && target.kind !== 'civilian') continue;
+      if (target.kind === 'civilian' ? part !== 'rescue' : part === 'body') continue;
       visible.add(target);
       let node = markers.get(target);
       if (!node) {
@@ -313,7 +317,13 @@ export function createGame(ctx) {
   const stop = ctx.onEnd(() => report('stopped'));
   function update(now) {
     if (disposed) return;
-    const dt = Math.min(.10, (now - previous) / 1000);
+    if (now + .8 < frameDeadline) {
+      frameId = requestAnimationFrame(update);
+      return;
+    }
+    frameDeadline = Math.max(frameDeadline + frameStep, now + 1);
+    const frameMs = now - previous;
+    const dt = Math.min(.10, frameMs / 1000);
     previous = now;
     for (const player of players) {
       player.state.connected = ctx.demo || player.pad.input.alive;
@@ -325,6 +335,7 @@ export function createGame(ctx) {
     for (const event of advance(mission, dt)) {
       sound(ctx.audio, event.type);
       if (event.type === 'damage') {
+        world.incoming(regions.find(({ target }) => target === event.target));
         const victim = players.find(({ state }) => state === event.player);
         victim.pad.send({ type: 'haptic', effect: 'damage' });
         victim.feedback.textContent = '피격됐어요';
@@ -340,12 +351,12 @@ export function createGame(ctx) {
       mission = createMission(ids, ctx.options);
       players.forEach((player, i) => Object.assign(player, { state: mission.players[i], nextBot: 4.4, effectAt: -Infinity }));
     }
-    regions = world.frame(mission);
+    regions = world.frame(mission, dt);
     for (const player of players) {
       if (ctx.demo) bot(player, dt);
       broadcast(player);
     }
-    world.draw();
+    world.draw(frameMs);
     renderMarkers();
     renderHud();
     frameId = requestAnimationFrame(update);
