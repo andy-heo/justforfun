@@ -8,6 +8,7 @@ import { createMinimap, paintRevs, revBar, telemetry } from './display.js';
 import { createWorld } from './world.js';
 import { createCarModel } from './model.js';
 import { createSound } from './sound.js';
+import { garageRoster, silhouette, updateMachineChoice } from './garage.js';
 import cover from './cover.svg?url';
 import './style.css';
 
@@ -110,23 +111,27 @@ export function createGame(ctx) {
   signals.innerHTML = '<div>' + '<i></i>'.repeat(5) + '</div><strong></strong>';
   overlay.append(signals);
 
-  const garageRows = [];
+  const garageRows = new Map();
   let garageTime;
+  let garageWaiting;
+  let lastRoster = '';
   if (phase === 'garage') {
     modal.innerHTML = `<section class="gp-garage">
       <div class="gp-hero"><img src="${cover}" alt=""><div><small>${circuit.profile} · ${laps}바퀴</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
-      <div class="gp-garage-list"><h2>출전 준비 <span></span></h2></div>
+      <div class="gp-garage-list"><h2>출전 준비 <span></span></h2><p class="gp-garage-waiting"></p></div>
     </section>`;
     garageTime = modal.querySelector('h2 span');
+    garageWaiting = modal.querySelector('.gp-garage-waiting');
     for (const entry of humans) {
       const row = document.createElement('div');
       row.className = 'gp-garage-row';
       row.style.setProperty('--slot', entry.player.color);
-      row.innerHTML = '<i></i><div><strong></strong><small></small></div><span></span>';
-      row.querySelector('strong').textContent = entry.player.name;
+      row.innerHTML = `<span class="gp-livery">${silhouette(entry.team)}</span>
+        <div><strong></strong><small></small></div>
+        <div class="gp-garage-pick"><b></b><span></span></div>`;
       row.querySelector('small').textContent = entry.team.name;
       modal.querySelector('.gp-garage-list').append(row);
-      garageRows.push(row.lastElementChild);
+      garageRows.set(entry.player.slot, row);
     }
   } else {
     modal.hidden = true;
@@ -283,22 +288,46 @@ export function createGame(ctx) {
     if (ctx.demo) return;
     const data = telemetry(entry.car, entry.machine);
     entry.player.send({
-      type: 'race', phase, ...data, ready: entry.ready, machine: entry.machine.id, total: entries.length,
+      type: 'race', phase, ...data, total: entries.length,
       position: order.indexOf(entry) + 1, lap: Math.min(laps, entry.timer.laps + 1), laps,
       best: entry.timer.best, finished: entry.finishPlace !== null,
       lamps: phase === 'grid' ? countdownLamps : 0, go: phase === 'race' && raceTime < 1.2
     });
   }
 
+  function syncGarage(recipient) {
+    const roster = garageRoster(humans);
+    const message = { type: 'garage', roster };
+    if (recipient) {
+      recipient.player.send(message);
+      return;
+    }
+    const snapshot = JSON.stringify(roster);
+    if (snapshot === lastRoster) return;
+    lastRoster = snapshot;
+    for (const entry of humans) entry.player.send(message);
+    const waiting = roster.filter(({ ready }) => !ready);
+    garageWaiting.textContent = waiting.length ? `${waiting.map(({ name }) => name).join(', ')} 님의 선택을 기다려요` : '모두 준비됐어요';
+    for (const driver of roster) {
+      const row = garageRows.get(driver.slot);
+      row.classList.toggle('ready', driver.ready);
+      row.querySelector('strong').textContent = `P${driver.slot} · ${driver.name}`;
+      row.querySelector('.gp-garage-pick b').textContent = machineFor(driver.machine).name;
+      row.querySelector('.gp-garage-pick span').textContent =
+        driver.ready ? '확정했어요' : driver.connected ? '고르는 중이에요' : '다시 연결을 기다려요';
+    }
+  }
+
   const unsubscribe = ctx.onPadEvent((player, event) => {
     const entry = humans.find((human) => human.player === player);
     if (!entry) return;
-    if (phase === 'garage' && !entry.ready && event?.type === 'machine' && MACHINES.some(({ id }) => id === event.id)) {
-      entry.machine = machineFor(event.id);
-      entry.ready = true;
-      if (humans.every((human) => human.ready)) startGrid();
+    if (phase === 'garage') {
+      if (updateMachineChoice(entry, event)) {
+        syncGarage();
+        if (humans.every((human) => human.ready)) startGrid();
+      } else if (event?.type === 'hello') syncGarage(entry);
     }
-    if (event?.type === 'hello' || event?.type === 'machine') sync(entry, raceOrder(entries));
+    if (phase !== 'garage' && event?.type === 'hello') sync(entry, raceOrder(entries));
   });
   const stop = ctx.onEnd(report);
 
@@ -306,7 +335,8 @@ export function createGame(ctx) {
     const order = raceOrder(entries);
     if (phase === 'garage') {
       garageTime.textContent = `${Math.max(0, Math.ceil(TUNE.garageTime - phaseTime))}초`;
-      humans.forEach((entry, i) => { garageRows[i].textContent = entry.ready ? entry.machine.name : '고르는 중'; });
+      syncGarage();
+      return;
     }
     humans.forEach((entry) => {
       const { ui, timer } = entry;

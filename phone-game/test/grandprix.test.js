@@ -1,10 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import game from '../src/games/grandprix/game.js';
+import { garageRoster, garageView, updateMachineChoice } from '../src/games/grandprix/garage.js';
 import { angle, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
 import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
+
+test('garage broadcasts previews, permits duplicate machines, and locks confirmed choices', () => {
+  const [one, two, three, four] = [1, 2, 3, 4].map((slot) => ({
+    player: { slot, name: `Driver ${slot}`, color: '#fff', connected: true },
+    team: TEAMS[slot === 2 ? 0 : slot - 1], machine: MACHINES[1], ready: false
+  }));
+  const drivers = [four, three, one, two];
+  assert.equal(updateMachineChoice(two, { type: 'machine-preview', id: 'arrow' }), true);
+  assert.equal(updateMachineChoice(two, { type: 'machine-preview', id: 'arrow' }), false);
+  assert.equal(updateMachineChoice(three, { type: 'machine', id: 'invalid' }), false);
+  assert.equal(updateMachineChoice(one, { type: 'machine', id: 'arrow' }), true);
+  let view = garageView(garageRoster(drivers), one.player.slot, 'arrow');
+  assert.deepEqual(view.groups[0].map(({ slot, teammate, ready }) => [slot, teammate, ready]), [[2, true, false]]);
+  assert.match(view.duplicate, /Driver 2.+같은 머신이에요/);
+  assert.equal(updateMachineChoice(two, { type: 'machine', id: 'arrow' }), true);
+  assert.equal(updateMachineChoice(two, { type: 'machine-preview', id: 'spark' }), false);
+  assert.equal(updateMachineChoice(three, { type: 'machine', id: 'spark' }), true);
+  four.player.connected = false;
+  view = garageView(garageRoster(drivers), one.player.slot, 'arrow');
+  assert.equal(view.waiting, 'Driver 4');
+  assert.ok(view.groups[0][0].ready);
+  assert.equal(view.groups[1][0].connected, false);
+  assert.equal(view.groups[2][0].slot, 3);
+});
 
 function atSpeed(track, speed, index = 0, lateral = 0) {
   const car = createCar(track, index, lateral);

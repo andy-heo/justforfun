@@ -2,6 +2,7 @@ import { BUTTON } from '../../shared/protocol.js';
 import { paintRevs, revBar } from './display.js';
 import { clamp } from './physics.js';
 import { lapText } from './race.js';
+import { garageView, silhouette } from './garage.js';
 import { MACHINES, machineFor, teamFor } from './tuning.js';
 import './style.css';
 
@@ -11,17 +12,6 @@ const STATS = [
   ['가속', ({ engine }) => engine, 27]
 ];
 
-function silhouette(team) {
-  return `<svg viewBox="0 0 90 128" aria-hidden="true">
-    <path fill="#111723" d="M7 19h19v24H7zm57 0h19v24H64zM5 88h22v29H5zm58 0h22v29H63z"/>
-    <path fill="#344355" d="M21 29h48v5H21zm-1 16 22-12 28 12v3L42 38 20 48zm3 51h44v8H23z"/>
-    <path fill="${team.color}" stroke="${team.accent}" stroke-width="1.5" d="M42 9h6l7 34 12 14v24l-9 10-6 25H38l-6-25-9-10V57l12-14zM8 9l37 4 37-4v9l-37 2-37-2zm13 104h48v8H21z"/>
-    <path fill="${team.accent}" d="M43 14h4v29h-4zm-15 45 9-8v25l-9 4zm25-8 9 8v21l-9-4z"/>
-    <path fill="#151e2a" stroke="${team.accent}" stroke-width="2" d="M45 46c10 0 10 11 8 20l-2 12H39l-2-12c-2-9-2-20 8-20z"/>
-    <circle cx="45" cy="65" r="5" fill="${team.accent}"/>
-  </svg>`;
-}
-
 export function createPad(ctx) {
   const team = teamFor(ctx.player.role);
   const panel = document.createElement('div');
@@ -30,9 +20,12 @@ export function createPad(ctx) {
   panel.style.setProperty('--team', team.color);
   panel.innerHTML = `
     <section class="gp-phone-garage" hidden>
-      <header><span>P${ctx.player.slot} · ${team.name}</span><h1>머신을 골라요</h1></header>
+      <header><h1>머신을 골라요</h1><span>P${ctx.player.slot} · ${team.name}</span></header>
       <div class="gp-machines"></div>
-      <button type="button" class="gp-confirm">이 머신으로 달려요</button>
+      <footer class="gp-garage-action">
+        <div><p class="gp-duplicate" role="status" hidden></p><p class="gp-garage-pending" hidden></p></div>
+        <button type="button" class="gp-confirm">이 머신으로 달려요</button>
+      </footer>
     </section>
     <section class="gp-wheel" hidden>
       <button type="button" class="gp-pedal brake"><span>브레이크</span><small>왼손</small></button>
@@ -58,12 +51,15 @@ export function createPad(ctx) {
   const revs = wheel.querySelector('.gp-revs');
   const confirm = garage.querySelector('.gp-confirm');
   const cards = garage.querySelector('.gp-machines');
+  const duplicate = garage.querySelector('.gp-duplicate');
+  const waiting = garage.querySelector('.gp-garage-pending');
   const ui = Object.fromEntries([...panel.querySelectorAll('[data-ui]')].map((node) => [node.dataset.ui, node]));
   const events = new AbortController();
   const options = { signal: events.signal };
   let fallback = ctx.player.calibration.some(({ skipped }) => skipped);
   let selected = machineFor().id;
   let ready = false;
+  let roster = [];
   let current;
   let lampCount = 0;
   let previousGo = false;
@@ -71,29 +67,67 @@ export function createPad(ctx) {
   let lastReply = 0;
   const pedals = new Map();
   for (const machine of MACHINES) {
+    const card = document.createElement('article');
+    card.className = 'gp-machine-card';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'gp-machine';
     button.dataset.machine = machine.id;
+    button.title = machine.note;
     const stats = STATS.map(([label, value, ceiling]) =>
       `<span class="gp-stat"><span>${label}</span><meter min="0" max="${ceiling}" value="${value(machine)}">${Math.round(value(machine))}</meter></span>`).join('');
     button.innerHTML = `<span class="gp-machine-art">${silhouette(team)}</span><span class="gp-machine-copy">
-      <small>${machine.profile}</small><strong>${machine.name}</strong><span>${machine.note}</span>${stats}</span>`;
+      <strong>${machine.name}</strong><small>${machine.profile}</small>${stats}</span>
+      <span class="gp-own-pick" hidden></span>`;
+    const markers = document.createElement('ul');
+    markers.className = 'gp-machine-drivers';
+    markers.setAttribute('aria-label', `${machine.name}의 다른 드라이버`);
+    markers.hidden = true;
     button.addEventListener('click', () => {
+      if (selected === machine.id) return;
+      if (ctx.send({ type: 'machine-preview', id: machine.id }) === false) {
+        confirm.textContent = '연결되면 다시 눌러요';
+        return;
+      }
       selected = machine.id;
       updateGarage();
       ctx.vibrate(18);
     }, options);
-    cards.append(button);
+    card.append(button, markers);
+    cards.append(card);
   }
 
   function updateGarage() {
-    for (const card of cards.children) {
-      card.setAttribute('aria-pressed', String(card.dataset.machine === selected));
-      card.disabled = ready;
+    const view = garageView(roster, ctx.player.slot, selected);
+    for (const [i, card] of [...cards.children].entries()) {
+      const [button, markers] = card.children;
+      const own = button.dataset.machine === selected;
+      const self = button.querySelector('.gp-own-pick');
+      card.classList.toggle('own', own);
+      button.setAttribute('aria-pressed', String(own));
+      button.disabled = ready;
+      self.hidden = !own;
+      self.textContent = ready ? '확정' : '내 차';
+      const drivers = view.groups[i].map((driver) => {
+        const marker = document.createElement('li');
+        marker.className = 'gp-driver';
+        marker.style.setProperty('--driver', driver.color);
+        marker.innerHTML = '<b></b><strong></strong><span class="gp-driver-state"></span><span class="gp-driver-team"></span>';
+        marker.children[0].textContent = `P${driver.slot}`;
+        marker.children[1].textContent = driver.name === `P${driver.slot}` ? '드라이버' : driver.name;
+        marker.children[2].textContent = driver.ready ? '✓ 확정' : driver.connected ? '고르는 중' : '연결 대기';
+        marker.children[3].textContent = `${teamFor(driver.team).name}${driver.teammate ? ' · 팀원' : ''}`;
+        return marker;
+      });
+      markers.replaceChildren(...drivers);
+      markers.hidden = !drivers.length;
     }
+    if (duplicate.textContent !== view.duplicate) duplicate.textContent = view.duplicate;
+    duplicate.hidden = !view.duplicate;
+    waiting.hidden = !ready || !view.waiting;
+    waiting.textContent = view.waiting ? `${view.waiting} 님을 기다려요` : '';
     confirm.disabled = ready;
-    confirm.textContent = ready ? '다른 드라이버를 기다려요' : '이 머신으로 달려요';
+    confirm.textContent = ready ? `${view.machineName} 확정` : `${view.machineName} 확정하기`;
   }
   confirm.addEventListener('click', () => {
     if (ctx.send({ type: 'machine', id: selected }) === false) {
@@ -179,19 +213,25 @@ export function createPad(ctx) {
   }
 
   const unsubscribe = ctx.onMessage((message) => {
-    if (message?.type !== 'race') return;
-    current = message;
-    lastReply = performance.now();
-    const { phase, machine, lamps, go, finished } = message;
-    garage.hidden = phase !== 'garage';
-    wheel.hidden = phase === 'garage';
-    wait.hidden = true;
-    if (phase === 'garage') {
-      ready = message.ready;
-      if (ready) selected = machine;
+    if (message?.type === 'garage') {
+      const own = message.roster.find(({ slot }) => slot === ctx.player.slot);
+      if (!own) return;
+      if (!roster.length || own.ready) selected = own.machine;
+      roster = message.roster;
+      ready = own.ready;
+      lastReply = performance.now();
+      garage.hidden = false;
+      wait.hidden = true;
       updateGarage();
       return;
     }
+    if (message?.type !== 'race') return;
+    current = message;
+    lastReply = performance.now();
+    const { phase, lamps, go, finished } = message;
+    garage.hidden = true;
+    wheel.hidden = false;
+    wait.hidden = true;
     if (phase === 'podium') releaseAll();
     for (const field of ['position', 'total', 'lap', 'laps', 'speed', 'gear']) ui[field].textContent = message[field];
     ui.best.textContent = lapText(message.best);
