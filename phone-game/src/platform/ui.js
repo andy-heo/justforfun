@@ -1,3 +1,5 @@
+export const playerColors = ['#f2c14e', '#35c9a5', '#f0624d', '#5b8def'];
+
 export function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;

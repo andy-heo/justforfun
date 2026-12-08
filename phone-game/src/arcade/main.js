@@ -1,11 +1,13 @@
-import qrcode from 'qrcode-generator';
 import { HostLink } from '../shared/link.js';
 import { PadInput } from '../shared/input.js';
-import { isRoomCode, makeRoomCode, normalizeRoomCode } from '../shared/protocol.js';
-import { coverFor, defaultOptions, games, importGame, playerColors, previewFor, scoreText } from '../platform/catalog.js';
+import { hostRoom, roomQr } from '../shared/room.js';
+import { coverFor, defaultOptions, games, importGame, previewFor, scoreText } from '../platform/catalog.js';
 import { poseText, stepText } from '../platform/calibration.js';
 import { guide, updateGuide } from '../platform/guide.js';
-import { button, element, json, loginLink, serverWaiting } from '../platform/ui.js';
+import { cleanNickname, playerName } from '../platform/player-name.js';
+import { hostHref, padHref } from '../platform/room-navigation.js';
+import { isPadTab, roomSlots } from '../platform/room-slots.js';
+import { button, element, json, loginLink, playerColors, serverWaiting } from '../platform/ui.js';
 import '../shared/room.css';
 import '../platform/shell.css';
 import '../platform/guide.css';
@@ -18,10 +20,14 @@ const playTools = document.querySelector('#play-tools');
 const account = document.querySelector('#account');
 const connection = document.querySelector('#connection');
 const strip = document.querySelector('#players');
-const room = isRoomCode(normalizeRoomCode(location.hash.slice(1)))
-  ? normalizeRoomCode(location.hash.slice(1)) : makeRoomCode();
-// 로그인 후에도 주소로 같은 방을 다시 열어요.
-history.replaceState(null, '', '#' + room);
+const room = hostRoom();
+const slots = roomSlots(room);
+const labAddress = hostHref('/lab/', room);
+document.querySelector('.foot a').href = labAddress;
+const endDialog = document.createElement('dialog');
+endDialog.className = 'panel end-dialog';
+endDialog.setAttribute('aria-labelledby', 'end-title');
+document.body.append(endDialog);
 
 const players = new Map();
 const tabs = new Map();
@@ -64,14 +70,14 @@ document.addEventListener('keydown', unlockAudio, { capture: true });
 
 function bindPlayer(wireId, tab) {
   const route = routes.get(wireId);
-  if (!route || typeof tab !== 'string' || !/^[a-f0-9-]{32,36}$/i.test(tab)) return null;
+  if (!route || !isPadTab(tab)) return null;
   let player = tabs.get(tab);
   if (!player) {
     const id = ++playerCount;
     player = {
-      id, slot: wireId, wireId, connected: false, user: null, role: null, calibration: [],
+      id, tab, slot: wireId, wireId, connected: false, user: null, nickname: '', role: null, calibration: [],
       get color() { return playerColors[this.slot - 1]; },
-      get name() { return this.user?.name || `P${this.slot}`; },
+      get name() { return playerName(this.nickname, this.user, this.slot); },
       input: new PadInput(),
       send: (message) => player.connected && link.send(player.wireId, { t: 'event', event: message, run }),
       buzz: (ms) => player.connected && link.send(player.wireId, { t: 'buzz', ms })
@@ -82,8 +88,9 @@ function bindPlayer(wireId, tab) {
   if (route.player && route.player !== player) disconnectPlayer(route.player);
   if (player.wireId !== wireId && routes.get(player.wireId)?.player === player) routes.get(player.wireId).player = null;
   const used = new Set([...connected(), ...racers].filter((item) => item !== player).map((item) => item.slot));
-  if (!racers.includes(player) && used.has(player.slot)) {
-    player.slot = [1, 2, 3, 4].find((slot) => !used.has(slot)) ?? player.slot;
+  if (!racers.includes(player)) {
+    player.slot = slots.assign(tab, player.slot, used);
+    if (!used.has(player.slot)) slots.remember(tab, player.slot);
   }
   player.wireId = wireId;
   player.user = route.user;
@@ -100,7 +107,7 @@ function disconnectPlayer(player) {
 function snapshot(player) {
   const active = phase === 'lobby' ? selected().includes(player) : racers.includes(player);
   const scene = {
-    t: 'scene', phase: demo ? 'home' : phase, run, game: game.id, variant: variant(), options: options(), player: playerData(player), active,
+    t: 'scene', phase: demo ? 'demo' : phase, run, game: game.id, variant: variant(), options: options(), player: playerData(player), active,
     roster: connected().map(playerData), lobbyMessage
   };
   if (phase === 'calibrate' && active) scene.step = player.step;
@@ -148,6 +155,7 @@ function refresh() {
   refreshPlayers();
   if (phase === 'lobby') renderLobby();
   if (phase === 'calibrate') renderCalibration();
+  if (phase === 'results') renderResults();
 }
 
 const link = new HostLink(room, {
@@ -197,6 +205,7 @@ const link = new HostLink(room, {
       const wasConnected = known?.connected;
       const player = bindPlayer(id, event.tab);
       if (!player) return;
+      if (typeof event.nickname === 'string') player.nickname = cleanNickname(event.nickname);
       if (phase === 'lobby') fillRoles();
       refresh();
       broadcast();
@@ -206,13 +215,26 @@ const link = new HostLink(room, {
     }
     const player = routes.get(id)?.player;
     if (!player?.connected) return;
-    if (event.run !== run || event.phase !== phase) return;
+    if (event.type === 'nickname') {
+      player.nickname = cleanNickname(event.nickname);
+      refresh();
+      broadcast();
+      return;
+    }
+    if (event.run !== run || event.phase !== (demo ? 'demo' : phase)) return;
+    if (demo) {
+      if (event.type === 'back') stopPlay();
+      return;
+    }
     if (phase === 'home') {
       if (event.type === 'browse' && [-1, 1].includes(event.direction)) browse(event.direction);
       if (event.type === 'select') openLobby();
     }
     if (phase === 'lobby') lobbyAction(player, event);
-    if (phase === 'calibrate' && racers.includes(player)) calibrationAction(player, event);
+    if (phase === 'calibrate') {
+      if (event.type === 'back') backToLobby();
+      else if (racers.includes(player)) calibrationAction(player, event);
+    }
     if (phase === 'play' && event.type === 'game' && racers.includes(player)) {
       if (!gameInstance && !gameListeners.size && earlyPadEvents.length < 64) earlyPadEvents.push([player, event.event]);
       for (const callback of gameListeners) callback(player, event.event);
@@ -222,11 +244,8 @@ const link = new HostLink(room, {
   }
 });
 
-const url = new URL('/pad/', location.origin);
-url.searchParams.set('r', room);
-const qr = qrcode(0, 'M');
-qr.addData(url.href);
-qr.make();
+const url = new URL(padHref('/pad/', room), location.origin);
+const qr = roomQr(url);
 
 function joinCard() {
   const card = element('section', 'panel join-card');
@@ -236,10 +255,24 @@ function joinCard() {
   qrBox.target = '_blank';
   qrBox.rel = 'noopener';
   qrBox.setAttribute('aria-label', '폰 컨트롤러를 새 탭에서 열어요');
-  qrBox.innerHTML = qr.createSvgTag({ cellSize: 8, margin: 0, scalable: true });
+  qrBox.innerHTML = qr;
   details.append(element('span', 'muted', '폰으로 QR을 찍어요'), element('strong', 'room-code', room), element('span', 'join-url muted', url.host));
   card.append(qrBox, details);
   return card;
+}
+
+function sensorTestLink() {
+  const link = element('a', 'panel sensor-test');
+  link.href = labAddress;
+  const icon = element('span', 'sensor-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = '<svg viewBox="0 0 32 32" fill="none"><rect x="10" y="4" width="12" height="24" rx="3"/><path d="M14 24h4M4 11a8 8 0 0 0 0 10m24-10a8 8 0 0 1 0 10"/></svg>';
+  const copy = element('div');
+  copy.append(element('strong', '', '센서 시험'), element('span', 'muted', '폰 센서가 잘 되는지 확인해요'));
+  const arrow = element('span', 'sensor-arrow', '↗');
+  arrow.setAttribute('aria-hidden', 'true');
+  link.append(icon, copy, arrow);
+  return link;
 }
 
 function heading(title, summary) {
@@ -249,6 +282,7 @@ function heading(title, summary) {
 }
 
 function changeScene(next) {
+  if (next !== 'play') endDialog.close();
   phase = next;
   shell.hidden = next === 'play';
   stage.hidden = next !== 'play';
@@ -354,7 +388,7 @@ function renderHome() {
   if (loadError) main.append(element('p', 'muted', loadError));
   const rail = element('aside', 'rail');
   board = element('section', 'panel board');
-  rail.append(joinCard(), board);
+  rail.append(joinCard(), sensorTestLink(), board);
   layout.append(main, rail);
   content.replaceChildren(layout);
   updateCards();
@@ -387,6 +421,8 @@ function lobbyAction(player, event) {
     const other = connected().find((item) => item.slot === event.slot);
     if (other) other.slot = player.slot;
     player.slot = event.slot;
+    slots.remember(player.tab, player.slot);
+    if (other && other !== player) slots.remember(other.tab, other.slot);
   }
   if (event.type === 'role' && selected().includes(player)) {
     const role = game.roles?.find((item) => item.id === event.role);
@@ -467,6 +503,16 @@ function beginCalibration() {
   maybeStart();
 }
 
+function backToLobby() {
+  if (phase !== 'calibrate') return;
+  run++;
+  racers = [];
+  fillRoles();
+  changeScene('lobby');
+  renderLobby();
+  broadcast();
+}
+
 function calibrationAction(player, event) {
   const step = game.calibration[player.step];
   if (!step || event.step !== player.step) return;
@@ -531,11 +577,7 @@ function renderCalibration() {
   racers.forEach(drawingCalibration);
   content.replaceChildren(
     heading('자세를 맞춰요', game.calibration[0]?.kind === 'aim-center' ? poseText.gun : poseText[pose()]),
-    grid, button('대기실로', () => {
-      changeScene('lobby');
-      renderLobby();
-      broadcast();
-    })
+    grid, button('대기실로 돌아가기', backToLobby, 'back-button')
   );
 }
 
@@ -559,9 +601,9 @@ async function startPlay(preview = false) {
   changeScene('play');
   loadError = '';
   stage.replaceChildren(element('p', 'loading-game', '게임을 여는 중이에요…'));
-  playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', stopPlay));
+  playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', demo ? stopPlay : askToEnd));
   if (audio?.state !== 'running') playTools.append(button('소리 켜기', (event) => { unlockAudio(); event.currentTarget.remove(); }));
-  if (!demo) broadcast();
+  broadcast();
   if (!audio && window.AudioContext) audio = new AudioContext();
   const starting = run;
   const currentGame = game;
@@ -613,6 +655,21 @@ function stopPlay() {
     callback();
   }
   if (phase === 'play') showResults([]);
+}
+
+function askToEnd() {
+  if (phase !== 'play' || demo || endDialog.open) return;
+  const title = element('h2', '', '게임을 끝낼까요?');
+  title.id = 'end-title';
+  const actions = element('div', 'actions');
+  const keepPlaying = button('계속하기', () => endDialog.close(), 'primary');
+  keepPlaying.autofocus = true;
+  actions.append(keepPlaying, button('게임 끝내기', () => {
+    endDialog.close();
+    stopPlay();
+  }));
+  endDialog.replaceChildren(title, element('p', 'muted', '지금까지의 결과를 보여 드려요.'), actions);
+  endDialog.showModal();
 }
 
 function goHome() {
@@ -687,6 +744,18 @@ function renderResults() {
 }
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    if (endDialog.open) return;
+    event.preventDefault();
+    if (phase === 'play' && !demo) askToEnd();
+    else if (phase === 'calibrate') backToLobby();
+    else if (phase !== 'home') goHome();
+    return;
+  }
   if (phase !== 'home' || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
   event.preventDefault();
   browse(event.key === 'ArrowRight' ? 1 : -1);

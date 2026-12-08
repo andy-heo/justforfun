@@ -26,8 +26,13 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-main {
-  height: 100dvh;
+.sensor-pad { display:flex; flex-direction:column; height:100dvh; background:radial-gradient(ellipse at 15% 0,#253f67,transparent 60%),#0d1320; }
+.sensor-nav { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:10px max(12px,env(safe-area-inset-right)) 10px max(12px,env(safe-area-inset-left)); padding-top:max(10px,env(safe-area-inset-top)); border-bottom:1px solid var(--stroke); }
+.sensor-nav .action { min-height:44px; font-size:.85rem; }
+.sensor-pad main {
+  flex:1;
+  min-height:0;
+  overflow:auto;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 
@@ -101,9 +106,9 @@ button { font: inherit; color: inherit; }
 .player { color: var(--dim); }
 
 .lab { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.readout { text-align: center; }
+.readout { text-align: center; background:#121f30; border:1px solid var(--stroke); border-radius:16px; padding:13px 8px; }
 .tilt { margin: 0; font-size: 18px; font-variant-numeric: tabular-nums; }
-.rate { margin: 4px 0 0; color: var(--dim); font-size: 13px; }
+.rate { margin: 6px 0 0; color: var(--mint); font-size: 1.18rem; font-weight:750; }
 
 .sim { display: grid; gap: 10px; justify-items: center; color: var(--dim); font-size: 13px; }
 .sim-area { position: relative; width: min(46vw, 180px); aspect-ratio: 1; border: 1px dashed var(--line); border-radius: 16px; background: var(--panel); }

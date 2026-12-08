@@ -4,6 +4,8 @@ import { holdSide } from '../shared/steering.js';
 import { coverFor, games, importPad, scoreText } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
 import { guide, updateGuide } from '../platform/guide.js';
+import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
+import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
 import '../shared/room.css';
@@ -19,6 +21,17 @@ document.body.toggleAttribute('data-sim', simulated);
 const content = document.querySelector('#pad-content');
 const status = document.querySelector('#pad-status');
 const identity = document.querySelector('#pad-player');
+let nickname = readNickname();
+const nicknameForm = element('form', 'panel nickname-form');
+const nicknameInput = element('input');
+const nicknameLabel = element('label', '', '별명');
+Object.assign(nicknameInput, { type: 'text', value: nickname, placeholder: `${nicknameLimit}자까지 입력해요`, autocomplete: 'off', autocapitalize: 'off' });
+nicknameLabel.append(nicknameInput);
+const nicknameSave = element('button', '', '저장');
+nicknameSave.type = 'submit';
+nicknameForm.append(nicknameLabel, nicknameSave);
+nicknameForm.hidden = true;
+content.after(nicknameForm);
 const detector = new ShakeDetector();
 const packet = { o: null, a: null, r: null };
 const sensors = {
@@ -30,15 +43,7 @@ let values = [];
 let buttons = 0;
 let sequence = 0;
 let lastSent = -Infinity;
-function makeEpoch() {
-  const now = Date.now();
-  try {
-    const epoch = Math.max(now, Number(sessionStorage.getItem('quest-page')) + 1);
-    sessionStorage.setItem('quest-page', String(epoch));
-    return epoch;
-  } catch { return now; }
-}
-const epoch = makeEpoch();
+const epoch = nextPageEpoch();
 let room = normalizeRoomCode(query.get('r'));
 let link;
 let scene;
@@ -63,6 +68,20 @@ function push(force = false) {
 function send(type, data = {}) {
   return link?.sendReliable({ t: 'event', event: { type, run: scene?.run, phase: scene?.phase, ...data } });
 }
+
+function sayReady() {
+  send('ready', { tab: link.tabId, nickname });
+}
+
+nicknameForm.onsubmit = (event) => {
+  event.preventDefault();
+  const cleaned = cleanNickname(nicknameInput.value);
+  nicknameInput.value = cleaned;
+  if (cleaned === nickname) return;
+  nickname = cleaned;
+  saveNickname(nickname);
+  send('nickname', { nickname });
+};
 
 function vibrate(ms) {
   if (Number.isFinite(ms)) navigator.vibrate?.(Math.max(0, Math.min(200, ms)));
@@ -122,7 +141,11 @@ function showStatus(current) {
 
 function fromHost(message) {
   if (message.t === 'welcome') roomMessage = message.user ?? null;
-  if (message.t === 'welcome' || message.t === 'host' && message.on) send('ready', { tab: link.tabId });
+  if (message.t === 'welcome' || message.t === 'host' && message.on) sayReady();
+  if (message.t === 'room-mode' && message.mode === 'lab') {
+    if (shouldFollowLab(room, message.visit)) location.replace(padHref('/pad/sensors.html', room, simulated));
+    else view('waiting', title('아케이드 화면을 기다려요', '컴퓨터가 아케이드로 돌아오면 여기서 바로 플레이해요.'));
+  }
   if (message.t === 'scene') setScene(message);
   if (message.t === 'buzz') vibrate(message.ms);
   if (message.t === 'event' && scene?.phase === 'play' && scene.run === message.run) {
@@ -137,6 +160,7 @@ function fromHost(message) {
 }
 
 function view(name, ...children) {
+  nicknameForm.hidden = name !== 'home' && name !== 'lobby';
   content.dataset.scene = name;
   content.classList.remove('scene-in');
   void content.offsetWidth;
@@ -186,8 +210,8 @@ function start() {
 function connect() {
   query.set('r', room);
   history.replaceState(null, '', location.pathname + '?' + query);
+  rememberJoinedRoom(room);
   try {
-    sessionStorage.setItem('quest-room', room);
     const key = 'quest-result:' + room;
     const cached = JSON.parse(sessionStorage.getItem(key));
     sessionStorage.removeItem(key);
@@ -204,7 +228,7 @@ function connect() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       keepAwake();
-      send('ready', { tab: link.tabId });
+      sayReady();
     } else releaseInput();
   });
   addEventListener('pagehide', releaseInput);
@@ -254,6 +278,10 @@ function setScene(next, resume = false) {
   }
   if (next.phase === 'home') renderHome();
   if (next.phase === 'lobby') renderLobby();
+  if (next.phase === 'demo') view('demo',
+    title('게임 시연 중이에요', game.title),
+    backButton('시연 닫기')
+  );
   if (next.phase === 'calibrate' && (!unchanged || next.step !== previous.step)) renderCalibration();
   if (next.phase === 'play' && !unchanged) renderPlay();
   if (next.phase === 'results') renderResults();
@@ -317,6 +345,10 @@ function renderLobby() {
   view('lobby', ...items);
 }
 
+function backButton(text) {
+  return button(text, () => send('back'), 'back-button');
+}
+
 const simOrientation = (pose) => ({
   upright: [0, 90, 0], wheel: [0, 0, -90], gun: [0, 0, 0], flat: [0, 0, 0]
 })[pose];
@@ -337,13 +369,13 @@ function simulateShake() {
 function renderCalibration() {
   const step = game.calibration[scene.step];
   if (!scene.active) {
-    view('calibrate', title('다음 게임에 함께해요', '이번 게임이 끝날 때까지 잠깐 기다려 주세요.'));
+    view('calibrate', title('다음 게임에 함께해요', '이번 게임이 끝날 때까지 잠깐 기다려 주세요.'), backButton('대기실로 돌아가기'));
     return;
   }
   if (!step) {
     const art = guide(game.pose, { kind: 'hold' }, 1);
     updateGuide(art, 1, 'done');
-    view('calibrate', title('준비됐어요', '친구가 준비될 때까지 기다려요.'), art);
+    view('calibrate', title('준비됐어요', '친구가 준비될 때까지 기다려요.'), art, backButton('대기실로 돌아가기'));
     return;
   }
   const effectivePose = step.kind === 'aim-center' ? 'gun' : game.pose;
@@ -421,7 +453,7 @@ function renderCalibration() {
     } else panel.append(button(step.kind === 'shake' ? '한 번 흔들기' : '동작 해 보기', simulate, 'simulate-step'));
   }
   panel.append(skip);
-  view('calibrate', title(stepText(step), poseText[effectivePose]), panel);
+  view('calibrate', title(stepText(step), poseText[effectivePose]), panel, backButton('대기실로 돌아가기'));
   calibration = {
     tick() {
       if (complete) return;
@@ -532,9 +564,7 @@ function renderResults() {
 }
 
 if (query.get('g') !== 'lab') {
-  let returning = false;
-  try { returning = isRoomCode(room) && sessionStorage.getItem('quest-room') === room; } catch {}
-  if (returning) {
+  if (hasJoinedRoom(room)) {
     connect();
     keepAwake();
   } else start();

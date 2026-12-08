@@ -3,30 +3,60 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#0e1118">
-    <meta name="description" content="폰 센서 값과 지연을 확인하는 시험 화면">
-    <title>센서 시험 | 폰 컨트롤러</title>
+    <meta name="theme-color" content="#0d1320">
+    <meta name="description" content="폰 센서가 잘 되는지 확인해요">
+    <title>폰 센서 시험 · Quest Arcade</title>
   </head>
-  <body>
-    <canvas id="scene" aria-label="폰의 기울기를 따라 움직이는 3D 모델"></canvas>
-    <section id="pads" class="pads" aria-label="연결된 폰" aria-live="polite"></section>
+  <body class="sensor-lab">
+    <header class="lab-head">
+      <div>
+        <div class="brand"><span class="brand-mark" aria-hidden="true">Q</span> Quest Arcade</div>
+        <h1>폰 센서 시험</h1>
+        <p class="muted">폰을 기울여 모형이 따라 움직이는지 확인해요.</p>
+      </div>
+      <a id="arcade-back" class="action primary" href="/">아케이드로 돌아가기</a>
+    </header>
+
+    <main class="lab-main">
+      <div class="lab-view">
+        <section class="panel lab-visual" aria-label="폰의 기울기를 따라 움직이는 3D 모형">
+          <canvas id="scene" aria-hidden="true"></canvas>
+          <p id="lab-waiting" class="lab-waiting muted">폰을 연결하면 이곳에 모형이 나타나요.</p>
+          <p id="lab-3d-unavailable" class="lab-waiting muted" hidden>이 화면에서는 3D 모형을 열 수 없어요.</p>
+        </section>
+        <aside class="panel lab-join">
+          <p class="muted">폰 카메라로 QR을 찍어요</p>
+          <a id="lab-qr" class="qr" target="_blank" rel="noopener" aria-label="폰 센서 시험을 새 탭에서 열어요"></a>
+          <p class="lab-room">방 코드 <strong id="room"></strong></p>
+          <p id="lab-status" class="muted" role="status">방을 여는 중이에요…</p>
+        </aside>
+      </div>
+      <section id="pads" class="pads" aria-label="연결된 폰"></section>
+    </main>
 
     <template id="pad-card">
-      <article class="card">
+      <article class="panel lab-card">
         <header>
-          <h2 data-field="name"></h2>
-          <span class="badge" data-field="path"></span>
+          <h2><span class="lab-slot" data-field="slot"></span> <span data-field="name"></span></h2>
+          <span class="lab-verdict" data-field="verdict" role="status"></span>
         </header>
-        <dl>
-          <div class="main"><dt>지연</dt><dd data-field="latency">측정 중</dd></div>
-          <div data-row="relay" hidden><dt>중계 서버로 보낼 때</dt><dd data-field="relay"></dd></div>
-          <div><dt>수신</dt><dd data-field="rate"></dd></div>
-          <div><dt>기울기</dt><dd data-field="tilt"></dd></div>
-          <div><dt>가속도</dt><dd data-field="accel"></dd></div>
+        <dl class="lab-stats">
+          <div><dt>편도 지연</dt><dd><strong data-field="latency">–</strong> <span>ms</span></dd></div>
+          <div><dt>초당 수신</dt><dd><strong data-field="rate">–</strong> <span>회</span></dd></div>
         </dl>
+        <details>
+          <summary>자세한 센서 값</summary>
+          <dl class="lab-raw">
+            <div><dt>연결 방식</dt><dd data-field="path"></dd></div>
+            <div><dt>최대 지연</dt><dd data-field="worst"></dd></div>
+            <div data-row="relay" hidden><dt>중계 서버 지연</dt><dd data-field="relay"></dd></div>
+            <div><dt>기울기</dt><dd data-field="tilt"></dd></div>
+            <div><dt>가속도</dt><dd data-field="accel"></dd></div>
+            <div><dt>회전 속도</dt><dd data-field="spin"></dd></div>
+          </dl>
+        </details>
       </article>
     </template>
-
     <script type="module" src="./lab.js"></script>
   </body>
 </html>

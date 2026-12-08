@@ -11,6 +11,12 @@
 .pad-intro h1 { margin:0; font-size:clamp(24px,6vw,36px); line-height:1.14; letter-spacing:-.045em; }
 .pad-intro p { margin:6px 0 0; font-size:.93rem; line-height:1.42; }
 .pad-content button,.pad-content .action,.pad-content select { min-height:47px; touch-action:manipulation; }
+.pad-shell:has(.nickname-form:not([hidden])) .pad-content { flex:0 0 auto; }
+.nickname-form { width:min(100%,620px); margin:5px auto 0; display:flex; gap:9px; align-items:center; padding:10px; }
+.nickname-form label { display:flex; align-items:center; gap:9px; flex:1; min-width:0; color:var(--soft); white-space:nowrap; font-weight:650; }
+.nickname-form input { width:100%; min-width:0; min-height:44px; color:var(--ink); background:#0e1827; border:1px solid var(--stroke); border-radius:10px; padding:7px 10px; }
+.nickname-form button { min-height:44px; }
+.pad-content .back-button { color:var(--mint); align-self:flex-start; }
 .start-card,.pad-settings,.pad-score { padding:16px; display:grid; gap:12px; }
 .start-card .room-code { color:var(--mint); font:800 26px ui-monospace,monospace; letter-spacing:.2em; }
 .entry-label { display:grid; gap:8px; color:var(--soft); }
@@ -50,3 +56,4 @@
 body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] { flex-direction:row; align-items:center; }
 body[data-pose=wheel]:not([data-sim]) .pad-calibration .cal-guide { width:min(27dvw,140px); }
 body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .pad-intro { flex:1; }
+body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .back-button { align-self:center; flex:0 0 auto; }

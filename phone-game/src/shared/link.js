@@ -150,6 +150,7 @@ export class PadLink {
       this.#set({ host: message.on });
       if (message.on) this.#startDirect(true);
       else this.#dropDirect(false);
+      this.#handlers.onMessage(message);
     } else if (message.t === 'ping') {
       this.#relay.send(JSON.stringify({ t: 'pong', k: message.k }));
     } else if (message.t === 'rtc') {

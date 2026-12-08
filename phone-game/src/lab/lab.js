@@ -1,74 +1,94 @@
-// 센서 시험 화면. 폰을 기울이면 폰 모형이 따라 움직이고, 지연과 센서 값이 숫자로 보인다.
+// 폰을 기울이거나 버튼을 누르면 컴퓨터에서도 같은 움직임을 볼 수 있어요.
 
 import {
-  BoxGeometry,
-  Color,
-  DirectionalLight,
-  GridHelper,
-  Group,
-  HemisphereLight,
-  Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  PerspectiveCamera,
-  PlaneGeometry,
-  Scene,
-  WebGLRenderer
+  BoxGeometry, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry,
+  Scene, WebGLRenderer
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PadInput } from '../shared/input.js';
 import { LatencyWindow } from '../shared/latency.js';
 import { HostLink } from '../shared/link.js';
 import { deviceQuaternion } from '../shared/orientation.js';
-import { BUTTON } from '../shared/protocol.js';
-import { openRoom } from '../shared/room.js';
+import { BUTTON, makeRoomCode } from '../shared/protocol.js';
+import { hostRoom, roomQr } from '../shared/room.js';
+import { cleanNickname, playerName } from '../platform/player-name.js';
+import { hostHref, padHref } from '../platform/room-navigation.js';
+import { isPadTab, roomSlots } from '../platform/room-slots.js';
+import { playerColors } from '../platform/ui.js';
+import '../shared/room.css';
+import '../platform/shell.css';
 import './lab.css';
 
-const SILENT_AFTER = 1500;
-const SPACING = 1.5;
-
+const SPACING = 1.46;
 const cards = document.querySelector('#pads');
 const cardTemplate = document.querySelector('#pad-card');
-const room = openRoom('lab', { href: '/', label: '아케이드로 가기' });
+const visual = document.querySelector('.lab-visual');
+const waiting = document.querySelector('#lab-waiting');
+const connection = document.querySelector('#lab-status');
+const back = document.querySelector('#arcade-back');
+const room = hostRoom();
+const slots = roomSlots(room);
+const visit = makeRoomCode() + makeRoomCode();
+back.href = hostHref('/', room);
+document.querySelector('#room').textContent = room;
+const qr = document.querySelector('#lab-qr');
+qr.href = padHref('/pad/sensors.html', room);
+qr.innerHTML = roomQr(qr.href);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') location.assign(back.href);
+});
 
-// ── 3D 장면 ──────────────────────────────────────────────
+const canvas = document.querySelector('#scene');
+let renderer;
+try {
+  renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+} catch {
+  canvas.hidden = true;
+  document.querySelector('#lab-3d-unavailable').hidden = false;
+}
 
-const renderer = new WebGLRenderer({ canvas: document.querySelector('#scene'), antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new Scene();
-scene.background = new Color('#0e1118');
-const camera = new PerspectiveCamera(38, 1, .1, 50);
-camera.position.set(0, 1.5, 4.6);
-camera.lookAt(0, -.1, 0);
+const camera = new OrthographicCamera(-1, 1, 1, -1, .1, 50);
+camera.position.set(0, .55, 5.2);
+camera.lookAt(0, 0, 0);
 
-scene.add(new HemisphereLight('#dfe8ff', '#1a1e2a', 1.6));
+scene.add(new HemisphereLight('#dfe8ff', '#1a1e2a', 1.7));
 const sun = new DirectionalLight('#ffffff', 2.2);
 sun.position.set(2, 4, 3);
 scene.add(sun);
-const grid = new GridHelper(16, 32, '#2b3550', '#1a2030');
-grid.position.y = -1.3;
+const grid = new GridHelper(14, 28, '#456779', '#284152');
+grid.position.y = -1.04;
 scene.add(grid);
 
+const pads = new Map();
+
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
+  const { clientWidth: width, clientHeight: height } = visual;
+  if (!width || !height) return;
+  const aspect = width / height;
+  const neededWidth = Math.max(0, pads.size - 1) * SPACING + 1.26;
+  const half = Math.max(1.08, neededWidth / aspect / 2);
+  Object.assign(camera, { left: -half * aspect, right: half * aspect, top: half, bottom: -half });
   camera.updateProjectionMatrix();
+  renderer?.setSize(width, height, false);
 }
-addEventListener('resize', resize);
-resize();
+
+new ResizeObserver(resize).observe(visual);
 
 const bodyGeometry = new RoundedBoxGeometry(.76, 1.56, .1, 4, .05);
 const screenGeometry = new PlaneGeometry(.66, 1.44);
 const earGeometry = new PlaneGeometry(.2, .035);
 const keyGeometry = new PlaneGeometry(.26, .2);
 const lensGeometry = new BoxGeometry(.24, .24, .03);
-const bodyMaterial = new MeshStandardMaterial({ color: '#39445c', roughness: .45, metalness: .35 });
 const lensMaterial = new MeshStandardMaterial({ color: '#11151f', roughness: .3, metalness: .6 });
 const idleKey = new Color('#1d2738');
 const keyColors = { [BUTTON.A]: new Color('#7cf5c4'), [BUTTON.B]: new Color('#ffb454') };
 
 // 모델은 폰과 같은 좌표로 만든다: x 오른쪽, y 위쪽, z 화면 바깥.
-function createPhone() {
+function createPhone(color) {
+  const bodyMaterial = new MeshStandardMaterial({ color, roughness: .48, metalness: .35 });
   const phone = new Group();
   phone.add(new Mesh(bodyGeometry, bodyMaterial));
 
@@ -90,37 +110,44 @@ function createPhone() {
   return { phone, keys };
 }
 
-// ── 연결된 폰 ────────────────────────────────────────────
-
-const pads = new Map();
 
 function layout() {
-  room.dock(pads.size > 0);
-  let index = 0;
-  for (const id of [...pads.keys()].sort((a, b) => a - b)) {
-    pads.get(id).phone.position.x = (index++ - (pads.size - 1) / 2) * SPACING;
-  }
+  const sorted = [...pads.values()].sort((a, b) => (a.slot ?? a.id) - (b.slot ?? b.id));
+  sorted.forEach(({ phone, card }, index) => {
+    phone.position.x = (index - (pads.size - 1) / 2) * SPACING;
+    card.style.order = index;
+  });
+  waiting.hidden = pads.size > 0 || !renderer;
+  resize();
 }
 
-function addPad(id) {
+function identifyCard(pad) {
+  const slot = pad.slot ?? pad.id;
+  const color = playerColors[slot - 1];
+  const name = playerName(pad.nickname, pad.user, slot);
+  pad.fields.slot.textContent = `P${slot}`;
+  pad.fields.name.textContent = name === `P${slot}` ? '' : name;
+  pad.card.style.setProperty('--player-color', color);
+  pad.phone.children[0].material.color.set(color);
+}
+
+function addPad(id, user) {
   const card = cardTemplate.content.firstElementChild.cloneNode(true);
-  const fields = {};
-  for (const element of card.querySelectorAll('[data-field]')) fields[element.dataset.field] = element;
-  fields.name.textContent = `폰 ${id}`;
+  const fields = Object.fromEntries([...card.querySelectorAll('[data-field]')].map((node) => [node.dataset.field, node]));
   cards.append(card);
 
-  const { phone, keys } = createPhone();
+  const { phone, keys } = createPhone(playerColors[id - 1]);
   scene.add(phone);
-  pads.set(id, {
-    id, phone, keys, card, fields,
+  const pad = {
+    id, slot: null, user, nickname: '', phone, keys, card, fields,
     relayRow: card.querySelector('[data-row="relay"]'),
-    input: new PadInput(),
-    yaw: null,
-    rate: 0,
-    direct: false,
+    input: new PadInput(), yaw: null, rate: null, direct: false,
     latency: { direct: new LatencyWindow(), relay: new LatencyWindow() }
-  });
+  };
+  pads.set(id, pad);
+  identifyCard(pad);
   layout();
+  tellLab(id);
 }
 
 function removePad(id) {
@@ -129,20 +156,47 @@ function removePad(id) {
   pads.delete(id);
   pad.card.remove();
   scene.remove(pad.phone);
-  for (const child of pad.phone.children) if (child.material.isMeshBasicMaterial) child.material.dispose();
+  for (const child of pad.phone.children) {
+    if (child.material !== lensMaterial) child.material.dispose();
+  }
   layout();
 }
 
-new HostLink(room.room, {
-  status: room.status,
+function tellLab(id) {
+  link.send(id, { t: 'room-mode', mode: 'lab', visit, slot: pads.get(id)?.slot });
+}
+
+const link = new HostLink(room, {
+  status({ relay, fatal }) {
+    connection.textContent = fatal === 'replaced' ? '다른 창에서 이 방을 열었어요.'
+      : relay ? '폰을 연결할 수 있어요' : '방에 다시 연결하는 중이에요…';
+  },
   join: addPad,
   leave: removePad,
+  user(id, user) {
+    const pad = pads.get(id);
+    if (!pad) return;
+    pad.user = user;
+    identifyCard(pad);
+  },
   state(id, message) {
     const pad = pads.get(id);
     const pressed = pad?.input.accept(message);
     if (pressed == null || !message.o) return;
-    // 좌우 회전값은 기준이 없어서, 처음 값과 "가운데 맞춤"을 누른 순간의 값을 정면으로 삼는다.
     if (pad.yaw === null || pressed & BUTTON.CENTER) pad.yaw = message.o[0];
+  },
+  event(id, event) {
+    if (event?.type !== 'ready' || !isPadTab(event.tab)) return;
+    const pad = pads.get(id);
+    if (pad) {
+      const occupied = new Set([...pads.values()].filter((other) => other !== pad).map((other) => other.slot));
+      pad.slot = slots.assign(event.tab, pad.slot ?? id, occupied);
+      slots.remember(event.tab, pad.slot);
+      pad.nickname = cleanNickname(event.nickname);
+      identifyCard(pad);
+      layout();
+    }
+    tellLab(id);
   },
   latency(id, path, roundTrip) {
     pads.get(id)?.latency[path].add(roundTrip);
@@ -151,48 +205,50 @@ new HostLink(room.room, {
     const pad = pads.get(id);
     if (!pad) return;
     pad.direct = direct;
-    // 연결을 맺는 동안에는 브라우저가 잠깐 멈춰서 측정값이 튄다. 길이 바뀌면 새로 잰다.
     pad.latency.direct.clear();
     pad.latency.relay.clear();
   }
 });
 
-// ── 화면 갱신 ────────────────────────────────────────────
-
-const milliseconds = (value) => (value === null ? '측정 중' : `${value < 10 ? value.toFixed(1) : Math.round(value)} ms`);
-const degrees = (values) => values.map((value) => `${Math.round(value)}°`).join('  ');
+const delayNumber = (value) => value === null ? '–' : value < 10 ? value.toFixed(1) : String(Math.round(value));
+const delayText = (value) => value === null ? '측정 중이에요' : `${delayNumber(value)} ms`;
+const values = (vector, digits, unit) => vector?.map((value) => `${value.toFixed(digits)}${unit}`).join('  ') ?? '–';
 
 function updateCards() {
-  const now = performance.now();
   for (const pad of pads.values()) {
-    const { fields, latency, input } = pad;
+    const { card, fields, latency, input } = pad;
     const active = pad.direct ? latency.direct : latency.relay;
-    pad.card.classList.toggle('silent', now - input.seen > SILENT_AFTER);
+    const sensor = input.alive ? input.state : null;
+    const health = !sensor || !(sensor.o || sensor.a || sensor.r) ? 'missing'
+      : active.average >= 80 || (pad.rate !== null && pad.rate < 20) ? 'slow' : 'good';
+    const verdict = { missing: '센서 값이 없어요', slow: '느려요', good: '잘 돼요' }[health];
+    card.dataset.health = health;
+    if (fields.verdict.textContent !== verdict) fields.verdict.textContent = verdict;
     fields.path.textContent = pad.direct ? '직접 연결' : '중계 서버';
-    fields.path.classList.toggle('direct', pad.direct);
-    fields.latency.textContent = milliseconds(active.average);
-    if (active.worst !== null) {
-      const worst = document.createElement('small');
-      worst.textContent = `최대 ${milliseconds(active.worst)}`;
-      fields.latency.append(worst);
-    }
+    fields.latency.textContent = delayNumber(active.average);
+    fields.worst.textContent = delayText(active.worst);
     pad.relayRow.hidden = !pad.direct;
-    fields.relay.textContent = milliseconds(latency.relay.average);
-    fields.rate.textContent = `${pad.rate}회/초`;
-    fields.tilt.textContent = input.state?.o ? degrees(input.state.o) : '센서 값 없음';
-    fields.accel.textContent = input.state?.a ? input.state.a.map((value) => value.toFixed(1)).join('  ') : '없음';
+    fields.relay.textContent = delayText(latency.relay.average);
+    fields.rate.textContent = pad.rate ?? '–';
+    fields.tilt.textContent = values(sensor?.o, 0, '°');
+    fields.accel.textContent = values(sensor?.a, 1, '');
+    fields.spin.textContent = values(sensor?.r, 1, '');
   }
 }
 
 setInterval(updateCards, 250);
+let lastRate = performance.now();
 setInterval(() => {
+  const now = performance.now();
   for (const pad of pads.values()) {
-    pad.rate = pad.input.received;
+    pad.rate = Math.round(pad.input.received * 1000 / (now - lastRate));
     pad.input.received = 0;
   }
+  lastRate = now;
 }, 1000);
 
-renderer.setAnimationLoop(() => {
+layout();
+renderer?.setAnimationLoop(() => {
   for (const pad of pads.values()) {
     const orientation = pad.input.state?.o;
     if (orientation) deviceQuaternion(pad.phone.quaternion, orientation[0], orientation[1], orientation[2], pad.yaw);

@@ -1,5 +1,10 @@
 import { PadLink } from '../shared/link.js';
 import { BUTTON, encodeState, isRoomCode, normalizeRoomCode } from '../shared/protocol.js';
+import { readNickname, playerName } from '../platform/player-name.js';
+import { hasJoinedRoom, ignoreLabVisit, nextPageEpoch, padHref, rememberJoinedRoom } from '../platform/room-navigation.js';
+import { playerColors } from '../platform/ui.js';
+import '../shared/room.css';
+import '../platform/shell.css';
 import './sensors.css';
 
 const SEND_GAP = 14; // 초당 약 70회까지만 보낸다
@@ -19,8 +24,19 @@ const player = document.querySelector('#player');
 const tilt = document.querySelector('#tilt');
 const rate = document.querySelector('#rate');
 const trouble = document.querySelector('#trouble');
+const back = document.querySelector('#pad-back');
 
 let room = normalizeRoomCode(query.get('r'));
+let labVisit;
+let labSlot;
+let user = null;
+const nickname = readNickname();
+const epoch = nextPageEpoch();
+function updateBack() {
+  back.href = padHref('/pad/', room, simulated);
+}
+updateBack();
+back.addEventListener('click', () => ignoreLabVisit(room, labVisit));
 if (isRoomCode(room)) {
   document.querySelector('#room').textContent = room;
 } else {
@@ -30,6 +46,7 @@ if (isRoomCode(room)) {
   roomInput.addEventListener('input', () => {
     room = normalizeRoomCode(roomInput.value);
     start.disabled = !isRoomCode(room);
+    updateBack();
   });
 }
 
@@ -54,7 +71,7 @@ function push(force) {
   const now = performance.now();
   if (!link || (!force && now - lastSent < SEND_GAP)) return;
   lastSent = now;
-  link.send(encodeState(++order, sensors, buttons));
+  link.send(encodeState(++order, sensors, buttons, [], 0, epoch));
 }
 
 // 아이폰은 사용자가 누른 순간에만 센서 허용을 물어볼 수 있다. 안드로이드는 묻지 않고 바로 된다.
@@ -73,7 +90,7 @@ async function allowSensors() {
 
 function listenSensors() {
   addEventListener('deviceorientation', (event) => {
-    if (event.beta === null || event.gamma === null) return;
+    if (![event.beta, event.gamma].every(Number.isFinite)) return;
     sensors.o = [event.alpha ?? 0, event.beta, event.gamma];
     sensorEvents++;
     push(false);
@@ -81,8 +98,8 @@ function listenSensors() {
   addEventListener('devicemotion', (event) => {
     const gravity = event.accelerationIncludingGravity;
     const spin = event.rotationRate;
-    if (gravity?.x != null) sensors.a = [gravity.x, gravity.y, gravity.z];
-    if (spin?.alpha != null) sensors.r = [spin.alpha, spin.beta, spin.gamma];
+    if (gravity && [gravity.x, gravity.y, gravity.z].every(Number.isFinite)) sensors.a = [gravity.x, gravity.y, gravity.z];
+    if (spin && [spin.alpha, spin.beta, spin.gamma].every(Number.isFinite)) sensors.r = [spin.alpha, spin.beta, spin.gamma];
   });
 }
 
@@ -93,7 +110,7 @@ function simulateSensors() {
   const dot = document.querySelector('#sim-dot');
   const turn = document.querySelector('#sim-turn');
   document.querySelector('#sim').hidden = false;
-  sensors.o = [0, 0, 0];
+  sensors.o = [0, 90, 0];
 
   const drag = (event) => {
     if (!area.hasPointerCapture(event.pointerId)) return;
@@ -101,7 +118,7 @@ function simulateSensors() {
     const x = Math.min(1, Math.max(-1, (event.clientX - box.left) / box.width * 2 - 1));
     const y = Math.min(1, Math.max(-1, (event.clientY - box.top) / box.height * 2 - 1));
     sensors.o[2] = x * 80;
-    sensors.o[1] = y * 80;
+    sensors.o[1] = 90 + y * 80;
     dot.style.left = `${(x + 1) * 50}%`;
     dot.style.top = `${(y + 1) * 50}%`;
   };
@@ -167,18 +184,35 @@ function showStatus({ relay, direct, id, host, fatal }) {
   else if (relay) text = '컴퓨터에서 게임 화면을 기다리는 중';
   status.textContent = text;
   status.classList.toggle('ready', direct || (relay && host));
-  player.textContent = id ? `폰 ${id}` : '';
+  showPlayer(id);
 }
 
-// 게임 화면이 보내는 요청. 지금은 진동뿐이다(안드로이드만 울린다).
+function showPlayer(id) {
+  const slot = labSlot ?? id;
+  player.textContent = slot ? playerName(nickname, user, slot) : '';
+  player.style.setProperty('--player-color', playerColors[slot - 1] ?? 'transparent');
+}
+
+function sayReady() {
+  link.sendReliable({ t: 'event', event: { type: 'ready', tab: link.tabId, nickname } });
+}
+
 function fromGame(message) {
+  if (message.t === 'welcome') user = message.user ?? null;
+  if (message.t === 'welcome' || message.t === 'host' && message.on) sayReady();
+  if (message.t === 'room-mode' && message.mode === 'lab') {
+    labVisit = message.visit;
+    labSlot = message.slot;
+    showPlayer(link.status.id);
+  }
+  if (message.t === 'scene') location.replace(padHref('/pad/', room, simulated));
   if (message.t === 'buzz' && Number.isFinite(message.ms)) navigator.vibrate?.(Math.min(200, Math.max(0, message.ms)));
 }
 
 function explainSilence(permission) {
   const reasons = {
     insecure: 'https 주소가 아니라서 센서를 쓸 수 없어요.',
-    denied: '센서 사용이 허용되지 않았어요. 이 탭을 닫고 QR을 다시 찍은 뒤 "허용"을 눌러 주세요. 그래도 묻지 않으면 브라우저 앱을 완전히 껐다 켜 주세요.',
+    denied: '센서 사용이 허용되지 않았어요. 브라우저에서 센서 사용을 허용해 주세요.',
     unsupported: '이 브라우저는 기울기 센서를 지원하지 않아요.'
   };
   const reason = reasons[permission]
@@ -214,14 +248,9 @@ function watchSensors(permission) {
 
 // ── 시작 ─────────────────────────────────────────────────
 
-start.addEventListener('click', async () => {
-  start.disabled = true;
-  // 센서 허용 요청은 누른 직후, 다른 일을 기다리기 전에 해야 아이폰이 받아 준다.
-  const asking = simulated ? Promise.resolve('simulated') : allowSensors();
-  if (!simulated) lockScreen();
-  keepAwake();
-  const permission = await asking;
-
+function connect(permission) {
+  rememberJoinedRoom(room);
+  history.replaceState(null, '', padHref('/pad/sensors.html', room, simulated));
   setup.hidden = true;
   play.hidden = false;
   link = new PadLink(room, { onStatus: showStatus, onMessage: fromGame });
@@ -233,6 +262,23 @@ start.addEventListener('click', async () => {
     if (performance.now() - lastSent > HEARTBEAT) push(true);
   }, HEARTBEAT);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) keepAwake();
+    if (!document.hidden) {
+      keepAwake();
+      sayReady();
+    }
   });
+}
+
+start.addEventListener('click', async () => {
+  start.disabled = true;
+  // 아이폰에서 센서 허용은 버튼을 누른 순간에 물어봐요.
+  const asking = simulated ? Promise.resolve('simulated') : allowSensors();
+  if (!simulated) lockScreen();
+  keepAwake();
+  connect(await asking);
 });
+
+if (hasJoinedRoom(room)) {
+  keepAwake();
+  connect();
+}

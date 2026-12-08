@@ -4,11 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="theme-color" content="#0e1118">
-    <title>폰 컨트롤러</title>
+    <title>폰 센서 시험 · Quest Arcade</title>
   </head>
-  <body>
+  <body class="sensor-pad">
+    <header class="sensor-nav">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">Q</span> 센서 시험</div>
+      <a id="pad-back" class="action primary" href="./">아케이드로 돌아가기</a>
+    </header>
     <main id="setup" class="setup">
-      <h1>폰 컨트롤러</h1>
+      <h1>폰 센서를 확인해요</h1>
       <p id="room-line" class="room-line">방 <strong id="room"></strong></p>
       <label id="room-entry" class="room-entry" hidden>
         컴퓨터 화면의 방 코드
@@ -22,14 +26,14 @@
     <main id="play" class="play" hidden>
       <header class="bar">
         <span id="status" class="status" role="status">연결 중…</span>
-        <span id="player" class="player"></span>
+        <span id="player" class="player player-chip"></span>
       </header>
       <p id="trouble" class="warning" hidden></p>
 
       <!-- 센서 시험용 화면 -->
       <div class="lab">
         <section class="readout" aria-label="센서 값">
-          <p id="tilt" class="tilt">센서 값을 기다리는 중</p>
+          <p id="tilt" class="tilt">폰을 기울여 보세요</p>
           <p id="rate" class="rate"></p>
         </section>
         <section id="sim" class="sim" hidden aria-label="센서 없이 시험하기">
@@ -38,8 +42,8 @@
         </section>
         <section class="keys">
           <button class="key center" type="button" data-button="CENTER">가운데 맞춤</button>
-          <button class="key a" type="button" data-button="A">A</button>
-          <button class="key b" type="button" data-button="B">B</button>
+          <button class="key a" type="button" data-button="A">버튼 A</button>
+          <button class="key b" type="button" data-button="B">버튼 B</button>
         </section>
       </div>
 

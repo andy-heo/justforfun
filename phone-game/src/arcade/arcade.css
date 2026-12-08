@@ -25,6 +25,14 @@
 .join-details { display:grid; gap:4px; font-size:.86rem; min-width:0; }
 .room-code { font:800 24px ui-monospace,monospace; letter-spacing:.16em; color:var(--mint); }
 .join-url { font-size:.71rem; overflow-wrap:anywhere; }
+.sensor-test { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; padding:13px; color:var(--ink); text-decoration:none; border-color:#3e556b; }
+.sensor-test:hover { border-color:var(--mint); background:#1a2a38; }
+.sensor-test strong,.sensor-test .muted { display:block; }
+.sensor-test .muted { margin-top:3px; font-size:.79rem; line-height:1.4; }
+.sensor-icon { display:grid; place-items:center; width:36px; aspect-ratio:1; border-radius:9px; background:#264048; color:var(--mint); }
+.sensor-icon svg { width:25px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; }
+.sensor-arrow { color:var(--mint); font-size:1.23rem; }
+.arcade .shell:has([data-scene=home]) .foot a { display:none; }
 .board { padding:18px; }
 .board h2 { margin:0; font-size:1.18rem; }
 .board p { line-height:1.5; margin:10px 0 0; }
@@ -50,6 +58,11 @@
 .loading-game { display:grid; place-items:center; height:100%; margin:0; }
 .play-tools { display:flex; position:fixed; bottom:76px; left:50%; z-index:5; gap:6px; transform:translateX(-50%); }
 .play-tools button { font-size:.83rem; background:#151d2bed; }
+.end-dialog { width:min(420px,calc(100% - 40px)); padding:24px; color:var(--ink); }
+.end-dialog::backdrop { background:#0d1320b8; }
+.end-dialog h2 { margin:0; }
+.end-dialog p { margin:10px 0 20px; }
+.back-button { color:var(--mint); }
 @media (max-width:750px) {
   .home-layout { grid-template-columns:1fr; }
   .top { flex-wrap:wrap; padding-block:12px; gap:10px; }
