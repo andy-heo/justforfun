@@ -1,13 +1,15 @@
 import { HostLink } from '../shared/link.js';
 import { PadInput } from '../shared/input.js';
 import { hostRoom, roomQr } from '../shared/room.js';
-import { coverFor, defaultOptions, games, importGame, previewFor, scoreText } from '../platform/catalog.js';
+import { coverFor, defaultOptions, games, importGame, previewFor } from '../platform/catalog.js';
 import { poseText, stepText } from '../platform/calibration.js';
 import { mascot, pixelIcon } from '../platform/brand.js';
 import { fullscreenControls } from '../platform/fullscreen.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
+import { scoreText } from '../platform/record-format.js';
+import { boardPicker, getBoard, listBoards, recordHeading, recordsHref, recordsLink, renderBoard, resultBoard } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
 import { isPadTab, roomSlots } from '../platform/room-slots.js';
 import { button, element, json, loginLink, playerColors, serverWaiting } from '../platform/ui.js';
@@ -40,6 +42,7 @@ const tabs = new Map();
 const routes = new Map();
 let playerCount = 0;
 const choices = new Map(games.map((game) => [game.id, defaultOptions(game)]));
+const boardChoices = new Map();
 const optionAuthors = new Map(games.map((game) => [game.id, {}]));
 let optionRevision = 0;
 let game = games[0];
@@ -194,6 +197,7 @@ const link = new HostLink(room, {
     if (phase === 'lobby') fillRoles();
     refresh();
     broadcast();
+    if (phase === 'home' && player.user) updateBoard();
     maybeStart();
   },
   user(id, user) {
@@ -211,6 +215,7 @@ const link = new HostLink(room, {
     const row = resultRows.find((row) => row.playerId === player?.id && row.score === message.score);
     if (row) {
       row.status = message.status;
+      renderResults();
       broadcast();
     }
   },
@@ -368,27 +373,32 @@ function browse(direction, source, by) {
 }
 
 async function updateBoard() {
-  const request = ++boardRequest;
-  const title = element('h2', '', '아카데미 순위');
-  title.prepend(pixelIcon('trophy'));
-  board.replaceChildren(title, element('p', 'muted', '기록을 불러오는 중이에요…'));
-  const parameters = new URLSearchParams({ game: game.id, variant: variant(), room });
-  const data = await json('/api/leaderboard?' + parameters);
-  if (request !== boardRequest || phase !== 'home') return;
-  board.replaceChildren(title);
-  if (!data?.entries) {
-    board.append(element('p', 'muted', serverWaiting));
+  const version = ++boardRequest;
+  const entry = game;
+  const current = (request) => request === boardRequest && phase === 'home';
+  const body = element('div', 'record-body', '기록을 불러오는 중이에요…');
+  body.setAttribute('aria-live', 'polite');
+  const more = recordsLink(entry, room);
+  board.replaceChildren(recordHeading('학원 순위'), body, more);
+  const data = await listBoards(entry, room);
+  if (!current(version)) return;
+  if (!data?.boards.length) {
+    renderBoard(body, data && { ...data, entries: [] }, entry);
     return;
   }
-  if (data.academy?.name) board.append(element('p', 'muted', data.academy.name));
-  if (!data.entries.length) board.append(element('p', 'muted', '아직 남긴 기록이 없어요.'));
-  const list = element('ol', 'board-list');
-  for (const item of data.entries) {
-    const row = element('li', item.me ? 'me' : '');
-    row.append(element('span', 'board-rank', item.rank), element('span', '', item.name), element('strong', '', scoreText(item.score, game.score.unit)));
-    list.append(row);
+  const preferred = boardChoices.get(entry.id);
+  const first = data.boards.find(({ variant }) => variant === preferred)?.variant ?? data.boards[0].variant;
+  board.insertBefore(boardPicker(entry, data.boards, first, selectVariant), body);
+  selectVariant(first);
+
+  async function selectVariant(selected) {
+    const request = ++boardRequest;
+    boardChoices.set(entry.id, selected);
+    more.href = recordsHref(entry, room, { variant: selected });
+    body.textContent = '기록을 불러오는 중이에요…';
+    const detail = await getBoard(entry, selected, room);
+    if (current(request)) renderBoard(body, detail, entry, { limit: 5 });
   }
-  board.append(list);
 }
 
 function renderHome() {
@@ -810,12 +820,19 @@ async function showResults(rows) {
 function renderResults() {
   const list = element('ol', 'result-list');
   for (const row of resultRows) {
+    const player = players.get(row.playerId);
     const item = element('li', 'panel result-row');
+    const detail = element('span', 'muted', row.detail);
+    let status;
+    if (row.status === 'saved') status = '저장 완료';
+    else if (row.status === 'pending' && !player.user) status = '폰에서 로그인하면 저장돼요';
+    else if (posting && row.score !== null) status = '저장하는 중이에요…';
+    if (status) detail.append(element('span', 'result-save', status));
     item.append(
       element('span', 'rank', row.rank ? `${row.rank}위` : '—'),
-      chip(players.get(row.playerId)),
-      element('span', 'muted', row.detail),
-      element('strong', 'score', scoreText(row.score, game.score.unit))
+      chip(player),
+      detail,
+      element('strong', 'score', scoreText(row.score, game.score))
     );
     list.append(item);
   }
@@ -825,7 +842,7 @@ function renderResults() {
   const title = heading('결과를 확인해요', summary);
   title.classList.add('results-intro');
   title.querySelector('h1').prepend(pixelIcon('trophy'));
-  content.replaceChildren(title, list, actions);
+  content.replaceChildren(title, list, actions, resultBoard(game, variant(), room, { posting }));
 }
 
 document.addEventListener('keydown', (event) => {

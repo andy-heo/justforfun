@@ -86,9 +86,13 @@ test('return path must be a same-origin path', () => {
   assert.equal(safeReturnPath('/'), '/');
   assert.equal(safeReturnPath('/pad?room=ABCD&k=1'), '/pad?room=ABCD&k=1');
   assert.equal(safeReturnPath('/a/b#frag'), '/a/b');
+  assert.equal(safeReturnPath('/#ABCD'), '/#ABCD');
+  assert.equal(safeReturnPath('/pad/#ABCD'), '/pad/');
+  assert.equal(safeReturnPath('/#wrong-room'), '/');
   for (const bad of [
     undefined, null, '', 'pad', 'https://evil.example', '//evil.example', '/\\evil.example', '/\\\\evil',
-    'javascript:alert(1)', '/ok\r\nSet-Cookie: x=1', '/x\\y', '/auth/login', '/auth', '/a'.repeat(300)
+    'javascript:alert(1)', '/ok\r\nSet-Cookie: x=1', '/x\\y', '/auth/login', '/auth', '/a'.repeat(300),
+    '/a/..//evil.example'
   ]) {
     assert.equal(safeReturnPath(bad), '/', String(bad).slice(0, 30));
   }

@@ -37,9 +37,9 @@ async function devLogin(name, sub, ac = academy) {
   assert.ok(pair, 'dev-login should set a cookie');
   return { line, cookie: pair };
 }
-function open(query, cookie, extraHeaders = {}) {
+function open(query, cookie, extraHeaders = {}, code = room) {
   const headers = { ...(cookie ? { cookie } : {}), ...extraHeaders };
-  const socket = new WebSocket(`${wsBase}/ws/${room}?${query}`, { headers });
+  const socket = new WebSocket(`${wsBase}/ws/${code}?${query}`, { headers });
   socket.log = [];
   socket.onmessage = (e) => socket.log.push(e.data);
   socket.onclose = (e) => { socket.closed = e.code; };
@@ -81,6 +81,8 @@ response = await get('/auth/dev-login?return=//evil.example&name=a&sub=z1');
 assert.equal(response.headers.get('location'), '/');
 response = await get('/auth/dev-login?return=/?room=ABCD&name=a&sub=z1');
 assert.equal(response.headers.get('location'), '/?room=ABCD');
+response = await get('/auth/dev-login?return=%2F%23ABCD&name=a&sub=z1');
+assert.equal(response.headers.get('location'), '/#ABCD', 'host login returns to the current room');
 
 // 3) 게임 화면 + 로그인한 폰
 const host = await open('role=host');
@@ -115,6 +117,8 @@ response = await post(url, { game: 'race', variant: 'lap', better: 'lower', resu
 assert.equal((await response.json()).results[0].best, 20.25);
 response = await post(url, { game: 'race', variant: 'lap', better: 'lower', results: [{ pad: 1, score: 99 }] });
 assert.equal((await response.json()).results[0].best, 20.25, 'lower keeps the smaller score');
+response = await post(url, { game: 'race', variant: 'lap', better: 'higher', results: [{ pad: 1, score: 100 }] });
+assert.equal((await response.json()).results[0].best, 20.25, 'a subsequent post cannot reverse the board direction');
 take(pad1);
 
 response = await get('/api/leaderboard?game=rudolph&variant=default', kim.cookie);
@@ -136,6 +140,7 @@ const bad = [
   { game: 'g', variant: 'x'.repeat(41), better: 'higher', results: [{ pad: 1, score: 1 }] },
   { game: 'g', variant: 'x', better: 'sideways', results: [{ pad: 1, score: 1 }] },
   { game: 'g', variant: 'x', better: 'higher', results: [{ pad: 1, score: '5' }] },
+  { game: 'g', variant: 'x', better: 'higher', results: [{ pad: 1, score: null }] },
   { game: 'g', variant: 'x', better: 'higher', results: [{ pad: 1, score: 1e12 }] },
   { game: 'g', variant: 'x', better: 'higher', results: [1, 2, 3, 4, 1].map((pad) => ({ pad, score: 1 })) },
   { game: 'g', variant: 'x', better: 'higher', results: [] }
@@ -186,18 +191,62 @@ board = await (await get(`/api/leaderboard?game=rudolph&variant=default&room=${r
 assert.deepEqual(board.entries.map((e) => e.name), ['이*', '김*수']);
 assert.equal(board.viewer, 'guest');
 
+// Board discovery follows the same academy selection and exposes only board metadata.
+const boardsUrl = '/api/leaderboards';
+response = await get(boardsUrl, kim.cookie);
+assert.equal(response.headers.get('cache-control'), 'no-store');
+const ownBoards = await response.json();
+assert.equal(ownBoards.viewer, 'member');
+assert.equal(ownBoards.academy.name, academy);
+assert.deepEqual(ownBoards.boards.map(({ game, variant, count }) => [game, variant, count]), [
+  ['rudolph', 'default', 2], ['race', 'lap', 1]
+]);
+assert.ok(ownBoards.boards.every((entry) => Object.keys(entry).sort().join(',') === 'at,count,game,variant'
+  && Number.isSafeInteger(entry.at)));
+const guestBoards = await (await get(`${boardsUrl}?game=race&room=${room.toLowerCase()}`)).json();
+assert.deepEqual(guestBoards, { academy: ownBoards.academy, viewer: 'guest', boards: [ownBoards.boards[1]] });
+assert.deepEqual(await (await get(boardsUrl)).json(), { academy: null, viewer: 'guest', boards: [] });
+assert.equal((await get(`${boardsUrl}?game=BAD`)).status, 400);
+assert.equal((await get(`${boardsUrl}?game=`)).status, 400);
+assert.equal((await get(`${boardsUrl}?room=BAD-CODE`)).status, 400);
+assert.equal((await post(boardsUrl)).status, 405);
+
 // 다른 학원 회원은 우리 순위표를 보지 못한다(자기 학원 것만)
 const other = await devLogin('박지훈', `s3-${run}`, `other-${run}`);
-board = await (await get('/api/leaderboard?game=rudolph&variant=default', other.cookie)).json();
+board = await (await get(`/api/leaderboard?game=rudolph&variant=default&room=${room}`, other.cookie)).json();
 assert.equal(board.viewer, 'member');
 assert.deepEqual(board.entries, []);
+assert.deepEqual(await (await get(`${boardsUrl}?room=${room}`, other.cookie)).json(), {
+  academy: { name: `other-${run}` }, viewer: 'member', boards: []
+});
+
+await post(url, { game: 'race', variant: 'sprint', better: 'lower', results: [{ pad: 2, score: 12 }] });
+let raceBoards = await (await get(`${boardsUrl}?game=race`, kim.cookie)).json();
+assert.deepEqual(raceBoards.boards.map(({ variant }) => variant), ['sprint', 'lap'], 'newest best breaks a count tie');
 
 // 6) 방에 로그인한 폰이 있어도 손님은 사진 없음(이미 확인), 데이터 삭제
 assert.equal((await post('/api/me/delete')).status, 401);
 response = await post('/api/me/delete', undefined, lee.cookie);
-assert.deepEqual(await response.json(), { ok: true, removed: 1 });
+assert.deepEqual(await response.json(), { ok: true, removed: 2 });
 board = await (await get('/api/leaderboard?game=rudolph&variant=default', kim.cookie)).json();
 assert.deepEqual(board.entries.map((e) => e.name), ['김민수']);
+raceBoards = await (await get(`${boardsUrl}?game=race`, kim.cookie)).json();
+assert.deepEqual(raceBoards.boards.map(({ variant }) => variant), ['lap'], 'empty variants are no longer listed');
+
+const guestsOnly = 'D' + room.slice(1);
+const signedInHost = await open('role=host', kim.cookie, {}, guestsOnly);
+const unsignedPad = await open('role=pad&k=guest-only', undefined, {}, guestsOnly);
+response = await post(`/api/rooms/${guestsOnly}/results`, {
+  game: 'race', variant: 'lap', better: 'lower', results: [{ pad: 1, score: 3 }]
+}, kim.cookie);
+assert.deepEqual((await response.json()).results, [{ pad: 1, status: 'pending', best: null }]);
+assert.deepEqual(await (await get(`${boardsUrl}?room=${guestsOnly}`)).json(), {
+  academy: null, viewer: 'guest', boards: []
+}, 'a signed-in host does not identify a guest room or own its phones’ scores');
+board = await (await get('/api/leaderboard?game=race&variant=lap', kim.cookie)).json();
+assert.equal(board.entries[0].score, 20.25);
+unsignedPad.close();
+signedInHost.close();
 
 // 7) 로그아웃
 response = await post('/auth/logout', undefined, kim.cookie);

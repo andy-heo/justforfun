@@ -1,5 +1,6 @@
 // Torch(OpenID Connect) 로그인에 필요한 순수 로직. 네트워크 호출은 맨 아래 함수들만 한다.
 
+import { isRoomCode } from '../src/shared/protocol.js';
 import { fromBase64Url, fromUtf8, sameText, toBase64Url, utf8 } from './util.js';
 
 export const TORCH = {
@@ -29,9 +30,10 @@ export function safeReturnPath(value) {
   } catch {
     return '/';
   }
-  if (url.origin !== 'https://same-origin.invalid') return '/';
+  if (url.origin !== 'https://same-origin.invalid' || url.pathname.startsWith('//')) return '/';
   if (url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return '/';
-  return url.pathname + url.search;
+  const room = url.pathname === '/' && isRoomCode(url.hash.slice(1)) ? url.hash : '';
+  return url.pathname + url.search + room;
 }
 
 export function redirectUri(origin) {

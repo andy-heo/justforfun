@@ -1,12 +1,14 @@
 import { PadLink } from '../shared/link.js';
 import { encodeState, isRoomCode, isValues, normalizeRoomCode } from '../shared/protocol.js';
 import { holdSide } from '../shared/steering.js';
-import { coverFor, games, importPad, scoreText } from '../platform/catalog.js';
+import { coverFor, games, importPad } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
 import { mascot, pixelIcon } from '../platform/brand.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
+import { scoreText } from '../platform/record-format.js';
+import { recordsLink, resultBoard } from '../platform/records.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
@@ -324,7 +326,8 @@ function renderHome() {
   previous.setAttribute('aria-label', '이전 게임');
   next.setAttribute('aria-label', '다음 게임');
   controls.append(previous, button('선택', () => { vibrate(16); send('select'); }, 'primary'), next);
-  view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls);
+  view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls,
+    recordsLink(game, room, { fromPad: true, simulated }));
 }
 
 function swapCard(kind, value) {
@@ -602,7 +605,7 @@ function renderResults() {
   const card = element('div', 'panel pad-score');
   card.append(
     element('span', 'chip', row?.rank ? `${row.rank}위` : entry.score.label),
-    element('strong', 'pad-score-value', scoreText(row?.score, entry.score.unit))
+    element('strong', 'pad-score-value', scoreText(row?.score, entry.score))
   );
   if (row?.detail) card.append(element('p', 'muted', row.detail));
   if (Number.isFinite(row?.score)) {
@@ -610,7 +613,7 @@ function renderResults() {
       : pending ? '로그인하면 이 기록을 남길 수 있어요.'
         : data.posting ? '기록을 확인하는 중이에요…' : '기록을 저장하지 못했어요.';
     card.append(element('p', 'muted', feedback));
-    if (!saved && (!data.posting || pending)) {
+    if (pending) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
         const { game, variant, run, result, unavailable } = data;
@@ -630,7 +633,8 @@ function renderResults() {
   const heading = title('내 기록을 확인해요', entry.title);
   heading.classList.add('pad-result-title');
   heading.prepend(pixelIcon('trophy'));
-  view('results', heading, card, actions);
+  view('results', heading, card, actions,
+    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, fromPad: true, simulated, showLogin: !pending }));
 }
 
 if (query.get('g') !== 'lab') {

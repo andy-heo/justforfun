@@ -51,14 +51,26 @@ export class Board extends DurableObject {
     return { best: old.score };
   }
 
+  #academyName() {
+    return this.sql.exec('SELECT academy_name FROM meta WHERE id = 1').toArray()[0]?.academy_name ?? null;
+  }
+
+  list(game) {
+    const query = 'SELECT game, variant, COUNT(*) AS count, MAX(at) AS at FROM scores';
+    const groups = 'GROUP BY game, variant ORDER BY count DESC, at DESC, game, variant';
+    const boards = game
+      ? this.sql.exec(`${query} WHERE game = ? ${groups}`, game).toArray()
+      : this.sql.exec(`${query} ${groups}`).toArray();
+    return { academyName: this.#academyName(), boards };
+  }
+
   read({ game, variant, member, viewerSub }) {
-    const academy = this.sql.exec('SELECT academy_name FROM meta WHERE id = 1').toArray()[0];
     const rule = this.sql.exec('SELECT better FROM boards WHERE game = ? AND variant = ?', game, variant).toArray()[0];
     const rows = rule
       ? this.sql.exec('SELECT sub, name, picture, score, at FROM scores WHERE game = ? AND variant = ?', game, variant).toArray()
       : [];
     return {
-      academyName: academy?.academy_name ?? null,
+      academyName: this.#academyName(),
       entries: rule ? boardEntries(rows, rule.better, { member, viewerSub }) : []
     };
   }

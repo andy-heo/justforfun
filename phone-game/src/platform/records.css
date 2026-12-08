@@ -1,0 +1,38 @@
+.records-heading { display:flex; align-items:center; gap:8px; margin:0; color:var(--qa-gold); }
+.record-result,.record-dashboard { display:grid; gap:12px; padding:16px; min-width:0; }
+.record-result > p,.record-academy,.record-login p { margin:0; }
+.record-body { min-width:0; font-size:1rem; }
+.record-body p { line-height:1.5; }
+.record-body > * + * { margin-top:10px; }
+.record-body .record-mine { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 12px; padding:9px 11px; color:var(--qa-mint); border-color:var(--qa-mint); }
+.board-list { list-style:none; padding:0; margin-inline:0; }
+.board-list li { display:grid; grid-template-columns:minmax(2.5rem,max-content) minmax(0,1fr) auto; align-items:baseline; gap:8px; padding:8px 4px; border-bottom:2px dashed var(--qa-edge); }
+.board-list li:last-child { border-bottom:0; }
+.board-list .me { color:var(--qa-mint); background:var(--qa-recessed); }
+.board-rank { color:var(--qa-gold); font-variant-numeric:tabular-nums; }
+.board-name { overflow-wrap:anywhere; }
+.board-list strong { font-variant-numeric:tabular-nums; }
+.record-picker { display:grid; gap:6px; color:var(--qa-muted); min-width:0; }
+.record-select { width:100%; min-height:42px; max-width:100%; padding:6px 9px; }
+.record-login { display:grid; gap:9px; justify-items:start; }
+.records-link { display:inline-flex; align-items:center; gap:8px; justify-self:start; }
+.records-link svg { width:16px; height:16px; }
+.board > .record-picker,.board > .records-link { margin-top:12px; }
+
+.records-page { --soft:var(--qa-muted); min-height:100dvh; overflow:auto; background:var(--qa-night); }
+.records-shell { max-width:1080px; min-height:100dvh; margin:auto; padding:clamp(14px,4vw,34px); }
+.records-top { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:25px; }
+.records-intro { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:0 0 20px; }
+.records-intro h1 { font-size:clamp(1.5rem,4vw,2.25rem); }
+.record-game-list { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
+.record-game-list .pixel-button[aria-pressed=true] { background:var(--qa-gold); color:var(--qa-shadow); border-color:var(--qa-gold); }
+.record-dashboard { grid-template-columns:minmax(0,1fr); }
+.record-dashboard .record-picker { justify-self:start; width:min(100%,360px); }
+.record-dashboard .record-body { width:100%; }
+.record-dashboard .board-list li { padding:10px 8px; }
+.pad-content > .records-link,.record-result .records-link { align-self:start; }
+@media (max-width:550px) {
+  .records-top { margin-bottom:18px; }
+  .record-game-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .record-game-list .pixel-button { padding-inline:6px; word-break:keep-all; overflow-wrap:anywhere; }
+}

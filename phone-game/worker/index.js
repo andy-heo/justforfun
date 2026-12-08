@@ -51,18 +51,20 @@ async function postResults(request, env, room) {
   return out.error ? jsonResponse({ error: out.error }, out.status) : jsonResponse({ results: out.results });
 }
 
+async function leaderboardAudience(request, env, params) {
+  const viewer = await sessionOf(request, env);
+  if (viewer) return { viewer, academy: { id: viewer.aid, name: viewer.an } };
+  const room = normalizeRoomCode(params.get('room'));
+  const academy = isRoomCode(room) ? await env.ROOMS.get(env.ROOMS.idFromName(room)).academy() : null;
+  return { viewer, academy };
+}
+
 async function getLeaderboard(request, env) {
   const params = new URL(request.url).searchParams;
   const game = cleanGame(params.get('game'));
   const variant = cleanVariant(params.get('variant'));
   if (!game || variant === null) return jsonResponse({ error: 'bad-request' }, 400);
-
-  const viewer = await sessionOf(request, env);
-  let academy = viewer ? { id: viewer.aid, name: viewer.an } : null;
-  if (!academy) {
-    const room = normalizeRoomCode(params.get('room'));
-    if (isRoomCode(room)) academy = await env.ROOMS.get(env.ROOMS.idFromName(room)).academy();
-  }
+  const { viewer, academy } = await leaderboardAudience(request, env, params);
   if (!academy) return jsonResponse({ academy: null, viewer: 'guest', entries: [] });
 
   const member = Boolean(viewer);
@@ -72,6 +74,18 @@ async function getLeaderboard(request, env) {
     viewer: member ? 'member' : 'guest',
     entries: board.entries
   });
+}
+
+async function listLeaderboards(request, env) {
+  const params = new URL(request.url).searchParams;
+  const game = params.has('game') ? cleanGame(params.get('game')) : null;
+  if ((params.has('game') && !game) || (params.has('room') && !isRoomCode(normalizeRoomCode(params.get('room'))))) {
+    return jsonResponse({ error: 'bad-request' }, 400);
+  }
+  const { viewer, academy } = await leaderboardAudience(request, env, params);
+  if (!academy) return jsonResponse({ academy: null, viewer: 'guest', boards: [] });
+  const { academyName, boards } = await boardOf(env, academy.id).list(game);
+  return jsonResponse({ academy: { name: academyName ?? academy.name }, viewer: viewer ? 'member' : 'guest', boards });
 }
 
 async function handleApi(request, env, path) {
@@ -89,6 +103,7 @@ async function handleApi(request, env, path) {
     });
   }
   if (path === '/api/leaderboard') return only('GET', () => getLeaderboard(request, env));
+  if (path === '/api/leaderboards') return only('GET', () => listLeaderboards(request, env));
   const room = path.match(/^\/api\/rooms\/([^/]+)\/results$/)?.[1];
   if (room !== undefined) {
     const code = normalizeRoomCode(room);

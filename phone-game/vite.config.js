@@ -14,6 +14,7 @@ export default defineConfig({
       input: {
         arcade: page('./src/index.html'),
         lab: page('./src/lab/index.html'),
+        records: page('./src/records/index.html'),
         pad: page('./src/pad/index.html'),
         sensors: page('./src/pad/sensors.html')
       }

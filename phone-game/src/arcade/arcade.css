@@ -52,10 +52,7 @@
 .board { padding:15px; border-color:#b58c9f; }
 .board h2 { margin:0; font-size:20px; display:flex; align-items:center; gap:8px; color:var(--qa-gold); }
 .board p { line-height:1.5; margin:8px 0 0; font-size:14px; }
-.board-list,.result-list { list-style:none; padding:0; margin:0; }
-.board-list li { display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:8px; padding:7px 0; border-bottom:2px dashed #70639e; }
-.board-list li:last-child { border-bottom:0; }
-.board-list .me,.board-rank { color:var(--qa-gold); }
+.result-list { list-style:none; padding:0; margin:0; }
 .cal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:13px; }
 .arcade .choice-seat,.arcade .choice-role,.arcade .choice-option { padding:12px; }
 .cal-card { padding:15px 10px; text-align:center; }
@@ -66,6 +63,7 @@
 .results-intro .pixel-icon { width:36px; height:36px; }
 .result-row { display:grid; grid-template-columns:minmax(50px,8%) minmax(80px,22%) 1fr auto; align-items:center; gap:14px; padding:13px clamp(12px,3vw,26px); }
 .result-row .chip { justify-self:start; }
+.result-save { display:block; margin-top:4px; color:var(--qa-mint); font-size:.875rem; }
 .rank { color:var(--qa-gold); font-size:22px; font-weight:700; }
 .score { font-size:clamp(18px,2.8vw,33px); color:var(--qa-sky); }
 .game-stage { position:fixed; inset:0; }

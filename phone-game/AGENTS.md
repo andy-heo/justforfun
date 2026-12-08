@@ -147,6 +147,7 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
 
 - `GET /auth/login?return=<path>` → Torch OIDC (authorization code + PKCE S256 + state).
   `GET /auth/callback`, `POST /auth/logout`. Session = signed HttpOnly cookie, 12 h.
+    A same-origin arcade return path preserves a valid room fragment (`/#ABCD`).
 - `GET /api/me` → `{ user: { name, picture, academy: { id, name } } | null }`.
 - Relay: a phone's WebSocket carries the cookie; the room remembers which phone is which user.
   Room → host: `{t:'welcome', pads:[ids], users:{[id]:{name,picture}}}`, `{t:'join', id, user}`,
@@ -157,7 +158,15 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
   tells each phone `{t:'result', game, variant, score, status}`.
 - `GET /api/leaderboard?game=&variant=&room=` →
   `{ academy: { name } | null, viewer: 'member' | 'guest', entries: [{ rank, name, picture, score, at, me }] }`.
-  One board per academy, best score per user per game + variant.
+    One board per academy, best score per user per game + variant. Returns the top 20 and
+    includes the signed-in member's own entry with its rank when it is outside the top 20.
+  - `GET /api/leaderboards?game=&room=` →
+    `{ academy: { name } | null, viewer: 'member' | 'guest', boards: [{ game, variant, count, at }] }`.
+    Both parameters are optional. Lists nonempty boards, optionally filtered by game. The count
+    is the number of ranked accounts and `at` is the most recent best-score timestamp. Ordered by
+    count descending, then by timestamp descending. Invalid game or room values return 400.
+    Both reads use the signed-in viewer's academy. For a guest they resolve an academy through
+    the signed-in phones in the given room, or return an empty response if none are present.
 - Privacy (most users are minors): full names and pictures only for a logged-in viewer of the same
   academy; everyone else gets masked names (`김*훈`) and no pictures. Store only sub, name, picture,
   academy id / name.
