@@ -9,7 +9,8 @@ import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
-import { boardPicker, getBoard, listBoards, recordHeading, recordsHref, recordsLink, renderBoard, resultBoard } from '../platform/records.js';
+import { recordsPopup } from '../platform/record-dashboard.js';
+import { boardPicker, getBoard, listBoards, recordHeading, recordsButton, renderBoard, resultBoard } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
 import { isPadTab, roomSlots } from '../platform/room-slots.js';
 import { button, element, json, loginLink, playerColors, serverWaiting } from '../platform/ui.js';
@@ -29,6 +30,7 @@ const account = document.querySelector('#account');
 const connection = document.querySelector('#connection');
 const strip = document.querySelector('#players');
 const room = hostRoom();
+const records = recordsPopup({ host: true });
 const slots = roomSlots(room);
 const labAddress = hostHref('/lab/', room);
 document.querySelector('.foot a').href = labAddress;
@@ -305,6 +307,7 @@ function heading(title, summary) {
 }
 
 function changeScene(next) {
+  if (phase !== next) records.close({ focus: false });
   if (next !== 'play') endDialog.close();
   phase = next;
   shell.hidden = next === 'play';
@@ -378,7 +381,8 @@ async function updateBoard() {
   const current = (request) => request === boardRequest && phase === 'home';
   const body = element('div', 'record-body', '기록을 불러오는 중이에요…');
   body.setAttribute('aria-live', 'polite');
-  const more = recordsLink(entry, room);
+  let selectedVariant;
+  const more = recordsButton((opener) => records.show(entry, room, selectedVariant, opener));
   board.replaceChildren(recordHeading('학원 순위'), body, more);
   const data = await listBoards(entry, room);
   if (!current(version)) return;
@@ -394,7 +398,7 @@ async function updateBoard() {
   async function selectVariant(selected) {
     const request = ++boardRequest;
     boardChoices.set(entry.id, selected);
-    more.href = recordsHref(entry, room, { variant: selected });
+    selectedVariant = selected;
     body.textContent = '기록을 불러오는 중이에요…';
     const detail = await getBoard(entry, selected, room);
     if (current(request)) renderBoard(body, detail, entry, { limit: 5 });
@@ -456,6 +460,7 @@ function renderHome() {
   content.replaceChildren(layout);
   updateCards();
   updateBoard();
+  records.resume(room);
 }
 
 function openLobby() {
@@ -655,7 +660,9 @@ function renderCalibration() {
     if (entry.step !== player.step || entry.connected !== player.connected) {
       const previous = player.calibration.at(-1);
       const status = complete ? (previous?.skipped ? 'skipped' : 'done') : '';
-      const art = guide(pose(), step ?? { kind: 'hold' }, complete ? 1 : player.progress);
+      const art = guide(pose(), step ?? { kind: 'hold' }, complete ? 1 : player.progress, {
+        color: player.color, read: () => player.input.alive ? player.input.state : null
+      });
       const line = !player.connected ? '다시 연결하는 중이에요' : complete
         ? '준비됐어요' : stepText(step);
       entry.card.replaceChildren(
@@ -842,12 +849,16 @@ function renderResults() {
   const title = heading('결과를 확인해요', summary);
   title.classList.add('results-intro');
   title.querySelector('h1').prepend(pixelIcon('trophy'));
-  content.replaceChildren(title, list, actions, resultBoard(game, variant(), room, { posting }));
+  content.replaceChildren(title, list, actions, resultBoard(game, variant(), room, { posting, openRecords: records.show }));
 }
 
 document.addEventListener('keydown', (event) => {
   if (fullscreen.handle(event)) return;
   if (event.key === 'Escape') {
+    if (records.close()) {
+      event.preventDefault();
+      return;
+    }
     if (event.repeat) {
       event.preventDefault();
       return;

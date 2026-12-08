@@ -5,10 +5,12 @@ import { coverFor, games, importPad } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
 import { mascot, pixelIcon } from '../platform/brand.js';
 import { guide, updateGuide } from '../platform/guide.js';
+import { calibrationDemo, shakePeriod } from '../platform/guide-motion.js';
 import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
-import { recordsLink, resultBoard } from '../platform/records.js';
+import { recordsPopup } from '../platform/record-dashboard.js';
+import { recordsButton, resultBoard } from '../platform/records.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
@@ -21,6 +23,7 @@ const query = new URLSearchParams(location.search);
 if (query.get('g') === 'lab') location.replace('./sensors.html' + location.search);
 
 const simulated = query.get('sim') === '1';
+const records = recordsPopup();
 document.body.toggleAttribute('data-sim', simulated);
 const content = document.querySelector('#pad-content');
 const status = document.querySelector('#pad-status');
@@ -174,6 +177,7 @@ function view(name, ...children) {
   nicknameForm.hidden = name !== 'home' && name !== 'lobby';
   if (name !== 'lobby') optionAlert.hidden = true;
   if (content.dataset.scene !== name) {
+    records.close({ focus: false });
     content.dataset.scene = name;
     content.classList.remove('scene-in');
     void content.offsetWidth;
@@ -327,7 +331,8 @@ function renderHome() {
   next.setAttribute('aria-label', '다음 게임');
   controls.append(previous, button('선택', () => { vibrate(16); send('select'); }, 'primary'), next);
   view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls,
-    recordsLink(game, room, { fromPad: true, simulated }));
+    recordsButton((opener) => records.show(game, room, null, opener)));
+  records.resume(room);
 }
 
 function swapCard(kind, value) {
@@ -438,18 +443,19 @@ function simulateShake() {
 
 function renderCalibration() {
   const step = game.calibration[scene.step];
+  const guideOptions = { read: () => packet, color: scene.player?.color };
   if (!scene.active) {
     view('calibrate', title('다음 게임에 함께해요', '이번 게임이 끝날 때까지 잠깐 기다려 주세요.'), backButton('대기실로 돌아가기'));
     return;
   }
   if (!step) {
-    const art = guide(game.pose, { kind: 'hold' }, 1);
+    const art = guide(game.pose, { kind: 'hold' }, 1, guideOptions);
     updateGuide(art, 1, 'done');
     view('calibrate', title('준비됐어요', '친구가 준비될 때까지 기다려요.'), art, backButton('대기실로 돌아가기'));
     return;
   }
   const effectivePose = step.kind === 'aim-center' ? 'gun' : game.pose;
-  const art = guide(effectivePose, step);
+  const art = guide(effectivePose, step, 0, guideOptions);
   const panel = element('div', 'panel pad-calibration');
   const progress = element('p', 'muted cal-count', `${scene.step + 1} / ${game.calibration.length}`);
   const skip = button('건너뛰기', () => finish(true), 'skip');
@@ -461,6 +467,7 @@ function renderCalibration() {
   let finger;
   let sent = -Infinity;
   let complete = false;
+  let simulation;
 
   function finish(skipped) {
     if (complete) return;
@@ -499,28 +506,15 @@ function renderCalibration() {
 
   panel.append(art, progress);
   if (simulated) {
-    packet.o = simOrientation(effectivePose);
-    const simulate = () => {
-      if (step.kind === 'shake') { simulateShake(); return; }
-      if (step.kind === 'tap') model.gesture(0, 0);
-      if (step.kind === 'swipe') model.gesture(
-        { left: -70, right: 70 }[step.direction] ?? 0,
-        { up: -70, down: 70 }[step.direction] ?? 0
-      );
-      if (step.kind === 'turn') packet.o = [0, step.direction === 'left' ? -28 : 28, -90];
-      if (step.kind === 'flick') {
-        const started = performance.now();
-        model.sample(packet.o, detector.count, started);
-        packet.o = [0, packet.o[1] + (step.direction === 'up' ? 28 : -28), packet.o[2]];
-        model.sample(packet.o, detector.count, started + 1);
-      }
-    };
-    // 멈추는 동작은 실제 센서처럼 시작 버튼을 누른 뒤 시간을 재요.
-    if (step.kind === 'hold' || step.kind === 'aim-center') {
-      const steady = packet.o;
-      packet.o = null;
-      panel.append(button('동작 해 보기', () => { packet.o = steady; }, 'simulate-step'));
-    } else panel.append(button(step.kind === 'shake' ? '한 번 흔들기' : '동작 해 보기', simulate, 'simulate-step'));
+    packet.o = null;
+    packet.a = null;
+    const shaking = step.kind === 'shake';
+    const demo = calibrationDemo(effectivePose, shaking ? { ...step, count: 1 } : step);
+    panel.append(button(shaking ? '한 번 흔들기' : '동작 해 보기', () => {
+      if (complete) return;
+      if (!simulation) simulation = { demo, started: performance.now(), next: 0, cycles: 1, shaking };
+      else if (shaking) simulation.cycles++;
+    }, 'simulate-step'));
   }
   panel.append(skip);
   view('calibrate', title(stepText(step), poseText[effectivePose]), panel, backButton('대기실로 돌아가기'));
@@ -529,7 +523,26 @@ function renderCalibration() {
       if (complete) return;
       const now = performance.now();
       if (now - startAt >= 5000) skip.hidden = false;
-      const amount = model.sample(packet.o, detector.count, now);
+      if (simulation) {
+        const { demo, started, shaking, cycles } = simulation;
+        const cycle = shakePeriod + 150;
+        const until = Math.min(now - started, shaking ? cycles * cycle : demo.duration);
+        while (simulation.next <= until) {
+          const time = simulation.next;
+          const sample = demo.sample(shaking ? time % cycle : time);
+          packet.o = sample.orientation;
+          packet.a = sample.acceleration;
+          detector.update(packet.a, started + time, sample.linear);
+          if (sample.touch?.released) model.gesture(sample.touch.dx, sample.touch.dy);
+          // 흔들기와 튕기기는 센서 표본 간격으로 계산해요.
+          model.sample(packet.o, detector.count, started + time);
+          simulation.next += 16;
+          if (model.progress === 1) break;
+        }
+        if (shaking && now - started >= cycles * cycle) simulation = undefined;
+        push(true);
+      }
+      const amount = simulated ? model.progress : model.sample(packet.o, detector.count, now);
       updateGuide(art, amount);
       if (amount >= 1) finish(false);
       else if (now - sent > 150) {
@@ -634,7 +647,8 @@ function renderResults() {
   heading.classList.add('pad-result-title');
   heading.prepend(pixelIcon('trophy'));
   view('results', heading, card, actions,
-    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, fromPad: true, simulated, showLogin: !pending }));
+    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, showLogin: !pending, openRecords: records.show }));
+  records.resume(room);
 }
 
 if (query.get('g') !== 'lab') {

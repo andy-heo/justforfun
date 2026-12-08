@@ -2,6 +2,10 @@ import { angleDelta } from './sensors.js';
 import { upVector, wheelAngle } from '../shared/steering.js';
 
 const directions = { left: '왼쪽', right: '오른쪽', up: '위', down: '아래' };
+export const calibrationLimits = {
+  stableDegrees: 9, holdSeconds: .8, turnRadians: .42, flickDegrees: 23,
+  flickWindow: 230, tapDistance: 24, swipeDistance: 38
+};
 export const poseText = {
   upright: '화면이 나를 보게 폰을 세워 잡아요.',
   wheel: '폰을 가로로 잡고 양손으로 핸들처럼 들어요.',
@@ -22,7 +26,7 @@ export function stepText(step) {
   }
 }
 
-function matchesPose(pose, orientation) {
+export function matchesPose(pose, orientation) {
   const [x, y, z] = upVector(orientation[1], orientation[2]);
   if (pose === 'wheel') return Math.abs(x) > .67;
   if (pose === 'upright') return y > .7;
@@ -32,7 +36,7 @@ function matchesPose(pose, orientation) {
 export class CalibrationStep {
   progress = 0;
   #anchor;
-  #sample;
+  #samples = [];
   #since;
   #shakeStart;
 
@@ -43,6 +47,7 @@ export class CalibrationStep {
   }
 
   sample(orientation, shakes, now) {
+    const limits = calibrationLimits;
     const { kind, seconds, direction, count } = this.step;
     if (this.progress === 1) return 1;
     if (kind === 'shake') this.progress = Math.min(1, (shakes - this.#shakeStart) / (count ?? 1));
@@ -54,36 +59,33 @@ export class CalibrationStep {
         this.#anchor = null;
         this.progress = 0;
       } else {
-        if (!this.#anchor || orientation.some((value, i) => Math.abs(angleDelta(value, this.#anchor[i])) > 9)) {
+        if (!this.#anchor || orientation.some((value, i) => Math.abs(angleDelta(value, this.#anchor[i])) > limits.stableDegrees)) {
           this.#anchor = [...orientation];
           this.#since = now;
         }
-        this.progress = Math.min(1, (now - this.#since) / ((seconds ?? .8) * 1000));
+        this.progress = Math.min(1, (now - this.#since) / ((seconds ?? limits.holdSeconds) * 1000));
       }
     }
     if (kind === 'turn') {
       const angle = wheelAngle(orientation[1], orientation[2]);
-      this.progress = matchesPose('wheel', orientation) ? Math.min(1, Math.max(0, sign * angle / .42)) : 0;
+      this.progress = matchesPose('wheel', orientation) ? Math.min(1, Math.max(0, sign * angle / limits.turnRadians)) : 0;
     }
     if (kind === 'flick') {
-      if (this.#sample && now - this.#sample.time <= 230) {
-        const moved = sign * angleDelta(orientation[1], this.#sample.beta);
-        this.progress = Math.min(1, Math.max(0, moved / 23));
-      }
-      if (!this.#sample || now - this.#sample.time >= 130) {
-        this.#sample = { beta: orientation[1], time: now };
-      }
+      while (this.#samples.length && now - this.#samples[0].time > limits.flickWindow) this.#samples.shift();
+      const moved = this.#samples.reduce((best, { beta }) => Math.max(best, sign * angleDelta(orientation[1], beta)), 0);
+      this.progress = Math.min(1, moved / limits.flickDegrees);
+      this.#samples.push({ beta: orientation[1], time: now });
     }
     return this.progress;
   }
 
   gesture(dx, dy) {
     const { kind, direction } = this.step;
-    if (kind === 'tap' && Math.hypot(dx, dy) < 24) this.progress = 1;
+    if (kind === 'tap' && Math.hypot(dx, dy) < calibrationLimits.tapDistance) this.progress = 1;
     if (kind === 'swipe') {
       const distance = { left: -dx, right: dx, up: -dy, down: dy }[direction];
       const across = direction === 'left' || direction === 'right' ? dy : dx;
-      if (distance >= 38 && distance > Math.abs(across)) this.progress = 1;
+      if (distance >= calibrationLimits.swipeDistance && distance > Math.abs(across)) this.progress = 1;
     }
   }
 }

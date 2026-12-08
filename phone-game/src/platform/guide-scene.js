@@ -1,0 +1,208 @@
+import {
+  BoxGeometry, DirectionalLight, Euler, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PerspectiveCamera, PlaneGeometry, Quaternion, Scene, ShaderMaterial, Vector3, WebGLRenderer
+} from 'three';
+import { matchesPose } from './calibration.js';
+import { calibrationDemo, deviceRight, mirrorWheel, poses, RAD } from './guide-motion.js';
+import { demonstration, phone } from './guide-model.js';
+import { holdSide } from '../shared/steering.js';
+
+const neutral = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
+const euler = new Euler(0, 0, 0, 'ZXY');
+const views = new Set();
+let frame = 0;
+
+function draw(now) {
+  frame = 0;
+  for (const view of views) if (view.visible) view.draw(now);
+  wake();
+}
+function wake() {
+  if (!frame && !document.hidden && [...views].some(({ visible }) => visible)) frame = requestAnimationFrame(draw);
+}
+const visibility = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    const view = [...views].find(({ node }) => node === target);
+    if (view) view.visible = isIntersecting;
+  }
+  wake();
+});
+const removals = new MutationObserver(() => {
+  for (const view of views) if (!view.node.isConnected) view.dispose();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  } else wake();
+});
+
+function setOrientation(root, [alpha, beta, gamma]) {
+  euler.set(beta * RAD, gamma * RAD, alpha * RAD);
+  root.quaternion.setFromEuler(euler).premultiply(neutral);
+}
+
+const box = new BoxGeometry(1, 1, 1);
+const shadowPlane = new PlaneGeometry(1, 1);
+const shadowMaterial = new ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: 'varying vec2 p; void main(){p=uv-.5;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: 'varying vec2 p; void main(){float shadow=exp(-22.*dot(p,p))*(1.-smoothstep(.29,.5,length(p)));gl_FragColor=vec4(.016,.028,.044,.58*shadow);}'
+});
+const screenMaterial = new MeshStandardMaterial({ color: 0x485874, roughness: .45 });
+const monitorFrame = new MeshStandardMaterial({ color: 0x232d40, roughness: .59 });
+const aimMaterial = new MeshBasicMaterial({ color: 0xaae9ff });
+const tabletop = new MeshStandardMaterial({ color: 0x34425a, roughness: .91 });
+
+function monitor() {
+  const group = new Group();
+  const part = (material, x, y, z, w, h, d) => {
+    const mesh = new Mesh(box, material);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(w, h, d);
+    group.add(mesh);
+  };
+  part(monitorFrame, 0, .08, 0, 1.12, .67, .08);
+  part(screenMaterial, 0, .08, .043, 1.03, .58, .02);
+  part(monitorFrame, 0, -.32, 0, .081, .22, .061);
+  part(monitorFrame, 0, -.446, .022, .5, .037, .22);
+  part(aimMaterial, 0, .08, .059, .135, .012, .01);
+  part(aimMaterial, 0, .08, .059, .012, .135, .01);
+  group.position.set(0, -.08, -1.12);
+  return group;
+}
+
+function panel(pose, model, wide) {
+  const scene = new Scene();
+  const horizontal = pose === 'gun' || pose === 'flat';
+  const shadow = new Mesh(shadowPlane, shadowMaterial);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = horizontal ? -.16 : -1.005;
+  shadow.scale.set(wide ? 3.1 : 2.35, horizontal ? 2.85 : 1.68, 1);
+  scene.add(model, shadow, new HemisphereLight(0xf3f9ff, 0x455172, 2.15));
+  if (pose === 'flat' && wide) {
+    const desk = new Mesh(box, tabletop);
+    desk.position.set(0, -.142, .02);
+    desk.scale.set(2.35, .075, 1.9);
+    shadow.position.y = -.103;
+    scene.add(desk);
+  }
+  const light = new DirectionalLight(0xffe5c9, 2.6);
+  light.position.set(-2, 4, 4);
+  const rim = new DirectionalLight(0xa7c9ff, 1.4);
+  rim.position.set(3, 2, -3);
+  scene.add(light, rim);
+  const camera = new PerspectiveCamera(34, 1, .1, 25);
+  if (horizontal) {
+    camera.position.set(.82, 3.43, 3.33);
+    camera.lookAt(0, .02, wide && pose === 'gun' ? -.25 : 0);
+  } else {
+    camera.position.set(.32, pose === 'wheel' ? 1.04 : 1.22, 4.4);
+    camera.lookAt(0, -.085, 0);
+  }
+  return { scene, camera, shadow };
+}
+
+export function attachGuide(node, pose, step, read, color) {
+  if (!node.isConnected) return;
+  const canvas = node.querySelector('canvas');
+  let renderer;
+  try {
+    renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+  } catch {
+    return;
+  }
+  renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+  renderer.setClearColor(0, 0);
+  renderer.setScissorTest(true);
+  const target = demonstration(0x526b99, pose, step.kind);
+  const twin = phone(color ?? 0x72ddc4);
+  const left = panel(pose, target, true);
+  const right = panel(pose, twin, false);
+  if (pose === 'gun') left.scene.add(monitor());
+  const demo = calibrationDemo(pose, step);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const stationary = step.kind === 'hold' || step.kind === 'aim-center';
+  const steady = poses[pose];
+  let heading;
+  let width, height;
+  let started;
+  let liveX = 0;
+  let previousFrame;
+
+  const view = {
+    node, visible: true,
+    draw(now) {
+      const fullWidth = canvas.clientWidth, fullHeight = canvas.clientHeight;
+      if (!fullWidth || !fullHeight) return;
+      const resized = width !== fullWidth || height !== fullHeight;
+      if (resized) {
+        width = fullWidth;
+        height = fullHeight;
+        renderer.setSize(width, height, false);
+      }
+      started ??= now;
+      const time = reduced.matches ? Math.min(580, demo.duration) : (now - started) % demo.duration;
+      const desired = demo.sample(time);
+      const sensor = read?.();
+      const reported = sensor?.o;
+      if (stationary) {
+        const state = reported?.join(',') ?? '';
+        if (!resized && state === previousFrame) return;
+        previousFrame = state;
+      }
+      if (heading === undefined && reported && matchesPose(pose, reported)) {
+        const alpha = pose === 'wheel' && holdSide(reported[1], reported[2]) === 'cw' ? 270 : steady[0];
+        heading = reported[0] - alpha;
+      }
+      const actual = reported ? [reported[0] - (heading ?? 0), reported[1], reported[2]] : steady;
+      const inverseWheel = pose === 'wheel' && reported && holdSide(reported[1], reported[2]) === 'cw';
+      const shown = inverseWheel ? mirrorWheel(desired.orientation) : desired.orientation;
+      setOrientation(target, shown);
+      setOrientation(twin, actual);
+      target.moveHands(desired.touch, inverseWheel);
+      target.position.x = desired.x * 10;
+      left.shadow.position.x = target.position.x * .82;
+      const measured = step.kind === 'shake' && sensor?.a
+        ? deviceRight(actual).reduce((total, axis, i) => total + axis * sensor.a[i], 0) : 0;
+      liveX += (Math.max(-.36, Math.min(.36, measured * -.032)) - liveX) * .21;
+      twin.position.x = liveX;
+      right.shadow.position.x = liveX * .8;
+      twin.visible = Boolean(reported);
+      right.shadow.visible = twin.visible;
+      if (node.hasAttribute('data-live') !== twin.visible) node.toggleAttribute('data-live', twin.visible);
+
+      const split = Math.round(width * .56);
+      render(left, 0, split);
+      render(right, split, width - split);
+    },
+    dispose() {
+      if (!views.delete(view)) return;
+      visibility.unobserve(node);
+      target.dispose();
+      twin.disposeMaterial();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      if (!views.size) removals.disconnect();
+    }
+  };
+  function render({ camera, scene }, x, w) {
+    if (camera.aspect !== w / height) {
+      camera.aspect = w / height;
+      camera.updateProjectionMatrix();
+    }
+    renderer.setScissor(x, 0, w, height);
+    renderer.setViewport(x, 0, w, height);
+    renderer.render(scene, camera);
+  }
+
+  canvas.addEventListener('webglcontextlost', () => {
+    node.removeAttribute('data-rendered');
+    view.dispose();
+  }, { once: true });
+  views.add(view);
+  removals.observe(document.body, { childList: true, subtree: true });
+  visibility.observe(node);
+  node.setAttribute('data-rendered', '');
+  wake();
+}

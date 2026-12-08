@@ -43,7 +43,7 @@
 .game-picker { display:flex; flex-wrap:wrap; gap:7px; padding:0 15px 12px; font-size:.85rem; }
 .pad-option-alert { position:fixed; z-index:4; top:max(14px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); width:min(90%,480px); display:flex; justify-content:space-between; flex-wrap:wrap; gap:7px; padding:12px; pointer-events:none; border:1px solid var(--mint); border-radius:0; background:#2a4b58; box-shadow:var(--qa-panel-shadow); }
 .pad-calibration { display:grid; justify-items:center; padding:9px 13px 14px; gap:6px; min-height:215px; touch-action:none; user-select:none; }
-.pad-calibration .cal-guide { width:min(58vw,210px); }
+.pad-calibration .cal-guide { width:min(100%,420px); }
 .cal-count { margin:0; height:22px; font-weight:700; }
 .pad-content .skip,.pad-content .simulate-step { min-height:38px; padding:.4em .9em; }
 .pad-score { text-align:center; justify-items:center; }
@@ -60,9 +60,9 @@
 @media (max-height:480px) and (orientation:landscape) {
   .pad-content[data-scene=calibrate] { flex-direction:row; align-items:center; }
   .pad-content[data-scene=calibrate] .pad-intro { flex:1; }
-  .pad-calibration .cal-guide { width:min(37vh,140px); }
+  .pad-calibration .cal-guide { width:min(41vw,330px); }
 }
 body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] { flex-direction:row; align-items:center; }
-body[data-pose=wheel]:not([data-sim]) .pad-calibration .cal-guide { width:min(27dvw,140px); }
+body[data-pose=wheel]:not([data-sim]) .pad-calibration .cal-guide { width:min(41dvh,330px); }
 body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .pad-intro { flex:1; }
 body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .back-button { align-self:center; flex:0 0 auto; }

@@ -1,7 +1,7 @@
 import { defaultOptions } from './catalog.js';
 import { scoreText, variantChoices } from './record-format.js';
 import { pixelIcon } from './brand.js';
-import { element, json, loginLink, serverWaiting } from './ui.js';
+import { button, element, json, loginLink, serverWaiting } from './ui.js';
 import './records.css';
 
 const noRecords = '이 게임의 기록이 아직 없어요';
@@ -35,20 +35,11 @@ export function boardPicker(game, boards, current, select) {
   return label;
 }
 
-export function recordsHref(game, room, { variant, fromPad, simulated } = {}) {
-  const query = new URLSearchParams({ game: game.id, room, from: fromPad ? 'pad' : 'host' });
-  if (variant != null) query.set('variant', variant);
-  if (simulated) query.set('sim', '1');
-  return '/records/?' + query;
-}
-
-export function recordsLink(game, room, options) {
-  const link = element('a', 'action records-link', '전체 기록 보기');
-  link.prepend(pixelIcon('trophy'));
-  link.href = recordsHref(game, room, options);
-  link.target = '_blank';
-  link.rel = 'noopener';
-  return link;
+export function recordsButton(show) {
+  const control = button('전체 기록 보기', () => show(control), 'action records-link');
+  control.setAttribute('aria-haspopup', 'dialog');
+  control.prepend(pixelIcon('trophy'));
+  return control;
 }
 
 export function recordHeading(heading, tag = 'h2') {
@@ -57,7 +48,7 @@ export function recordHeading(heading, tag = 'h2') {
   return title;
 }
 
-export function renderBoard(node, data, game, { showLogin = true, limit } = {}) {
+export function renderBoard(node, data, game, { showLogin = true, limit, loginReturn } = {}) {
   if (!data?.entries) {
     node.replaceChildren(element('p', 'muted', serverWaiting));
     return;
@@ -86,17 +77,17 @@ export function renderBoard(node, data, game, { showLogin = true, limit } = {}) 
   if (data.viewer === 'guest') {
     const message = element('div', 'record-login');
     message.append(element('p', 'muted', loginPrompt));
-    if (showLogin) message.append(loginLink('Torch로 로그인'));
+    if (showLogin) message.append(loginLink('Torch로 로그인', loginReturn));
     children.push(message);
   }
   node.replaceChildren(...children);
 }
 
-export function resultBoard(game, variant, room, { posting, fromPad, simulated, showLogin } = {}) {
+export function resultBoard(game, variant, room, { posting, showLogin, openRecords } = {}) {
   const panel = element('section', 'panel board record-result');
   const body = element('div', 'record-body', posting ? '기록을 저장하는 중이에요…' : '기록을 불러오는 중이에요…');
   panel.append(recordHeading('학원 순위'), element('p', 'muted', boardLabel(game, variant)), body,
-    recordsLink(game, room, { variant, fromPad, simulated }));
+    recordsButton((opener) => openRecords(game, room, variant, opener)));
   if (!posting) getBoard(game, variant, room).then((data) => {
     if (panel.isConnected) renderBoard(body, data, game, { showLogin, limit: 5 });
   });

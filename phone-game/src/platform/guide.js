@@ -1,51 +1,74 @@
 import { element } from './ui.js';
+import { turnDegrees } from './guide-motion.js';
 
-const arrows = {
-  right: ['M161 59 Q215 71 209 125', 'M202 113l7 12 10-10'],
-  left: ['M79 59 Q25 71 31 125', 'M21 115l10 10 7-12'],
-  up: ['M187 132 Q215 96 188 62', 'M187 75l1-13 13 4'],
-  down: ['M188 62 Q215 96 187 132', 'M189 119l-2 13 13-4'],
-  shake: ['M39 102H17 M201 102H223', 'M26 93l-9 9 9 9m188-18 9 9-9 9'],
-  aim: ['M120 90 V51', 'M114 60l6-9 6 9'],
-  swipeRight: ['M80 105 H156', 'M146 95l10 10-10 10'],
-  swipeLeft: ['M156 105 H80', 'M90 95l-10 10 10 10'],
-  swipeUp: ['M120 146 V69', 'M111 79l9-10 9 10'],
-  swipeDown: ['M120 69 V146', 'M111 136l9 10 9-10']
+const motion = {
+  left: 'M128 46 Q89 17 47 48 M48 34l-1 14 15-1',
+  right: 'M47 46 Q87 17 129 48 M128 34l1 14-15-1',
+  up: 'M138 99 Q153 76 138 51 M136 63l2-12 12 3',
+  down: 'M138 51 Q153 76 138 99 M136 87l2 12 12-3',
+  shake: 'M21 78h28 M31 68 21 78l10 10 M131 78h27 M148 68l10 10-10 10',
+  aim: 'M87 78V57 M78 66l9-9 9 9',
+  swipeLeft: 'M105 83H68 M78 74 68 83l10 9',
+  swipeRight: 'M68 83h37 M95 74l10 9-10 9',
+  swipeUp: 'M87 103V66 M78 76l9-10 9 10',
+  swipeDown: 'M87 66v37 M78 93l9 10 9-10'
 };
-const frame = 'M120 8H164V14H182V24H199V40H209V63H216V144H209V168H199V183H182V194H164V199H76V194H58V183H41V168H31V144H24V63H31V40H41V24H58V14H76V8Z';
-const hand = 'M92 111H84V104H76V125H69V116H59V129H63V142H71V154H80V164H99V156H108V133H102V120H92Z';
+const captions = {
+  hold: '잠깐 그대로', turn: `약 ${Math.round(turnDegrees)}° 돌려요`, 'aim-center': '폰 끝을 화면 가운데로',
+  shake: '좌우로 빠르게', tap: '한 번 톡', swipe: '화면을 길게 밀어요', flick: '폰 끝을 빠르게'
+};
 
-export function guide(pose, step, progress = 0) {
+function illustration() {
+  return `<svg class="guide-still" viewBox="0 0 174 144" aria-hidden="true">
+    <g class="still-monitor">
+      <rect x="52" y="19" width="70" height="40" rx="3" fill="#384759" stroke="#a9bdd7"/>
+      <path d="M87 59v8m-15 1h30m-15-38v13m-7-6h14" stroke="#bcecff" stroke-width="2"/>
+    </g>
+    <ellipse cx="87" cy="118" rx="39" ry="9" fill="#0b1220" opacity=".55"/>
+    <g class="still-pose">
+      <path class="still-hand" d="M98 111Q108 102 109 86l3-17q3-6 7-2l6 20q4 16-6 34l-10 10-14-7Z" fill="#bf8a70"/>
+      <path class="still-wheel-hand" d="M77 108Q64 100 65 80l-3-12q-3-5-8 2l-5 18q-3 16 7 32l12 10 14-7Z" fill="#bf8a70"/>
+      <rect x="65" y="23" width="47" height="91" rx="8" fill="#56657a" stroke="#adc1d8" stroke-width="2"/>
+      <rect x="68" y="26" width="41" height="84" rx="6" fill="#17243c"/>
+      <path d="M71 32h34v15L71 76Z" fill="#6885a8" opacity=".31"/>
+      <path d="M83 30h11m-12 75h13" stroke="#95abc7" stroke-linecap="round"/>
+      <path d="M112 46v11m-47-16v8m0 5v7" stroke="#bcc9d9" stroke-linecap="round"/>
+      <path class="still-hand" d="M120 94q-9-11-23-13q-7 0-8 4q-1 4 9 8l9 9" fill="#cf9d82"/>
+    </g>
+  </svg>`;
+}
+
+export function guide(pose, step, progress = 0, { read, color } = {}) {
   const node = element('div', 'cal-guide');
-  node.dataset.pose = step.kind === 'aim-center' ? 'gun' : pose;
+  const effective = step.kind === 'aim-center' ? 'gun' : pose;
+  node.dataset.pose = effective;
   node.dataset.motion = step.kind;
   node.dataset.direction = step.direction ?? '';
   const direction = step.kind === 'swipe'
     ? 'swipe' + step.direction[0].toUpperCase() + step.direction.slice(1)
-    : step.kind === 'aim-center' ? 'aim'
-      : step.kind === 'shake' ? 'shake' : step.direction;
+    : step.kind === 'aim-center' ? 'aim' : step.kind === 'shake' ? 'shake' : step.direction;
+  const hint = captions[step.kind];
   node.innerHTML = `
-    <svg viewBox="0 0 240 207" aria-hidden="true">
-      <path class="guide-ring-bg" d="${frame}" />
-      <path class="guide-ring" d="${frame}" pathLength="100" />
-      <path class="guide-grid" d="M120 18V189 M35 103H205 M72 55l96 96m0-96-96 96" />
-      <g class="guide-target"><circle cx="120" cy="32" r="15"/><circle cx="120" cy="32" r="5"/><path d="M120 12v8m0 24v8m-20-20h8m24 0h8"/></g>
-      <g class="guide-device">
-        <g class="guide-hands">
-          <path d="${hand}"/>
-          <path d="${hand}" transform="translate(240 0) scale(-1 1)"/>
-        </g>
-        <path class="guide-frame" d="M93 42H147V47H153V160H147V165H93V160H87V47H93Z"/>
-        <rect class="guide-screen" x="92" y="49" width="56" height="109"/>
-        <path class="guide-glass" d="M96 55H134V63H126V71H118V79H110V87H102V95H96Z"/>
-        <path class="guide-notch" d="M112 52h16m-13 101h10"/>
-        <path class="guide-cross" d="M112 103h16m-8-8v16"/>
-      </g>
-      <path class="guide-arrow" d="${arrows[direction]?.[0] ?? ''}"/>
-      <path class="guide-arrowhead" d="${arrows[direction]?.[1] ?? ''}"/>
-      <circle class="guide-touch" cx="120" cy="103" r="12"/>
-    </svg>`;
+    <div class="guide-model">
+      <div class="guide-target-view">${illustration()}
+        <svg class="guide-motion" viewBox="0 0 174 144" aria-hidden="true">
+          <path d="${motion[direction] ?? ''}"/>
+          <circle class="guide-touch" cx="87" cy="83" r="8"/>
+        </svg>
+      </div>
+      <div class="guide-twin-view">
+        <p class="guide-no-sensor">센서 값을<br>기다리고 있어요</p>
+        <p class="guide-no-webgl">폰을 그림과 같이<br>잡아 주세요</p>
+      </div>
+      <canvas aria-hidden="true"></canvas>
+      <svg class="guide-progress" viewBox="0 0 36 36" aria-hidden="true">
+        <circle class="guide-ring-bg" cx="18" cy="18" r="14"/>
+        <circle class="guide-ring" cx="18" cy="18" r="14" pathLength="100"/>
+      </svg>
+    </div>
+    <div class="guide-labels"><span><strong>따라 할 자세</strong><span>${hint}</span></span><strong>내 폰</strong></div>`;
   updateGuide(node, progress);
+  import('./guide-scene.js').then(({ attachGuide }) => attachGuide(node, effective, step, read, color)).catch(() => {});
   return node;
 }
 

@@ -1,5 +1,6 @@
 const RAD = Math.PI / 180;
 const clamp = (value) => Math.max(-1, Math.min(1, value));
+export const shakeLimits = { force: 5.2, cooldown: 185, reversalWindow: 170, minReversal: 35 };
 
 export function angleDelta(value, zero) {
   return ((value - zero + 540) % 360) - 180;
@@ -43,12 +44,12 @@ export class ShakeDetector {
     });
     const force = linear?.every(Number.isFinite) ? linear : dynamic;
     const strength = Math.hypot(...force);
-    if (strength < 5.2 || now - this.#lastShake < 185) return this.count;
-    if (!this.#stroke || now - this.#stroke.time > 170) {
+    if (strength < shakeLimits.force || now - this.#lastShake < shakeLimits.cooldown) return this.count;
+    if (!this.#stroke || now - this.#stroke.time > shakeLimits.reversalWindow) {
       this.#stroke = { force, time: now, strength };
     } else {
       const dot = force.reduce((sum, value, i) => sum + value * this.#stroke.force[i], 0);
-      if (dot < -.52 * strength * this.#stroke.strength && now - this.#stroke.time >= 35) {
+      if (dot < -.52 * strength * this.#stroke.strength && now - this.#stroke.time >= shakeLimits.minReversal) {
         this.count++;
         this.#lastShake = now;
         this.#stroke = null;

@@ -31,6 +31,21 @@
 .record-dashboard .record-body { width:100%; }
 .record-dashboard .board-list li { padding:10px 8px; }
 .pad-content > .records-link,.record-result .records-link { align-self:start; }
+.record-popup {
+  --soft:var(--qa-muted);
+  width:min(calc(100% - 28px),860px);
+  max-height:min(88dvh,780px);
+  padding:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.record-popup::backdrop { background:#0a0824cb; }
+.record-popup-surface { padding:clamp(12px,3vw,24px); }
+.record-popup-bar {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px;
+}
+.record-popup-bar h2 { font-size:clamp(1.18rem,4.4vw,1.75rem); }
+.record-popup .record-game-list { margin-bottom:14px; }
 @media (max-width:550px) {
   .records-top { margin-bottom:18px; }
   .record-game-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
