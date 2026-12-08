@@ -1,12 +1,15 @@
-import { PerspectiveCamera, WebGLRenderer } from 'three';
+import { PerspectiveCamera } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
 import { angle, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
-import { aiControls, aiCount, gridPosition, lapText, raceComplete, raceOrder, scoreFor, speedPlan } from './race.js';
+import { aiControls, aiCount, gridModeFor, gridPosition, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from './race.js';
 import { createTrack, LapTimer } from './track.js';
 import { circuitFor, machineFor, MACHINES, teamFor, TEAMS, TUNE } from './tuning.js';
 import { createMinimap, paintRevs, revBar, telemetry } from './display.js';
 import { createWorld } from './world.js';
-import { createCarModel } from './model.js';
+import { createCarMaterials, createCarModel } from './model.js';
+import { createSky } from './materials.js';
+import { createRaceRenderer } from './render.js';
+import { createTrackEffects } from './effects.js';
 import { createSound } from './sound.js';
 import { garageRoster, silhouette, updateMachineChoice } from './garage.js';
 import cover from './cover.svg?url';
@@ -17,14 +20,22 @@ const AI_NAMES = ['누리', '여울', '마루', '단비', '은결', '산들', '�
 
 export function createGame(ctx) {
   const circuit = circuitFor(ctx.options.track);
+  const mode = gridModeFor(ctx.options.start);
   const laps = [1, 2, 3, 5].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 2;
   const track = createTrack(circuit.points);
+  const qualifyLimit = Math.ceil(track.length / 32 + 16);
   const drawMap = createMinimap(track);
-  const world = createWorld(track, circuit);
+  const world = createWorld(track, circuit, mode.id, ctx.players.length);
   const root = document.createElement('div');
   root.className = 'gp-host';
-  const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  const graphics = createRaceRenderer(ctx.players.length, world.sun);
+  const { renderer } = graphics;
+  const sky = createSky(renderer, circuit);
+  world.scene.background = sky.sky;
+  world.scene.environment = sky.env.texture;
+  world.scene.environmentIntensity = .86;
+  const finish = createCarMaterials();
+  const effects = createTrackEffects(world.scene);
   renderer.domElement.setAttribute('aria-label', '포뮬러 그랑프리 주행 화면');
   const overlay = document.createElement('div');
   overlay.className = 'gp-views';
@@ -33,7 +44,12 @@ export function createGame(ctx) {
   root.append(renderer.domElement, overlay, modal);
   ctx.stage.append(root);
   const sound = createSound(ctx.demo ? null : ctx.audio);
-  const resize = () => renderer.setSize(root.clientWidth, root.clientHeight, false);
+  let width = 0, height = 0;
+  const resize = () => {
+    width = root.clientWidth;
+    height = root.clientHeight;
+    graphics.resize(width, height);
+  };
   const observer = new ResizeObserver(resize);
   observer.observe(root);
   resize();
@@ -57,12 +73,12 @@ export function createGame(ctx) {
     const machine = player ? machineFor() : MACHINES[(grid * 2 + 1) % MACHINES.length];
     const { index, lateral } = gridPosition(track, grid);
     const car = createCar(track, index, lateral);
-    const look = createCarModel(team, player?.slot ?? grid + 10);
+    const look = createCarModel(team, player?.slot ?? grid + 10, finish);
     world.scene.add(look.model);
     const entry = {
       player, grid, team, machine, car, look, index, lateral, gridLateral: lateral,
       name: player?.name ?? AI_NAMES[grid - ctx.players.length], controls: { ...idle },
-      timer: new LapTimer(track.size, index), finishPlace: null, ready: false, scorable: !!player,
+      timer: new LapTimer(track.size, index), qualTime: null, finishPlace: null, ready: false, scorable: !!player,
       lastInput: 0, both: 0, surface: 'road', nextBuzz: 0, view: car.heading,
       pace: .86 + (grid % 5) * .023, line: ((grid % 5) - 2) * .73
     };
@@ -89,7 +105,7 @@ export function createGame(ctx) {
       <div class="gp-ident gp-panel"><b data-ui="slot"></b><strong data-ui="name"></strong><span data-ui="team"></span></div>
       <div class="gp-timing gp-panel">
         <div class="gp-position"><strong data-ui="position"></strong><small> / ${entries.length}</small></div>
-        <div class="gp-lap">랩 <strong data-ui="lap"></strong><small> / ${laps}</small></div>
+        <div class="gp-lap">랩 <strong data-ui="lap"></strong><small data-ui="laps"> / ${laps}</small></div>
         <dl><dt>현재</dt><dd data-ui="time">—</dd><dt>최고</dt><dd data-ui="best">—</dd></dl>
       </div>
       <div class="gp-course gp-panel"><span>${circuit.name}</span><canvas width="144" height="98" aria-label="서킷 지도"></canvas></div>
@@ -110,6 +126,17 @@ export function createGame(ctx) {
   signals.className = 'gp-signals gp-panel';
   signals.innerHTML = '<div>' + '<i></i>'.repeat(5) + '</div><strong></strong>';
   overlay.append(signals);
+  const startBoard = document.createElement('section');
+  startBoard.className = 'gp-start-board gp-panel';
+  startBoard.hidden = true;
+  startBoard.innerHTML = '<header><strong></strong><time></time></header><ol></ol>';
+  const boardRows = entries.map(() => {
+    const item = document.createElement('li');
+    item.innerHTML = '<b></b><span></span><time></time>';
+    startBoard.querySelector('ol').append(item);
+    return item;
+  });
+  if (!ctx.demo) overlay.append(startBoard);
 
   const garageRows = new Map();
   let garageTime;
@@ -117,7 +144,7 @@ export function createGame(ctx) {
   let lastRoster = '';
   if (phase === 'garage') {
     modal.innerHTML = `<section class="gp-garage">
-      <div class="gp-hero"><img src="${cover}" alt=""><div><small>${circuit.profile} · ${laps}바퀴</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
+      <div class="gp-hero"><img src="${cover}" alt=""><div><small>${circuit.profile} · ${laps}바퀴 · ${mode.name}</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
       <div class="gp-garage-list"><h2>출전 준비 <span></span></h2><p class="gp-garage-waiting"></p></div>
     </section>`;
     garageTime = modal.querySelector('h2 span');
@@ -155,8 +182,8 @@ export function createGame(ctx) {
   const down = (...codes) => Number(codes.some((code) => keys.has(code)));
 
   function input(entry) {
-    if (ctx.demo || !entry.player || entry.finishPlace !== null) {
-      const controls = aiControls(track, entry, entries, raceTime);
+    if (ctx.demo || !entry.player || entry.finishPlace !== null || (phase === 'qualifying' && entry.qualTime !== null)) {
+      const controls = aiControls(track, entry, phase === 'qualifying' ? [] : entries, raceTime);
       if (entry.finishPlace !== null && entry.player) {
         controls.gas = Math.min(controls.gas, .13);
         controls.brake = Math.max(controls.brake, entry.car.speed > 34 ? .22 : 0);
@@ -184,6 +211,7 @@ export function createGame(ctx) {
   function simulate() {
     const dt = TUNE.step;
     raceTime += dt;
+    const qualifying = phase === 'qualifying';
     const finishers = [];
     for (const entry of entries) {
       entry.controls = input(entry);
@@ -208,6 +236,11 @@ export function createGame(ctx) {
       const impact = hitWall(car, track, here, dt);
       if (impact > 2.5) {
         buzz(entry, Math.min(120, 34 + impact * 4));
+        if (!qualifying && impact > 6 && clock >= (entry.nextSpark ?? 0)) {
+          effects.emit(entry, 0, 8);
+          entry.nextSpark = clock + .12;
+          entry.shake = Math.min(.24, impact * .008);
+        }
         if (entry === humans[0] && impact > 8 && clock >= (entry.nextClank ?? 0)) {
           sound.tone(110, .14, 'triangle');
           entry.nextClank = clock + .35;
@@ -218,12 +251,17 @@ export function createGame(ctx) {
       entry.surface = ground;
       entry.index = here.index;
       entry.lateral = here.lateral;
-      if (entry.finishPlace !== null) continue;
+      if (entry.finishPlace !== null || (qualifying && entry.qualTime !== null)) continue;
       const lap = entry.timer.update(here.progress, raceTime);
       if (lap === null) continue;
       if (entry === humans[0]) sound.tone(590, .1, 'triangle');
+      if (qualifying) {
+        entry.qualTime = lap;
+        continue;
+      }
       if (!ctx.demo && entry.timer.laps >= laps) finishers.push(entry);
     }
+    if (qualifying) return;
     for (const entry of raceOrder(finishers)) entry.finishPlace = ++finishCount;
     if (finishers.length) firstFinish ??= raceTime;
     for (let i = 0; i < entries.length; i++) {
@@ -234,6 +272,10 @@ export function createGame(ctx) {
         if (impact > 2.5) {
           buzz(entries[i], 40 + impact * 3);
           buzz(entries[j], 40 + impact * 3);
+          if (impact > 5) {
+            effects.emit(entries[i], 0, 4);
+            entries[i].shake = Math.min(.14, impact * .01);
+          }
         }
       }
     }
@@ -245,20 +287,73 @@ export function createGame(ctx) {
     lastUpdate = -1;
   }
 
-  function startGrid() {
+  function place(entry, index, lateral) {
+    entry.car = createCar(track, index, lateral);
+    entry.index = index;
+    entry.lateral = lateral;
+    entry.gridLateral = lateral;
+    entry.aiLane = lateral;
+    entry.view = entry.car.heading;
+    entry.timer = new LapTimer(track.size, index);
+    entry.controls = { ...idle };
+    entry.surface = 'road';
+    entry.both = 0;
+    entry.lastInput = 0;
+  }
+
+  function formGrid() {
+    const order = startingOrder(entries, mode.id);
+    order.forEach((entry, i) => {
+      entry.grid = i;
+      const { index, lateral } = startingPosition(track, i, mode.id, humans.length);
+      place(entry, index, lateral);
+    });
+    raceTime = 0;
+    transition('formation');
+  }
+
+  function startSession() {
     modal.hidden = true;
     prepareGrid();
-    transition('grid');
+    if (mode.id === 'qualifying') {
+      for (const entry of entries) place(entry, track.size - 4, 0);
+      transition('qualifying');
+    } else formGrid();
+  }
+
+  function preRaceOrder() {
+    if (phase === 'qualifying') return qualifyingOrder(entries);
+    if (phase === 'formation' || phase === 'grid') return [...entries].sort((a, b) => a.grid - b.grid);
+    return raceOrder(entries);
+  }
+
+  function writeStartBoard(order) {
+    const qualifying = phase === 'qualifying';
+    startBoard.hidden = ctx.demo || !(qualifying || phase === 'formation');
+    if (startBoard.hidden) return;
+    startBoard.querySelector('header strong').textContent = qualifying ? '퀄리파잉 · 잠정 순위' : `${mode.name} · 출발 그리드`;
+    startBoard.querySelector('header time').textContent = qualifying ? `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초` : '';
+    order.forEach((entry, i) => {
+      const row = boardRows[i];
+      row.style.setProperty('--driver', entry.player?.color ?? '#c5cdd8');
+      row.children[0].textContent = phase === 'formation' && mode.id === 'together' && entry.player ? '1열' : i + 1;
+      row.children[1].textContent = entry.name;
+      row.children[2].textContent = entry.qualTime !== null ? lapText(entry.qualTime) :
+        qualifying && entry.timer.running ? lapText(entry.timer.elapsed(raceTime)) : '—';
+      row.classList.toggle('timed', entry.qualTime !== null);
+    });
   }
 
   function report() {
     if (ending || ctx.demo) return;
     ending = true;
-    const order = raceOrder(entries);
+    const inRace = phase === 'race' || phase === 'podium';
+    const order = preRaceOrder();
     ctx.finish(order.filter(({ player }) => player).map((entry) => ({
       playerId: entry.player.id,
-      score: scoreFor(entry),
-      detail: entry.finishPlace === null ? `${order.indexOf(entry) + 1}위 · ${entry.timer.laps}바퀴를 달렸어요` : `${entry.finishPlace}위로 완주했어요`
+      score: inRace ? scoreFor(entry) : null,
+      detail: !inRace ? '본선 출발 전에 마쳤어요' :
+        entry.finishPlace === null ? `${order.indexOf(entry) + 1}위 · ${entry.timer.laps}바퀴를 달렸어요` : `${entry.finishPlace}위로 완주했어요`
     })));
   }
 
@@ -288,16 +383,19 @@ export function createGame(ctx) {
     if (ctx.demo) return;
     const data = telemetry(entry.car, entry.machine);
     entry.player.send({
-      type: 'race', phase, ...data, total: entries.length,
-      position: order.indexOf(entry) + 1, lap: Math.min(laps, entry.timer.laps + 1), laps,
-      best: entry.timer.best, finished: entry.finishPlace !== null,
+      type: 'race', phase, ...data, total: entries.length, mode: mode.name,
+      position: order.indexOf(entry) + 1, lap: phase === 'qualifying' ? 1 : Math.min(laps, entry.timer.laps + 1),
+      laps: phase === 'qualifying' ? 1 : laps,
+      best: entry.timer.best, finished: entry.finishPlace !== null, qualTime: entry.qualTime,
+      time: entry.timer.running ? entry.timer.elapsed(raceTime) : null,
+      remaining: Math.max(0, Math.ceil(qualifyLimit - raceTime)),
       lamps: phase === 'grid' ? countdownLamps : 0, go: phase === 'race' && raceTime < 1.2
     });
   }
 
   function syncGarage(recipient) {
     const roster = garageRoster(humans);
-    const message = { type: 'garage', roster };
+    const message = { type: 'garage', roster, mode: mode.name };
     if (recipient) {
       recipient.player.send(message);
       return;
@@ -324,93 +422,110 @@ export function createGame(ctx) {
     if (phase === 'garage') {
       if (updateMachineChoice(entry, event)) {
         syncGarage();
-        if (humans.every((human) => human.ready)) startGrid();
+        if (humans.every((human) => human.ready)) startSession();
       } else if (event?.type === 'hello') syncGarage(entry);
     }
-    if (phase !== 'garage' && event?.type === 'hello') sync(entry, raceOrder(entries));
+    if (phase !== 'garage' && event?.type === 'hello') sync(entry, preRaceOrder());
   });
   const stop = ctx.onEnd(report);
 
   function updateHud() {
-    const order = raceOrder(entries);
+    const order = preRaceOrder();
     if (phase === 'garage') {
       garageTime.textContent = `${Math.max(0, Math.ceil(TUNE.garageTime - phaseTime))}초`;
       syncGarage();
       return;
     }
+    writeStartBoard(order);
     humans.forEach((entry) => {
       const { ui, timer } = entry;
       const data = telemetry(entry.car, entry.machine);
       ui.position.textContent = order.indexOf(entry) + 1;
-      ui.lap.textContent = Math.min(laps, timer.laps + 1);
-      ui.time.textContent = !timer.running ? '—' : lapText(entry.finishPlace === null ? timer.elapsed(raceTime) : timer.last);
+      ui.lap.textContent = phase === 'qualifying' ? '1' : Math.min(laps, timer.laps + 1);
+      ui.laps.textContent = ` / ${phase === 'qualifying' ? 1 : laps}`;
+      ui.time.textContent = !timer.running ? '—' : lapText(entry.finishPlace === null && (phase !== 'qualifying' || entry.qualTime === null) ? timer.elapsed(raceTime) : timer.last);
       ui.best.textContent = lapText(timer.best);
       ui.gear.textContent = data.gear;
       ui.speed.textContent = data.speed;
       paintRevs(entry.revBar, data.revs);
-      drawMap(entry.minimap, entries, entry);
+      drawMap(entry.minimap, phase === 'qualifying' ? [entry] : entries, entry);
       const notice = entry.finishPlace !== null ? `${entry.finishPlace}위로 완주했어요` :
         !ctx.demo && !entry.player.input.alive && phase === 'race' ? '폰 연결을 기다려요' : '';
       ui.notice.textContent = notice;
       ui.notice.hidden = !notice;
       sync(entry, order);
     });
-    sound.engine(humans[0], phase === 'race' || phase === 'grid');
+    sound.engine(humans[0], phase === 'race' || phase === 'grid' || phase === 'qualifying');
   }
 
   function draw(dt) {
     const go = phase === 'race' && raceTime < 1.2;
     signals.hidden = phase !== 'grid' && !go;
     signals.classList.toggle('go', go);
-    signals.querySelector('strong').textContent = go ? '출발해요!' : '출발을 준비해요';
+    signals.querySelector('strong').textContent = go ? '출발해요!' : `${mode.name} · 출발을 준비해요`;
     [...signals.querySelectorAll('i')].forEach((bulb, i) => {
       bulb.classList.toggle('lit', go || i < countdownLamps);
-      world.lights[i].material.color.set(go ? '#68f6bb' : i < countdownLamps && phase === 'grid' ? '#ff332a' : '#382125');
+      world.lights[i].material.color.set(go ? '#68f6bb' : i < countdownLamps && phase === 'grid' ? '#ff332a' : '#382125')
+        .multiplyScalar(go || i < countdownLamps && phase === 'grid' ? 3.1 : 1);
     });
-    for (const { look, car, controls } of entries) {
-      look.model.position.set(car.x, .06, car.z);
+    for (const entry of entries) {
+      const { look, car, controls } = entry;
+      look.model.position.set(car.x, .017, car.z);
       look.model.rotation.y = car.heading;
       look.body.rotation.x = car.pitch;
       look.body.rotation.z = car.roll;
       for (const pivot of look.steering) pivot.rotation.y = -car.steer * .35;
       for (const { wheel, radius } of look.wheels) wheel.rotation.x += car.speed * dt / radius;
       look.brakeLamp.material.color.set(controls.brake ? '#ff3b4c' : '#671a32');
+      if (phase === 'race' && clock >= (entry.nextDust ?? 0) && car.speed > 17 &&
+        (entry.surface === 'grass' || Math.abs(car.slip) > 3.8)) {
+        effects.emit(entry, entry.surface === 'grass' ? 1 : 2, 2);
+        entry.nextDust = clock + .085;
+      }
     }
-    const width = root.clientWidth;
-    const height = root.clientHeight;
     if (!width || !height) return;
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, width, height);
-    renderer.clear();
-    renderer.setScissorTest(true);
+    effects.update(dt);
+    world.setDetail(graphics.simplerScenery);
+    graphics.begin(humans, phase === 'qualifying');
     for (const entry of humans) {
       const { camera, car, box: { x, y, w, h } } = entry;
       entry.view += angle(car.heading - entry.view) * (1 - Math.exp(-5.3 * dt));
       const speed = clamp(car.speed / entry.machine.speed, 0, 1);
-      const distance = 7.2 + speed * 1.5;
-      camera.position.set(car.x - Math.sin(entry.view) * distance, 3.85 + speed * .35, car.z - Math.cos(entry.view) * distance);
-      camera.lookAt(car.x + Math.sin(car.heading) * 4, .88, car.z + Math.cos(car.heading) * 4);
+      const forming = phase === 'formation';
+      const distance = forming ? 6.7 : 7.2 + speed * 1.5;
+      const offset = forming ? 4.25 : .17;
+      const shake = (entry.shake ?? 0) * Math.sin(clock * 78);
+      entry.shake = (entry.shake ?? 0) * Math.exp(-10 * dt);
+      camera.position.set(car.x - Math.sin(entry.view) * distance + Math.cos(entry.view) * (offset + shake),
+        (forming ? 4.9 : 3.52) + speed * .42 + shake * .37,
+        car.z - Math.cos(entry.view) * distance - Math.sin(entry.view) * (offset + shake));
+      const ahead = forming ? 2.5 : 4;
+      camera.lookAt(car.x + Math.sin(car.heading) * ahead, .88, car.z + Math.cos(car.heading) * ahead);
       camera.fov = 58 + speed * 12;
       camera.aspect = w * width / (h * height);
       camera.updateProjectionMatrix();
-      const left = Math.round(x * width);
-      const bottom = Math.round((1 - y - h) * height);
-      const tileW = Math.round((x + w) * width) - left;
-      const tileH = Math.round((1 - y) * height) - bottom;
-      renderer.setViewport(left, bottom, tileW, tileH);
-      renderer.setScissor(left, bottom, tileW, tileH);
-      renderer.render(world.scene, camera);
+      for (const other of entries) {
+        const { model, near, far } = other.look;
+        model.visible = phase !== 'qualifying' || other === entry;
+        near.visible = camera.position.distanceToSquared(model.position) < 36 ** 2;
+        far.visible = !near.visible;
+      }
+      graphics.tile(world.scene, camera, { x, y, w, h });
     }
+    graphics.end();
   }
 
   let last = performance.now();
   let debt = 0;
   renderer.setAnimationLoop((now) => {
+    const cpuStart = performance.now();
+    const elapsed = now - last;
     const dt = clamp((now - last) / 1000, 0, .25);
     last = now;
     clock += dt;
     phaseTime += dt;
-    if (phase === 'garage' && phaseTime >= TUNE.garageTime) startGrid();
+    if (phase === 'garage' && phaseTime >= TUNE.garageTime) startSession();
+    if (phase === 'formation' && phaseTime >= 4.5) transition('grid');
     if (phase === 'grid') {
       const lights = Math.min(5, Math.floor(phaseTime / .69));
       if (lights > countdownLamps) sound.tone(330, .13);
@@ -420,13 +535,18 @@ export function createGame(ctx) {
         transition('race');
       }
     }
-    if (phase === 'race') {
+    if (phase === 'race' || phase === 'qualifying') {
       debt += dt;
       while (debt >= TUNE.step) {
         simulate();
         debt -= TUNE.step;
       }
-      if (!ctx.demo && raceComplete(humans, raceTime, firstFinish, laps)) podium();
+      if (phase === 'qualifying') {
+        if (raceTime >= qualifyLimit || (humans.every((entry) => entry.qualTime !== null) && entries.every((entry) => entry.qualTime !== null))) {
+          debt = 0;
+          formGrid();
+        }
+      } else if (!ctx.demo && raceComplete(humans, raceTime, firstFinish, laps)) podium();
     }
     if (phase === 'podium' && phaseTime >= TUNE.podiumTime) {
       report();
@@ -437,6 +557,7 @@ export function createGame(ctx) {
       lastUpdate = clock;
     }
     draw(dt);
+    graphics.observe(elapsed, performance.now() - cpuStart);
   });
 
   return {
@@ -447,14 +568,17 @@ export function createGame(ctx) {
       observer.disconnect();
       renderer.setAnimationLoop(null);
       sound.dispose();
+      world.setDetail(false);
+      world.disposeVariants();
       const resources = new Set();
       world.scene.traverse(({ geometry, material }) => {
         if (geometry) resources.add(geometry);
         if (material) resources.add(material);
-        if (material?.map) resources.add(material.map);
+        for (const key of ['map', 'normalMap', 'roughnessMap']) if (material?.[key]) resources.add(material[key]);
       });
       for (const resource of resources) resource.dispose();
-      renderer.dispose();
+      sky.dispose();
+      graphics.dispose();
       root.remove();
     }
   };

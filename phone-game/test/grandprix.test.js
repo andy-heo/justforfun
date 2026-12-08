@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import game from '../src/games/grandprix/game.js';
 import { garageRoster, garageView, updateMachineChoice } from '../src/games/grandprix/garage.js';
 import { angle, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
-import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan } from '../src/games/grandprix/race.js';
+import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
 
@@ -49,6 +49,21 @@ test('the lobby accepts teammates and each circuit keeps its own best-lap board'
   assert.equal(aiCount('none', 1), 0);
   assert.equal(aiCount('few', 2), 3);
   assert.equal(aiCount('full', 4), 8);
+});
+
+test('grid modes sort by qualifying lap, shuffle a full grid, or reserve one row for the humans', () => {
+  const track = createTrack();
+  const entries = [33.5, null, 29, 33.5].map((qualTime, grid) => ({ grid, qualTime, timer: { distance: 0, best: null } }));
+  assert.deepEqual(startingOrder(entries, 'qualifying').map(({ grid }) => grid), [2, 0, 3, 1]);
+  assert.ok(entries.every((entry) => scoreFor({ ...entry, scorable: true }) === null));
+  assert.deepEqual(startingOrder(entries, 'random', () => 0).map(({ grid }) => grid), [1, 2, 3, 0]);
+  assert.deepEqual(entries.map(({ grid }) => grid), [0, 1, 2, 3]);
+  const abreast = entries.map((_, i) => startingPosition(track, i, 'together', 4));
+  assert.equal(new Set(abreast.map(({ index }) => index)).size, 1);
+  assert.ok(abreast.every(({ lateral }) => Math.abs(lateral) + TUNE.bodyWidth < TUNE.roadHalf));
+  assert.ok(startingPosition(track, 4, 'together', 4).index < abreast[0].index);
+  const staggered = entries.map((_, i) => startingPosition(track, i, 'random', 4));
+  assert.ok(staggered.every(({ index }, i) => !i || index < staggered[i - 1].index));
 });
 
 test('the circuits close smoothly and support an unambiguous 12-car grid', () => {
