@@ -2,10 +2,38 @@ import { angle, clamp, gripAt, steeringLock } from './physics.js';
 import { TUNE } from './tuning.js';
 
 export const aiCount = (grid, players) => grid === 'none' ? 0 : grid === 'few' ? 3 : Math.max(0, 12 - players);
+export const GRID_MODES = [
+  { id: 'qualifying', name: '퀄리파잉' }, { id: 'random', name: '랜덤 순서' }, { id: 'together', name: '동시 출발' }
+];
+export const gridModeFor = (id) => GRID_MODES.find((mode) => mode.id === id) ?? GRID_MODES[1];
+
 export const gridPosition = (track, order) => ({
-  index: track.size - 4 - 4 * Math.floor(order / 2),
+  index: track.size - 4 - 4 * Math.floor(order / 2) - order % 2,
   lateral: order % 2 ? 3.45 : -3.45
 });
+
+export function startingPosition(track, order, mode, humans) {
+  if (mode !== 'together') return gridPosition(track, order);
+  if (order >= humans) return gridPosition(track, order - humans + 2);
+  return { index: track.size - 4, lateral: (order - (humans - 1) / 2) * 3.45 };
+}
+
+export function qualifyingOrder(entries) {
+  return [...entries].sort((a, b) => (a.qualTime ?? Infinity) - (b.qualTime ?? Infinity) ||
+    b.timer.distance - a.timer.distance || a.grid - b.grid);
+}
+
+export function startingOrder(entries, mode, random = Math.random) {
+  if (mode === 'qualifying') return qualifyingOrder(entries);
+  const order = [...entries];
+  if (mode === 'random') {
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+  }
+  return order;
+}
 
 export function raceOrder(entries) {
   return [...entries].sort((a, b) => (a.finishPlace ?? Infinity) - (b.finishPlace ?? Infinity) ||

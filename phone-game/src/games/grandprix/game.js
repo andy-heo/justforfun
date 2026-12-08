@@ -1,4 +1,5 @@
 import { CIRCUITS, TEAMS, circuitFor } from './tuning.js';
+import { GRID_MODES } from './race.js';
 
 export default {
   id: 'grandprix',
@@ -10,6 +11,7 @@ export default {
   options: [
     { id: 'track', name: '서킷', choices: CIRCUITS.map(({ id, name, profile }) => ({ id, name: `${name} · ${profile}` })), default: CIRCUITS[0].id },
     { id: 'laps', name: '바퀴 수', choices: [1, 2, 3, 5].map((laps) => ({ id: String(laps), name: `${laps}바퀴` })), default: '2' },
+    { id: 'start', name: '출발 방식', choices: GRID_MODES, default: 'random' },
     { id: 'grid', name: 'AI 참가', choices: [{ id: 'none', name: '없어요' }, { id: 'few', name: '3대' }, { id: 'full', name: '12대까지 채워요' }], default: 'full' }
   ],
   calibration: [{ kind: 'hold', seconds: .8 }, { kind: 'turn', direction: 'left' }, { kind: 'turn', direction: 'right' }],

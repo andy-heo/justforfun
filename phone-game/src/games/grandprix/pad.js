@@ -20,7 +20,7 @@ export function createPad(ctx) {
   panel.style.setProperty('--team', team.color);
   panel.innerHTML = `
     <section class="gp-phone-garage" hidden>
-      <header><h1>머신을 골라요</h1><span>P${ctx.player.slot} · ${team.name}</span></header>
+      <header><h1>머신을 골라요</h1><span><b data-ui="mode"></b> · P${ctx.player.slot} · ${team.name}</span></header>
       <div class="gp-machines"></div>
       <footer class="gp-garage-action">
         <div><p class="gp-duplicate" role="status" hidden></p><p class="gp-garage-pending" hidden></p></div>
@@ -35,7 +35,7 @@ export function createPad(ctx) {
         <p class="gp-dash-lap">랩 <b data-ui="lap">1</b> / <span data-ui="laps">—</span></p>
         ${revBar}
         <div class="gp-dash-speed"><strong data-ui="speed">0</strong><small> km/h</small><b data-ui="gear">1</b></div>
-        <p class="gp-dash-best">최고 <time data-ui="best">—</time></p>
+        <p class="gp-dash-best"><span data-ui="time-label">최고</span> <time data-ui="best">—</time></p>
         <p class="gp-dash-msg" data-ui="status" role="status"></p>
         <button type="button" class="gp-mode" aria-pressed="false">터치 조향</button>
       </div>
@@ -206,8 +206,10 @@ export function createPad(ctx) {
 
   function showStatus() {
     if (!current) return;
-    const { phase, go, finished } = current;
-    const status = finished ? '완주했어요!' : phase === 'podium' ? '경기가 끝났어요' : phase === 'grid' ? '출발을 기다려요' :
+    const { phase, go, finished, mode, position, remaining, qualTime } = current;
+    const status = phase === 'qualifying' ? qualTime === null ? `퀄리파잉 · ${remaining}초 · 한 바퀴를 달려요` : '퀄리파잉 기록을 냈어요' :
+      phase === 'formation' || phase === 'grid' ? `${mode} · ${mode === '동시 출발' ? '첫 줄' : `${position}번 그리드`}` :
+      finished ? '완주했어요!' : phase === 'podium' ? '경기가 끝났어요' :
       go ? '출발해요!' : fallback ? '페달을 누른 채 좌우로 밀어요' : '두 페달을 1초 누르면 차를 바로 세워요';
     if (ui.status.textContent !== status) ui.status.textContent = status;
   }
@@ -218,6 +220,7 @@ export function createPad(ctx) {
       if (!own) return;
       if (!roster.length || own.ready) selected = own.machine;
       roster = message.roster;
+      ui.mode.textContent = message.mode;
       ready = own.ready;
       lastReply = performance.now();
       garage.hidden = false;
@@ -234,7 +237,8 @@ export function createPad(ctx) {
     wait.hidden = true;
     if (phase === 'podium') releaseAll();
     for (const field of ['position', 'total', 'lap', 'laps', 'speed', 'gear']) ui[field].textContent = message[field];
-    ui.best.textContent = lapText(message.best);
+    ui['time-label'].textContent = phase === 'qualifying' ? '랩 타임' : '최고';
+    ui.best.textContent = lapText(phase === 'qualifying' ? message.qualTime ?? message.time : message.best);
     if (phase === 'grid') paintRevs(revs, lamps);
     else paintRevs(revs, go ? 8 : message.revs);
     wheel.classList.toggle('gp-go', go);
