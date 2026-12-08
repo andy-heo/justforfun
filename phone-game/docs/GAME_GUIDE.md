@@ -74,3 +74,7 @@ export function createPad(ctx) {
 - Find calibration results by `kind` in `player.calibration`. Use the `skipped` flag to provide touch controls. For pointing controls, import `aimFromOrientation` from `../../platform/sensors.js` and pass the sensor orientation and the `aim-center` step's `zero`. Recenter by copying the current orientation into your own zero.
 - Give each leaderboard variant a stable ID. Finish by returning each player's numeric score or `null` when they have no record. Use `ctx.onEnd` to finish with the current scores when the host presses the end button.
 - Join with `/pad/?r=ROOM&sim=1` on a desktop to try the calibration and send simulated shakes. To see the SDK in a full game, start with `src/games/drive/`.
+
+## Player choices inside a game
+
+The arcade lobby uses `game.roles` and `game.options`. A game with its own setup screen can import `playerMarker` and `rosterGrid` from `../../platform/lobby-ui.js` to reuse the same slot colours and player labels. Pass `playerMarker` an object with `slot`, `name`, and `color`. Pass `rosterGrid(players, roles, { ownId })` your current roster and role definitions. Its optional `ready` and `active` values describe your setup screen and can be supplied on copies of the game players. The helper renders state you provide.

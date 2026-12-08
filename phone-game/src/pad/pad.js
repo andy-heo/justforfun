@@ -4,6 +4,7 @@ import { holdSide } from '../shared/steering.js';
 import { coverFor, games, importPad, scoreText } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
 import { guide, updateGuide } from '../platform/guide.js';
+import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
@@ -29,9 +30,16 @@ Object.assign(nicknameInput, { type: 'text', value: nickname, placeholder: `${ni
 nicknameLabel.append(nicknameInput);
 const nicknameSave = element('button', '', '저장');
 nicknameSave.type = 'submit';
-nicknameForm.append(nicknameLabel, nicknameSave);
+const nicknameWarning = element('div', 'nickname-warning');
+nicknameWarning.setAttribute('role', 'status');
+nicknameForm.append(nicknameLabel, nicknameSave, nicknameWarning);
 nicknameForm.hidden = true;
 content.after(nicknameForm);
+const optionAlert = element('div', 'pad-option-alert');
+optionAlert.setAttribute('role', 'status');
+optionAlert.hidden = true;
+document.body.append(optionAlert);
+let optionAlertTimer;
 const detector = new ShakeDetector();
 const packet = { o: null, a: null, r: null };
 const sensors = {
@@ -161,10 +169,13 @@ function fromHost(message) {
 
 function view(name, ...children) {
   nicknameForm.hidden = name !== 'home' && name !== 'lobby';
-  content.dataset.scene = name;
-  content.classList.remove('scene-in');
-  void content.offsetWidth;
-  content.classList.add('scene-in');
+  if (name !== 'lobby') optionAlert.hidden = true;
+  if (content.dataset.scene !== name) {
+    content.dataset.scene = name;
+    content.classList.remove('scene-in');
+    void content.offsetWidth;
+    content.classList.add('scene-in');
+  }
   content.replaceChildren(...children);
 }
 
@@ -253,6 +264,12 @@ function setScene(next, resume = false) {
     identity.textContent = name;
     identity.style.setProperty('--player-color', player.color);
     document.body.style.setProperty('--accent', player.color);
+    const matches = sameNames(next.roster, player);
+    nicknameWarning.hidden = !matches.length;
+    if (matches.length) nicknameWarning.replaceChildren(
+      element('span', '', '같은 이름을 쓰는 친구가 있어요. 자리 색으로 구분해요.'),
+      ...matches.map(playerMarker)
+    );
   }
   if (returningResult && next.phase === 'results' && next.game === returningResult.game && next.run === returningResult.run) {
     returningResult = null;
@@ -277,7 +294,7 @@ function setScene(next, resume = false) {
     return;
   }
   if (next.phase === 'home') renderHome();
-  if (next.phase === 'lobby') renderLobby();
+  if (next.phase === 'lobby') renderLobby(previous);
   if (next.phase === 'demo') view('demo',
     title('게임 시연 중이에요', game.title),
     backButton('시연 닫기')
@@ -293,6 +310,11 @@ function renderHome() {
   cover.alt = '';
   cover.src = coverFor(game.id);
   card.append(cover, title(game.title, game.blurb));
+  if (scene.gamePicker) {
+    const picker = element('div', 'game-picker muted', '이 게임을 골랐어요');
+    picker.prepend(playerMarker(scene.gamePicker));
+    card.append(picker);
+  }
   const controls = element('div', 'remote');
   const previous = button('◀', () => send('browse', { direction: -1 }));
   const next = button('▶', () => send('browse', { direction: 1 }));
@@ -302,47 +324,89 @@ function renderHome() {
   view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls);
 }
 
-function renderLobby() {
-  const slots = element('div', 'pad-slots');
-  for (const slot of [1, 2, 3, 4]) {
-    const occupant = scene.roster.find((player) => player.slot === slot);
-    const control = button(`P${slot}${occupant && occupant.name !== `P${slot}` ? ' · ' + occupant.name : ''}`,
-      () => { vibrate(16); send('slot', { slot }); });
-    control.setAttribute('aria-pressed', String(scene.player.slot === slot));
-    slots.append(control);
-  }
-  const panel = element('div', 'panel pad-settings');
-  panel.append(element('h2', '', '자리를 골라요'), slots);
-  if (scene.active && game.roles?.length) {
-    const roles = element('div', 'pad-options');
-    for (const role of game.roles) {
-      const control = button(role.name, () => send('role', { role: role.id }));
-      control.setAttribute('aria-pressed', String(scene.player.role === role.id));
-      roles.append(control);
+function swapCard(kind, value) {
+  if (scene.swap?.kind !== kind || scene.swap.value !== value) return;
+  const holders = scene.roster.filter((player) => player.id !== scene.player.id
+    && (kind === 'slot' ? player.slot === value : player.active !== false && player.role === value));
+  const card = element('div', 'choice-swap');
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', '바꾸기 확인');
+  const canSwap = kind === 'slot' || scene.player.role;
+  const full = kind === 'slot' ? holders.length > 0
+    : holders.length >= (game.roles.find(({ id }) => id === value)?.limit ?? Infinity);
+  const reason = kind === 'slot' ? '친구가 쓰고 있는 자리예요.' : '선택 인원이 다 찼어요.';
+  const prompt = full ? reason + (canSwap ? ' 바꿀 친구를 골라요.' : ' 자리가 날 때까지 기다려요.') : '빈 자리가 있어요. 다시 눌러 골라요.';
+  card.append(element('p', '', prompt));
+  for (const other of full ? holders : []) {
+    if (!canSwap) {
+      card.append(playerMarker(other));
+      continue;
     }
-    panel.append(element('h2', '', '역할을 골라요'), roles);
+    const confirm = button('', () => {
+      vibrate(16);
+      send(kind, { [kind]: value, withPlayer: other.id });
+    });
+    confirm.append(playerMarker(other), element('span', '', '이 친구와 바꾸기'));
+    card.append(confirm);
   }
-  const settings = element('div', 'panel pad-settings');
+  card.append(button('취소', () => send('cancel-swap')));
+  return card;
+}
+
+function renderLobby(previous) {
+  const focused = content.contains(document.activeElement) ? document.activeElement.dataset.lobbyFocus : null;
+  const { roster, player, active, optionAuthors = {} } = scene;
+  const header = element('div', 'pad-lobby-head');
+  header.append(title(game.title, active ? '자리를 눌러 위치를 바꿔요.' : '참가하려면 앞쪽 자리로 바꿔요.'));
+  if (active) {
+    const ready = button(player.ready ? '준비 취소' : '준비됐어요', () => send('lobby-ready', { ready: !player.ready }), 'lobby-ready');
+    ready.setAttribute('aria-pressed', String(player.ready));
+    ready.dataset.lobbyFocus = 'ready';
+    header.append(ready);
+  }
+  const items = [header, rosterGrid(roster, game.roles ?? [], {
+    ownId: player.id,
+    onSlot: (slot) => send('slot', { slot }),
+    afterSlot: (slot) => swapCard('slot', slot)
+  })];
+  const activity = activityCard(scene.activity);
+  if (activity && !(scene.swap && scene.activity.by.id === player.id && scene.activity.outcome === 'conflict')) items.push(activity);
+  if (game.roles?.length) {
+    const section = element('section', 'pad-lobby-section');
+    section.append(element('h2', '', active ? '역할을 골라요' : '친구들이 고른 역할'), roleGrid(game.roles, roster, {
+      ownId: player.id,
+      onRole: active ? (role) => send('role', { role }) : null,
+      afterRole: (role) => swapCard('role', role)
+    }));
+    items.push(section);
+  }
   if (game.options.length) {
-    settings.append(element('h2', '', '게임 설정'));
-    for (const item of game.options) {
-      const label = element('label', '', item.name);
-      const select = element('select');
-      for (const choice of item.choices) {
-        const option = element('option', '', choice.name);
-        option.value = choice.id;
-        select.append(option);
-      }
-      select.value = scene.options[item.id];
-      select.onchange = () => send('option', { id: item.id, value: select.value });
-      label.append(select);
-      settings.append(label);
+    const changed = previous?.phase === 'lobby' && previous.run === scene.run
+      ? game.options.filter(({ id }) => optionAuthors[id]?.revision !== previous.optionAuthors?.[id]?.revision).map(({ id }) => id)
+      : [];
+    const external = changed.find((id) => optionAuthors[id]?.by.id !== player.id);
+    if (external) {
+      const item = game.options.find(({ id }) => id === external);
+      const chosen = item.choices.find(({ id }) => id === scene.options[external]);
+      optionAlert.replaceChildren(
+        element('strong', '', `${item.name} · ${chosen.name}`),
+        playerMarker(optionAuthors[external].by)
+      );
+      optionAlert.hidden = false;
+      clearTimeout(optionAlertTimer);
+      optionAlertTimer = setTimeout(() => { optionAlert.hidden = true; }, 1900);
+      vibrate(22);
     }
+    const settings = element('section', 'pad-lobby-section');
+    settings.append(element('h2', '', '게임 설정'), optionGrid(game.options, scene.options, optionAuthors,
+      (id, value) => send('option', { id, value }), changed));
+    items.push(settings);
   }
-  const items = [title(game.title, scene.active ? '컴퓨터에서 시작하면 자세를 맞춰요.' : '참가하려면 앞쪽 자리로 바꿔요.'), panel];
-  if (settings.childElementCount) items.push(settings);
-  if (scene.lobbyMessage) items.push(element('p', 'muted', scene.lobbyMessage));
   view('lobby', ...items);
+  if (focused) content.querySelector(`[data-lobby-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  if (scene.swap && (previous?.swap?.kind !== scene.swap.kind || previous.swap.value !== scene.swap.value)) {
+    content.querySelector('.choice-swap')?.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function backButton(text) {

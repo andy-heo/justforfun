@@ -4,6 +4,7 @@ import { hostRoom, roomQr } from '../shared/room.js';
 import { coverFor, defaultOptions, games, importGame, previewFor, scoreText } from '../platform/catalog.js';
 import { poseText, stepText } from '../platform/calibration.js';
 import { guide, updateGuide } from '../platform/guide.js';
+import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
 import { isPadTab, roomSlots } from '../platform/room-slots.js';
@@ -34,6 +35,8 @@ const tabs = new Map();
 const routes = new Map();
 let playerCount = 0;
 const choices = new Map(games.map((game) => [game.id, defaultOptions(game)]));
+const optionAuthors = new Map(games.map((game) => [game.id, {}]));
+let optionRevision = 0;
 let game = games[0];
 let phase = 'home';
 let run = 0;
@@ -51,13 +54,16 @@ let demo = false;
 let posting = false;
 let resultsUnavailable = false;
 let drawingCalibration;
-let lobbyMessage = '';
+let lobbyActivity = null;
+let gamePicker = null;
 
 const options = () => choices.get(game.id);
 const connected = () => [...players.values()].filter((player) => player.connected).sort((a, b) => a.slot - b.slot);
 const selected = () => connected().slice(0, game.players[1]);
 const finiteOrientation = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const playerData = ({ id, slot, color, name, role, calibration }) => ({ id, slot, color, name, role, calibration });
+const lobbyPlayer = (player, active) => ({ ...playerData(player), ready: active && player.ready, active });
+const playerMark = (player) => player ? { id: player.id, slot: player.slot, color: player.color, name: player.name } : { name: '컴퓨터' };
 const pose = () => game.pose;
 const variant = () => game.variant?.(options()) ?? 'default';
 
@@ -75,7 +81,7 @@ function bindPlayer(wireId, tab) {
   if (!player) {
     const id = ++playerCount;
     player = {
-      id, tab, slot: wireId, wireId, connected: false, user: null, nickname: '', role: null, calibration: [],
+      id, tab, slot: wireId, wireId, connected: false, user: null, nickname: '', role: null, calibration: [], ready: false, swap: null,
       get color() { return playerColors[this.slot - 1]; },
       get name() { return playerName(this.nickname, this.user, this.slot); },
       input: new PadInput(),
@@ -105,11 +111,16 @@ function disconnectPlayer(player) {
 }
 
 function snapshot(player) {
-  const active = phase === 'lobby' ? selected().includes(player) : racers.includes(player);
+  const inLobby = phase === 'lobby';
+  const participants = inLobby ? selected() : racers;
+  const active = participants.includes(player);
   const scene = {
-    t: 'scene', phase: demo ? 'demo' : phase, run, game: game.id, variant: variant(), options: options(), player: playerData(player), active,
-    roster: connected().map(playerData), lobbyMessage
+    t: 'scene', phase: demo ? 'demo' : phase, run, game: game.id, variant: variant(), options: options(),
+    player: inLobby ? lobbyPlayer(player, active) : playerData(player), active,
+    roster: connected().map((entry) => inLobby ? lobbyPlayer(entry, participants.includes(entry)) : playerData(entry))
   };
+  if (phase === 'home') scene.gamePicker = gamePicker;
+  if (inLobby) Object.assign(scene, { activity: lobbyActivity, swap: player.swap, optionAuthors: optionAuthors.get(game.id) });
   if (phase === 'calibrate' && active) scene.step = player.step;
   if (phase === 'results') {
     scene.result = resultRows.find((row) => row.playerId === player.id) ?? null;
@@ -131,7 +142,10 @@ function fillRoles() {
     const role = game.roles.find(({ id }) => id === player.role);
     const used = filled.get(player.role) ?? 0;
     if (role && used < (role.limit ?? Infinity)) filled.set(player.role, used + 1);
-    else player.role = null;
+    else {
+      player.role = null;
+      player.ready = false;
+    }
   }
   for (const player of active) {
     if (player.role) continue;
@@ -227,7 +241,7 @@ const link = new HostLink(room, {
       return;
     }
     if (phase === 'home') {
-      if (event.type === 'browse' && [-1, 1].includes(event.direction)) browse(event.direction);
+      if (event.type === 'browse' && [-1, 1].includes(event.direction)) browse(event.direction, 'remote', player);
       if (event.type === 'select') openLobby();
     }
     if (phase === 'lobby') lobbyAction(player, event);
@@ -287,46 +301,65 @@ function changeScene(next) {
   shell.hidden = next === 'play';
   stage.hidden = next !== 'play';
   playTools.hidden = next !== 'play';
+  if (next !== 'home') {
+    previewFocus = null;
+    updateCards();
+  }
   content.dataset.scene = next;
   content.classList.remove('scene-in');
   void content.offsetWidth;
   content.classList.add('scene-in');
 }
 
-function selectGame(next) {
-  if (phase !== 'home' || next === game) return;
+function selectGame(next, source, by) {
+  if (phase !== 'home') return;
+  if (source) previewFocus = { game: next, source };
+  const changed = next !== game;
   game = next;
   updateCards();
+  if (!changed) return;
+  gamePicker = playerMark(by);
   updateBoard();
   broadcast();
 }
 
 let cards = [];
 let board;
+let previewFocus = null;
+let playingCard = null;
+
 function updateCards() {
-  for (const { game: entry, card, video, cover } of cards) {
-    const current = entry === game;
-    card.setAttribute('aria-pressed', String(current));
-    if (!video) continue;
-    if (current && (card.matches(':focus-visible') || card.matches(':hover'))) {
-      video.play().then(() => {
-        if (entry === game && (card.matches(':focus-visible') || card.matches(':hover'))) {
-          video.hidden = false;
-          cover.hidden = true;
-        }
-      }).catch(() => {});
-    } else {
-      video.pause();
-      video.currentTime = 0;
-      video.hidden = true;
-      cover.hidden = false;
-    }
+  for (const { game: entry, card } of cards) card.setAttribute('aria-pressed', String(entry === game));
+  const next = phase === 'home' && !document.hidden
+    ? cards.find(({ game: entry, video }) => video && entry === previewFocus?.game) ?? null
+    : null;
+  if (playingCard === next) return;
+  if (playingCard) {
+    const { video } = playingCard;
+    video.pause();
+    video.hidden = true;
+    video.removeAttribute('src');
+    video.load();
   }
+  playingCard = next;
+  if (!next) return;
+  next.video.src = next.preview;
+  next.video.play().catch((error) => {
+    if (error.name !== 'AbortError' && playingCard === next) next.video.hidden = true;
+  });
 }
 
-function browse(direction) {
+function clearPreview(entry, source) {
+  if (previewFocus?.game !== entry || previewFocus.source !== source) return;
+  previewFocus = null;
+  updateCards();
+}
+
+document.addEventListener('visibilitychange', updateCards);
+
+function browse(direction, source, by) {
   const index = (games.indexOf(game) + direction + games.length) % games.length;
-  selectGame(games[index]);
+  selectGame(games[index], source, by);
   cards[index]?.card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -362,28 +395,37 @@ function renderHome() {
   cards = games.map((entry) => {
     const card = button('', () => { selectGame(entry); openLobby(); }, 'game-card');
     card.setAttribute('aria-label', entry.title);
+    card.dataset.game = entry.id;
     const media = element('div', 'card-media');
     const cover = element('img', 'card-cover');
     cover.src = coverFor(entry.id);
     cover.alt = '';
     media.append(cover);
+    const preview = previewFor(entry.id);
     let video;
-    if (previewFor(entry.id)) {
-      video = element('video', 'card-cover');
-      Object.assign(video, { src: previewFor(entry.id), muted: true, loop: true, playsInline: true, preload: 'none', hidden: true });
+    if (preview) {
+      video = element('video', 'card-cover card-preview');
+      Object.assign(video, { muted: true, defaultMuted: true, loop: true, playsInline: true, preload: 'metadata', poster: cover.src, hidden: true });
+      video.setAttribute('aria-hidden', 'true');
+      video.addEventListener('playing', () => { if (playingCard?.video === video) video.hidden = false; });
+      video.addEventListener('error', () => { video.hidden = true; });
       media.append(video);
     }
     const copy = element('div', 'card-copy');
     const count = entry.players[0] === entry.players[1] ? entry.players[0] : entry.players.join('–');
     copy.append(element('strong', '', entry.title), element('span', 'chip', `${count}명`), element('span', 'muted card-blurb', entry.blurb));
     card.append(media, copy);
-    for (const type of ['pointerenter', 'focus']) card.addEventListener(type, () => { selectGame(entry); updateCards(); });
-    for (const type of ['pointerleave', 'blur']) card.addEventListener(type, updateCards);
+    card.addEventListener('pointerenter', () => selectGame(entry, 'pointer'));
+    card.addEventListener('focus', () => selectGame(entry, 'focus'));
+    card.addEventListener('pointerleave', () => clearPreview(entry, 'pointer'));
+    card.addEventListener('blur', () => clearPreview(entry, 'focus'));
     grid.append(card);
-    return { game: entry, card, cover, video };
+    return { game: entry, card, preview, video };
   });
   const actions = element('div', 'actions');
-  actions.append(button('대기실 열기', openLobby, 'primary'), button('게임 시연 보기', () => startPlay(true)));
+  const demoButton = button('게임 시연 보기', () => startPlay(true));
+  demoButton.dataset.action = 'demo';
+  actions.append(button('대기실 열기', openLobby, 'primary'), demoButton);
   main.append(grid, actions);
   if (loadError) main.append(element('p', 'muted', loadError));
   const rail = element('aside', 'rail');
@@ -398,8 +440,8 @@ function renderHome() {
 function openLobby() {
   if (phase !== 'home' && phase !== 'results') return;
   run++;
-  lobbyMessage = '';
-  for (const player of players.values()) player.role = null;
+  lobbyActivity = null;
+  for (const player of players.values()) Object.assign(player, { role: null, ready: false, swap: null });
   racers = [];
   fillRoles();
   changeScene('lobby');
@@ -407,85 +449,114 @@ function openLobby() {
   broadcast();
 }
 
-function setOption(id, value) {
+function setOption(id, value, by) {
   if (!game.options.some((item) => item.id === id && item.choices.some((choice) => choice.id === value))) return;
+  if (options()[id] === value) return;
   options()[id] = value;
-  const select = content.querySelector(`[data-option="${CSS.escape(id)}"]`);
-  if (select) select.value = value;
+  optionAuthors.get(game.id)[id] = { by: playerMark(by), revision: ++optionRevision };
+  connected().forEach((player) => { player.ready = false; });
+  renderLobby([id]);
   broadcast();
 }
 
+function announce(kind, outcome, label, by, others = []) {
+  lobbyActivity = { kind, outcome, label, by: playerMark(by), others: others.map(playerMark) };
+}
+
+function choiceTarget(player, kind, value, label, holders, full, withPlayer) {
+  if (withPlayer !== undefined) {
+    const other = holders.find(({ id }) => id === withPlayer);
+    const intended = player.swap?.kind === kind && player.swap.value === value;
+    player.swap = null;
+    if (other && intended && (kind === 'slot' || player.role)) return { other };
+    announce(kind, 'stale', label, player);
+    return null;
+  }
+  player.swap = full ? { kind, value } : null;
+  if (full) {
+    announce(kind, 'conflict', label, player, holders);
+    return null;
+  }
+  return {};
+}
+
+function moveSlot(player, slot, withPlayer) {
+  if (!Number.isInteger(slot) || slot < 1 || slot > 4 || slot === player.slot) return;
+  const occupant = connected().find((other) => other.slot === slot);
+  const label = `P${slot} 자리`;
+  const target = choiceTarget(player, 'slot', slot, label, occupant ? [occupant] : [], Boolean(occupant), withPlayer);
+  if (!target) return;
+  const { other } = target;
+  if (other) {
+    other.slot = player.slot;
+    other.ready = false;
+    other.swap = null;
+  }
+  player.slot = slot;
+  player.ready = false;
+  slots.remember(player.tab, player.slot);
+  if (other) {
+    slots.remember(other.tab, other.slot);
+    announce('slot', 'swap', label, player, [other]);
+  } else lobbyActivity = null;
+}
+
+function pickRole(player, roleId, withPlayer) {
+  const active = selected();
+  const role = game.roles?.find(({ id }) => id === roleId);
+  if (!role || player.role === role.id || !active.includes(player)) return;
+  const holders = active.filter((other) => other.role === role.id);
+  const target = choiceTarget(player, 'role', role.id, role.name, holders, holders.length >= (role.limit ?? Infinity), withPlayer);
+  if (!target) return;
+  const { other } = target;
+  if (other) {
+    other.role = player.role;
+    other.ready = false;
+    other.swap = null;
+  }
+  player.role = role.id;
+  player.ready = false;
+  if (other) announce('role', 'swap', role.name, player, [other]);
+  else if (holders.length) announce('role', 'share', role.name, player, holders);
+  else lobbyActivity = null;
+}
+
 function lobbyAction(player, event) {
-  lobbyMessage = '';
-  if (event.type === 'slot' && Number.isInteger(event.slot) && event.slot >= 1 && event.slot <= 4) {
-    const other = connected().find((item) => item.slot === event.slot);
-    if (other) other.slot = player.slot;
-    player.slot = event.slot;
-    slots.remember(player.tab, player.slot);
-    if (other && other !== player) slots.remember(other.tab, other.slot);
+  if (event.type === 'option') return setOption(event.id, event.value, player);
+  if (event.type === 'slot') moveSlot(player, event.slot, event.withPlayer);
+  if (event.type === 'role') pickRole(player, event.role, event.withPlayer);
+  if (event.type === 'lobby-ready' && selected().includes(player)) player.ready = event.ready === true;
+  if (event.type === 'cancel-swap') {
+    player.swap = null;
+    if (lobbyActivity?.outcome === 'conflict' && lobbyActivity.by.id === player.id) lobbyActivity = null;
   }
-  if (event.type === 'role' && selected().includes(player)) {
-    const role = game.roles?.find((item) => item.id === event.role);
-    if (role && player.role !== role.id) {
-      const occupants = selected().filter((other) => other.role === role.id);
-      if (occupants.length < (role.limit ?? Infinity)) player.role = role.id;
-      else if (player.role && occupants.length) {
-        occupants[0].role = player.role;
-        player.role = role.id;
-      } else lobbyMessage = `${role.name} 자리가 다 찼어요.`;
-    }
-  }
-  if (event.type === 'option') setOption(event.id, event.value);
   fillRoles();
   refresh();
   broadcast();
 }
 
-function renderLobby() {
+function renderLobby(changed = []) {
+  const focused = content.contains(document.activeElement) ? document.activeElement.dataset.lobbyFocus : null;
   const layout = element('div', 'home-layout');
   const main = element('section', 'main-column');
-  main.append(heading(game.title, '폰에서 자리를 바꾸고 준비가 되면 게임을 시작해요.'));
-  const slots = element('div', 'slot-grid');
-  for (const slot of [1, 2, 3, 4]) {
-    const player = connected().find((other) => other.slot === slot);
-    const card = element('div', 'panel slot');
-    card.style.setProperty('--player-color', playerColors[slot - 1]);
-    card.append(element('span', 'slot-label', `P${slot}`), element('strong', '', player?.name ?? '빈 자리'));
-    const role = game.roles?.find((item) => item.id === player?.role);
-    const detail = player ? (selected().includes(player) ? role?.name ?? '참가해요' : '기다리고 있어요') : 'QR로 참여해요';
-    card.append(element('span', 'muted', detail));
-    slots.append(card);
-  }
-  main.append(slots);
-  if (game.options.length) {
-    const settings = element('div', 'panel settings');
-    for (const item of game.options) {
-      const label = element('label', '', item.name);
-      const select = element('select');
-      select.dataset.option = item.id;
-      for (const choice of item.choices) {
-        const choiceNode = element('option', '', choice.name);
-        choiceNode.value = choice.id;
-        select.append(choiceNode);
-      }
-      select.value = options()[item.id];
-      select.onchange = () => setOption(item.id, select.value);
-      label.append(select);
-      settings.append(label);
-    }
-    main.append(settings);
-  }
+  const active = selected();
+  const roster = connected().map((player) => lobbyPlayer(player, active.includes(player)));
+  main.append(heading(game.title, '폰에서 자리와 역할을 고르고 준비 상태를 알려요.'), rosterGrid(roster, game.roles ?? []));
+  const activity = activityCard(lobbyActivity);
+  if (activity) main.append(activity);
+  if (game.roles?.length) main.append(roleGrid(game.roles, roster));
+  if (game.options.length) main.append(optionGrid(game.options, options(), optionAuthors.get(game.id), setOption, changed));
   const actions = element('div', 'actions');
   const start = button('자세 맞추기', beginCalibration, 'primary');
   start.disabled = selected().length < game.players[0] || selected().some((player) => game.roles?.length && !player.role);
   actions.append(start, button('홈으로', goHome));
   main.append(actions);
   if (start.disabled) main.append(element('p', 'muted', `폰이 ${game.players[0]}대 이상 연결되고 역할을 고르면 시작할 수 있어요.`));
-  if (lobbyMessage) main.append(element('p', 'muted', lobbyMessage));
   const rail = element('aside', 'rail');
   rail.append(joinCard());
   layout.append(main, rail);
   content.replaceChildren(layout);
+  if (focused) content.querySelector(`[data-lobby-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 function beginCalibration() {
@@ -758,7 +829,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (phase !== 'home' || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
   event.preventDefault();
-  browse(event.key === 'ArrowRight' ? 1 : -1);
+  browse(event.key === 'ArrowRight' ? 1 : -1, 'focus');
   cards[games.indexOf(game)]?.card.focus();
 });
 

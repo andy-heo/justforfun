@@ -17,6 +17,17 @@ npx vite build
 
 개발 화면은 `http://localhost:5173`에서 열어요. 전화기의 센서를 쓰려면 HTTPS 주소로 열어 주세요. Wrangler를 다른 포트에서 실행하면 Vite 시작 전에 `WRANGLER_PORT`를 맞춰 주세요.
 
+## 게임 미리보기 녹화
+
+Chrome과 VP8을 지원하는 FFmpeg가 필요해요. 실행 파일을 찾을 수 없으면 `CHROME_PATH`와 `FFMPEG_PATH`에 경로를 설정해 주세요.
+
+```sh
+node scripts/record-previews.mjs                  # 모든 게임
+node scripts/record-previews.mjs drive orchestra  # 원하는 게임만
+```
+
+명령을 실행하면 빈 포트에서 Vite와 Wrangler를 열고, Chrome에서 실제 게임 시연을 10초 녹화해요. 각 게임 폴더의 `preview.webm`에 소리 없는 960×540 영상이 저장돼요. 녹화가 끝나면 브라우저와 서버를 닫아요.
+
 ## 폰 핸들 서킷
 
 폰을 가로로 잡고 핸들처럼 돌려요. 오른손으로 가속하고 왼손으로 브레이크를 밟아요. 멈춘 뒤 브레이크를 계속 밟으면 후진해요. 두 페달을 1초 동안 함께 누르면 서킷 가운데로 돌아와요. 첫 번째 참가자는 컴퓨터에서 방향키나 WASD로도 운전할 수 있고, R로 차를 되돌릴 수 있어요. 혼자 둘러보고 싶으면 홈에서 **게임 시연 보기**를 눌러요.
