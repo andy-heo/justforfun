@@ -130,7 +130,7 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
 - Relay: a phone's WebSocket carries the cookie; the room remembers which phone is which user.
   Room → host: `{t:'welcome', pads:[ids], users:{[id]:{name,picture}}}`, `{t:'join', id, user}`,
   `{t:'user', id, user}` (a phone logged in later), `{t:'leave', id}`. Room → pad: `welcome` adds `user`.
-- `POST /api/rooms/<room>/results` body `{ game, variant, results: [{ pad, score }] }` →
+- `POST /api/rooms/<room>/results` body `{ game, variant, better: 'higher' | 'lower', results: [{ pad, score }] }` →
   `{ results: [{ pad, status: 'saved' | 'pending' | 'ignored', best }] }`. Logged-in phones are
   saved at once; others stay pending for 10 minutes and are saved if that phone logs in. The room
   tells each phone `{t:'result', game, variant, score, status}`.
