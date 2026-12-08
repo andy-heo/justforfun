@@ -22,10 +22,10 @@ const DIFFICULTY = {
 };
 
 const LAYOUTS = [
-  [0, -3.7, 3.7, -1.9, 1.9, -5.3, 5.3],
-  [-2.2, 2.2, 0, 4.15, -4.15, 5.65, -5.65],
-  [2.2, -2.2, 0, -4.15, 4.15, -5.65, 5.65],
-  [-1.7, 1.7, 3.55, -3.55, 0, 5.3, -5.3]
+  [0, -2, 2, -4, 4, -5.95, 5.95],
+  [-2, 2, 0, 4, -4, 5.95, -5.95],
+  [2, -2, 0, -4, 4, -5.95, 5.95],
+  [-2, 2, 4, -4, 0, 5.95, -5.95]
 ];
 
 export function encounter(floor, wave, count, difficulty) {
@@ -40,15 +40,19 @@ export function encounter(floor, wave, count, difficulty) {
   }
   const layout = LAYOUTS[(floor + wave) % LAYOUTS.length];
   const enemies = (floor === 0 && wave === 0 ? 2 : 3) + (count - 1);
-  const targets = Array.from({ length: enemies }, (_, i) => ({
-    id: i, kind: 'guard', x: layout[i], z: z - (Math.abs(layout[i]) > 4.5 ? 2.4 : i % 2 * .85),
-    hp: 2 + Math.floor((count - 1) / 2) + (floor > 0 ? settings.armor : 0),
-    attack: 2.6 + i * 1.32, victim: null, downAt: null, hitAt: -Infinity,
-    color: (i + floor) % 2
-  }));
+  // 앞뒤로 어긋난 줄에서도 화면 안의 간격이 줄어들지 않게 맞춰요.
+  const targets = Array.from({ length: enemies }, (_, i) => {
+    const depth = (i % 3) * .34;
+    return {
+      id: i, kind: 'guard', x: layout[i] * (1 + depth / 9.4), z: z - depth,
+      hp: 2 + Math.floor((count - 1) / 2) + (floor > 0 ? settings.armor : 0),
+      attack: 2.9 + i * 1.32, victim: null, downAt: null, hitAt: -Infinity, firedAt: -Infinity,
+      color: (i + floor) % 2
+    };
+  });
   if (floor < 2) {
     targets.push({
-      id: enemies, kind: 'civilian', x: layout[enemies], z: z - 2.7,
+      id: enemies, kind: 'civilian', x: layout[enemies] * .943, z: z + .54,
       hp: 1, hitAt: -Infinity, downAt: null
     });
   }
@@ -133,6 +137,7 @@ export function shoot(mission, player, hit) {
     return 'civilian';
   }
   const weak = hit.weak || target.kind === 'core';
+  target.lastWeak = weak;
   player.hits++;
   if (weak) player.weak++;
   player.combo++;
@@ -187,6 +192,7 @@ export function advance(mission, dt) {
         target.victim = null;
         target.attack = t + mission.settings.attack;
         if (victim) {
+          target.firedAt = mission.clock;
           damage(mission, victim);
           events.push({ type: 'damage', player: victim, target });
         }
@@ -222,6 +228,7 @@ export function scoreFor(mission, player) {
 
 export function pickHit(regions, x, y) {
   for (const region of regions) {
+    if (region.part === 'rescue') continue;
     const dx = (x - region.x) / region.rx;
     const dy = (y - region.y) / region.ry;
     if (dx * dx + dy * dy <= 1) return region;

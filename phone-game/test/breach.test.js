@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aimFromOrientation } from '../src/platform/sensors.js';
 import game from '../src/games/breach/game.js';
+import { characterMotion, entranceFor } from '../src/games/breach/motion.js';
+import { createQualityController, QUALITY } from '../src/games/breach/quality.js';
 import {
   FLOORS, MAGAZINE, RELOAD, REVIVE, WIPE_SECONDS, addProgress, advance, beginReload, createMission,
   damage, encounter, endMission, pickHit, scoreFor, shoot, smoothAim, syncShakes, travelTime
@@ -46,6 +48,20 @@ test('한 발씩 쏘고, 센서 재장전은 새로 센 흔들기 열 번으로 
   assert.equal(p.ammo, MAGAZINE);
   assert.equal(p.progress, 0);
   assert.equal(beginReload(p), false);
+});
+
+test('네 명이 함께 플레이해도 화면에서 구조 대상이 로봇 뒤에 숨지 않아요', () => {
+  for (const floor of [0, 1]) {
+    for (const wave of [0, 1]) {
+      const cameraZ = wave ? .4 : 8.4;
+      const actors = encounter(floor, wave, 4, 'normal');
+      const angle = ({ x, z }) => x / (cameraZ - z);
+      const civilian = actors.at(-1);
+      for (const guard of actors.slice(0, -1)) {
+        assert.ok(Math.abs(angle(guard) - angle(civilian)) > .18);
+      }
+    }
+  }
 });
 
 test('센서 없이 쓰는 조작은 흔들기 카운터 없이 열 번 눌러요', () => {
@@ -190,4 +206,49 @@ test('겹친 부위에서는 앞선 피격 범위가 선택돼요', () => {
   assert.equal(pickHit([head, body], 0, -.14), head);
   assert.equal(pickHit([head, body], .05, .02), body);
   assert.equal(pickHit([head, body], .9, .9), null);
+});
+
+test('화면이 계속 느리면 해상도와 광원 효과를 단계적으로 줄여요', () => {
+  const quality = createQualityController();
+  const updates = [];
+  const sample = (count, frameMs) => {
+    for (let i = 0; i < count; i++) {
+      const tier = quality.sample(frameMs);
+      if (tier) updates.push(tier.name);
+    }
+  };
+  sample(300, 16.67);
+  sample(1, 560);
+  sample(300, 16.67);
+  assert.deepEqual(updates, []);
+  sample(900, 26);
+  assert.deepEqual(updates, QUALITY.slice(1).map(({ name }) => name));
+});
+
+test('등장 동작이 여러 가지이고 충전이나 피격 직후의 자세가 달라져요', () => {
+  assert.equal(new Set(FLOORS.flatMap((_, floor) => [0, 1].flatMap((wave) =>
+    [0, 1, 2, 3, 4, 5].map((id) => entranceFor(floor, wave, id))))).size, 6);
+  const [guard] = encounter(2, 0, 1, 'normal');
+  const drop = characterMotion(guard, 2, 0, .20, .20);
+  assert.ok(drop.moveY > 1);
+  assert.ok(drop.lift > 0);
+  guard.victim = 1;
+  const aiming = characterMotion(guard, 2, 0, 2, 2);
+  assert.equal(aiming.aim, 1);
+  assert.equal(aiming.stride, 0);
+  guard.hitAt = 2;
+  guard.lastWeak = true;
+  assert.equal(characterMotion(guard, 2, 0, 2, 2).aim, 0);
+  guard.downAt = 2;
+  assert.equal(characterMotion(guard, 2, 0, 3, 3).visible, false);
+});
+
+test('구조 대상은 몸을 웅크리고 구역이 확보되면 피신해요', () => {
+  const civilian = encounter(0, 0, 1, 'normal').at(-1);
+  assert.ok(characterMotion(civilian, 0, 0, 2, 2).crouch > .5);
+  assert.ok(characterMotion(civilian, 0, 0, 5.3, 5.3).crawl > .8);
+  const running = characterMotion(civilian, 0, 0, 4.1, .45, true);
+  assert.ok(running.stride > .5);
+  assert.notEqual(running.moveZ, civilian.z);
+  assert.equal(characterMotion(civilian, 0, 0, 5, 1.1, true).visible, false);
 });

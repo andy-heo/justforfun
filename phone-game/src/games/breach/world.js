@@ -1,341 +1,272 @@
 import {
-  AmbientLight, BoxGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry,
-  DirectionalLight, DoubleSide, Fog, Group, IcosahedronGeometry, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene, SRGBColorSpace, Vector3, WebGLRenderer
+  ACESFilmicToneMapping, BasicShadowMap, Color, DirectionalLight, Fog, Group, HalfFloatType, HemisphereLight,
+  Mesh, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Scene,
+  SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget
 } from 'three';
-import { FLOORS, travelTime } from './rules.js';
-
-const THEMES = [
-  { sky: 0x1e3644, floor: 0x53666e, wall: 0x6e8585, trim: 0x63f5cf, panel: 0x213b46 },
-  { sky: 0x242d4f, floor: 0x46516c, wall: 0x535c79, trim: 0x81a7ff, panel: 0x26283f },
-  { sky: 0x241d38, floor: 0x403d56, wall: 0x594b65, trim: 0xf88dd9, panel: 0x272236 },
-  { sky: 0x406d8a, floor: 0x586d7b, wall: 0x4a667b, trim: 0xffdda2, panel: 0x263e56 }
-];
-
-const shade = new Map();
-const unitBox = new BoxGeometry(1, 1, 1);
-const cylinder = new CylinderGeometry(.5, .5, 1, 8);
-const sphere = new IcosahedronGeometry(.5, 0);
-const antenna = new ConeGeometry(.10, .67, 6);
-const shadowGeometry = new CircleGeometry(1, 24);
-const shadowMaterial = new MeshBasicMaterial({ color: 0x101926, transparent: true, opacity: .44, depthWrite: false });
-
-function material(color, light = false) {
-  const key = `${color}:${light}`;
-  if (!shade.has(key)) {
-    shade.set(key, light ? new MeshBasicMaterial({ color }) : new MeshStandardMaterial({ color, flatShading: true, roughness: .78 }));
-  }
-  return shade.get(key);
-}
-
-function mesh(geometry, parent, color, x, y, z, sx, sy, sz, light) {
-  const item = new Mesh(geometry, material(color, light));
-  item.position.set(x, y, z);
-  item.scale.set(sx, sy, sz);
-  parent.add(item);
-  return item;
-}
-
-const box = (parent, ...settings) => mesh(unitBox, parent, ...settings);
-const tube = (parent, ...settings) => mesh(cylinder, parent, ...settings);
-const crystal = (parent, ...settings) => mesh(sphere, parent, ...settings);
-
-function shadow(parent, x, z, width, depth) {
-  const disk = new Mesh(shadowGeometry, shadowMaterial);
-  disk.position.set(x, .013, z);
-  disk.rotation.x = -Math.PI / 2;
-  disk.scale.set(width, depth, 1);
-  parent.add(disk);
-}
-
-function sign(parent, x, y, z, title, number, accent) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 180;
-  const ctx = canvas.getContext('2d');
-  const tint = `#${accent.toString(16).padStart(6, '0')}`;
-  ctx.fillStyle = '#15222f';
-  ctx.fillRect(0, 0, 768, 180);
-  ctx.strokeStyle = tint;
-  ctx.lineWidth = 5;
-  ctx.strokeRect(3, 3, 762, 174);
-  ctx.fillStyle = tint;
-  ctx.fillRect(25, 28, 142, 124);
-  ctx.fillStyle = '#15222f';
-  ctx.font = 'bold 72px monospace';
-  ctx.fillText(number, 42, 115);
-  ctx.fillStyle = tint;
-  ctx.font = 'bold 63px sans-serif';
-  ctx.fillText(title, 198, 115);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  const panel = new Mesh(new PlaneGeometry(5.45, 1.28), new MeshBasicMaterial({ map: texture, side: DoubleSide }));
-  panel.position.set(x, y, z);
-  panel.userData.sign = true;
-  parent.add(panel);
-}
-
-function plant(group, x, z) {
-  tube(group, 0x253847, x, .28, z, .86, .56, .86);
-  tube(group, 0x708789, x, .52, z, .94, .16, .94);
-  for (let i = 0; i < 8; i++) {
-    const a = i * 2.4;
-    const leaf = crystal(group, i % 2 ? 0x40897c : 0x65ac8d, x + Math.cos(a) * .3, .77 + i * .08, z + Math.sin(a) * .27, .38, 1.03, .36);
-    leaf.rotation.set(Math.sin(a) * .6, a, Math.cos(a) * .6);
-  }
-}
-
-function desk(group, x, z, theme, reception) {
-  const width = reception ? 3.4 : 1.95;
-  const depth = reception ? 1.15 : 1.05;
-  for (const end of [-1, 1]) {
-    box(group, theme.panel, x + end * (width / 2 - .13), .46, z, .14, .92, depth);
-  }
-  box(group, reception ? 0x9e9986 : 0x8796a6, x, .94, z, width, .12, depth);
-  box(group, theme.panel, x, .48, z - depth * .38, width - .18, .83, .16);
-  box(group, theme.trim, x, .82, z - depth * .47, width - .28, .036, .03, true);
-  const mx = x + width / 4;
-  box(group, theme.panel, mx, 1.22, z, .11, .49, .13);
-  box(group, theme.panel, mx, 1.46, z, .70, .45, .08);
-  box(group, theme.trim, mx, 1.47, z + .048, .59, .32, .012, true);
-  box(group, 0xabb3c3, mx - .82, 1.015, z + .18, .40, .04, .27);
-  shadow(group, x, z, width * .56, depth * .65);
-}
-
-function rack(group, x, z, n, theme) {
-  box(group, 0x191d30, x, 1.42, z, 1.42, 2.84, .92);
-  box(group, 0x384158, x, 2.83, z, 1.51, .14, 1);
-  for (let i = 0; i < 9; i++) {
-    const y = .34 + i * .25;
-    box(group, 0x393b50, x, y, z + .47, 1.22, .19, .055);
-    box(group, 0x1e233b, x + .22, y, z + .51, .52, .055, .016);
-    box(group, (i + n) % 3 ? 0x70f3d4 : theme.trim, x - .39, y, z + .51, .13, .041, .016, true);
-  }
-  for (const side of [-1, 1]) box(group, theme.trim, x + side * .66, 1.66, z + .49, .036, 1.9, .018, true);
-}
-
-function city(group) {
-  const sun = new Mesh(new CircleGeometry(5.4, 44), material(0xffcf91, true));
-  sun.position.set(21, 17, -78);
-  group.add(sun);
-  for (let i = 0; i < 25; i++) {
-    const x = (i - 12) * 4.5;
-    const z = -38 - (i % 4) * 7;
-    const height = 4 + (i * 41 % 13);
-    const width = 3 + i % 3 * .6;
-    const top = -5 + height * .72;
-    const color = [0x38556f, 0x54758a, 0x2b465e, 0x455d79][i % 4];
-    box(group, color, x, top - height / 2, z, width, height, 3.2);
-    box(group, color, x, top + .22, z, width * .86, .44, 2.55);
-    for (let j = 0; j < 5; j++) {
-      if ((i * 7 + j * 3) % 8 >= 5) continue;
-      box(group, j % 3 ? 0x75949e : 0xd3b08e, x, top - 1.3 - j * 1.18, z + 1.615, width * .69, .12, .02, true);
-    }
-    if (i % 5 === 1) tube(group, 0x34495d, x, top + 1.35, z, .065, 2.3, .065);
-  }
-}
-
-function buildFloor(index) {
-  const t = THEMES[index];
-  const set = new Group();
-  const roof = index === 3;
-  box(set, t.floor, 0, -.153, -5, 20, .3, 47);
-  for (let z = -26; z <= 17; z += 2) {
-    box(set, t.panel, 0, .002, z, 19.7, .006, .02);
-  }
-  for (let x = -8; x <= 8; x += 2) box(set, t.panel, x, .003, -4, .021, .007, 44);
-  for (const side of [-1, 1]) {
-    box(set, t.panel, side * 7.55, .014, -5, .48, .018, 45);
-    box(set, t.trim, side * 7.35, .025, -5, .065, .015, 45, true);
-    if (roof) {
-      box(set, t.wall, side * 9.75, .44, -8, .4, .9, 38);
-      box(set, t.trim, side * 9.75, .95, -8, .48, .09, 38, true);
-    } else {
-      box(set, t.wall, side * 9.9, 2.8, -7, .28, 5.6, 52);
-      for (let z = -28; z < 17; z += 5) {
-        box(set, t.panel, side * 9.36, 2.75, z, .85, 5.5, .57);
-        box(set, t.panel, side * 9.72, 2.64, z + 2.5, .14, 3, 4.18);
-        box(set, t.trim, side * 9.58, 1.33, z + 2.5, .09, .048, 3.75, true);
-      }
-    }
-  }
-  if (roof) {
-    city(set);
-    box(set, t.wall, 0, .52, -25.1, 19.9, 1.04, .48);
-    box(set, t.trim, 0, 1.06, -25, 19.8, .065, .33, true);
-    const landing = new Mesh(new CircleGeometry(4.75, 32), new MeshBasicMaterial({ color: 0x829594 }));
-    landing.rotation.x = -Math.PI / 2;
-    landing.position.set(0, .011, -12);
-    set.add(landing);
-    const center = new Mesh(new CircleGeometry(4.54, 32), material(t.floor));
-    center.rotation.x = -Math.PI / 2;
-    center.position.set(0, .014, -12);
-    set.add(center);
-    sign(set, 0, 1.7, -24.8, FLOORS[index].label, 'RF', t.trim);
-    for (const x of [-6.8, 6.8]) {
-      box(set, 0x344c61, x, .54, -18.5, 2.18, 1.08, 2.15);
-      box(set, 0x758f9a, x, 1.1, -18.5, 2.27, .13, 2.23);
-      for (let i = 0; i < 8; i++) box(set, 0x182739, x, .2 + i * .106, -17.42, 1.76, .037, .035);
-      tube(set, 0x324e65, x, 1.7, -21, .11, 2.5, .11);
-      crystal(set, 0xff935e, x, 3, -21, .23, .31, .23, true);
-    }
-  } else {
-    box(set, t.panel, 0, 5.58, -4, 20, .24, 48);
-    box(set, t.wall, 0, 2.75, -27, 20, 5.5, .28);
-    for (let z = -23; z < 16; z += 5) {
-      for (const x of [-5, 5]) box(set, t.trim, x, 5.431, z, 1.5, .045, 2.8, true);
-      box(set, t.wall, 0, 5.16, z - 2.5, 20, .4, .42);
-    }
-    sign(set, 0, 4.02, -26.77, FLOORS[index].label, FLOORS[index].level, t.trim);
-    for (const x of [-5.9, 0, 5.9]) {
-      box(set, t.panel, x, 1.54, -26.7, 3.38, 3.08, .22);
-      box(set, t.wall, x, 1.52, -26.55, 3.03, 2.9, .12);
-      box(set, t.trim, x, 2.95, -26.43, 2.95, .08, .05, true);
-      box(set, t.panel, x, 1.48, -26.45, .045, 2.84, .04);
-    }
-    for (const side of [-1, 1]) {
-      for (const z of [9, 3, -5, -14, -22]) {
-        if (index === 0) {
-          plant(set, side * 8.1, z);
-          if (z <= -5) desk(set, side * 7.65, z - 1.5, t, true);
-        } else if (index === 1) {
-          desk(set, side * 7.15, z, t, false);
-          if (z < -10) desk(set, side * 4.75, z, t, false);
-        } else {
-          for (let r = 0; r < 2; r++) rack(set, side * (7.9 + r * .7), z + r * 1.1, z + r, t);
-        }
-      }
-    }
-  }
-  return set;
-}
-
-const WARM = 0xff7959;
-const STEEL = 0x30455a;
-const CORE = 0x8dfff0;
-
-function makePerson(target) {
-  const root = new Group();
-  const guard = target.kind === 'guard';
-  const armor = guard ? target.color ? 0x965b58 : 0x73475c : 0xe8bc58;
-  const neutral = guard ? STEEL : 0x617a91;
-  const head = guard ? 0x31455c : target.id % 2 ? 0xb17b62 : 0xe1a787;
-  for (const side of [-1, 1]) {
-    const leg = box(root, neutral, side * .22, .53, 0, .28, .94, .34);
-    leg.rotation.z = side * .065;
-    box(root, 0x263447, side * .24, .12, .10, .29, .23, .55);
-    const arm = box(root, guard ? armor : 0xe2dfd5, side * .52, 1.24, .03, .24, .64, .29);
-    arm.rotation.z = side * (guard ? .28 : .47);
-    crystal(root, guard ? neutral : head, side * .66, 1.01, .09, .24, .28, .25);
-  }
-  box(root, neutral, 0, .96, 0, .73, .27, .42);
-  const chest = crystal(root, armor, 0, 1.43, 0, 1.18, 1.04, .78);
-  chest.rotation.y = Math.PI * .08;
-  box(root, armor, 0, 1.48, .045, .68, .5, .41);
-  if (guard) {
-    for (const side of [-1, 1]) crystal(root, armor, side * .43, 1.55, .03, .51, .43, .56);
-    box(root, neutral, 0, 1.39, .264, .53, .27, .05);
-    box(root, WARM, 0, 1.39, .301, .35, .067, .055, true);
-    crystal(root, head, 0, 1.94, .08, .65, .64, .60);
-    box(root, head, 0, 1.98, .115, .49, .33, .45);
-    box(root, 0x192d40, 0, 2.01, .355, .47, .18, .07);
-    box(root, CORE, 0, 2.015, .399, .35, .062, .025, true);
-  } else {
-    crystal(root, head, 0, 1.95, .07, .63, .69, .61);
-    crystal(root, 0x444053, 0, 2.13, .015, .65, .37, .62);
-    box(root, 0xffedaa, 0, 1.38, .27, .49, .11, .02, true);
-    box(root, 0xf7fff9, 0, 1.39, .294, .085, .24, .035, true);
-    box(root, 0xf7fff9, 0, 1.39, .301, .23, .079, .032, true);
-  }
-  return root;
-}
-
-function buildDrone(parent) {
-  const frame = new Group();
-  parent.add(frame);
-  crystal(frame, 0x273b57, 0, .09, -.43, 3.8, 1.57, 1.7);
-  crystal(frame, 0x708da0, 0, .27, -.19, 2.66, 1.45, 1.66);
-  box(frame, 0x30465e, 0, .19, .55, 1.43, .42, .22);
-  for (const side of [-1, 1]) {
-    const wing = box(frame, 0x52728e, side * 1.72, -.02, -.3, 1.65, .25, 1.11);
-    wing.rotation.z = side * -.17;
-    tube(frame, STEEL, side * 2.57, -.12, -.29, .98, .43, .98);
-    tube(frame, 0x7af0df, side * 2.57, -.35, -.29, .77, .06, .77, true);
-    tube(frame, STEEL, side * 2.57, -.41, -.29, .65, .09, .65);
-  }
-  mesh(antenna, frame, STEEL, 0, .96, -.22, 1, 1, 1);
-  return frame;
-}
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { encounter, FLOORS, travelTime } from './rules.js';
+import { createActors } from './actors.js';
+import { createAtmosphere, createEffects } from './effects.js';
+import { createMaterials } from './materials.js';
+import { characterMotion, coverFor, entranceFor } from './motion.js';
+import { createQualityController, QUALITY } from './quality.js';
+import { buildSet, THEMES } from './sets.js';
+import hdri from './assets/studio.hdr?url';
 
 const project = new Vector3();
+const hitCenter = new Vector3();
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function createWorld(canvas) {
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
+  renderer.outputColorSpace = SRGBColorSpace;
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.shadowMap.type = PCFShadowMap;
+
   const scene = new Scene();
-  const camera = new PerspectiveCamera(47, 1, .08, 105);
-  const floors = FLOORS.map((_, index) => buildFloor(index));
+  const camera = new PerspectiveCamera(47, 1, .08, 125);
+  const kit = createMaterials(renderer);
   const actors = new Group();
-  scene.add(actors);
-  scene.add(new AmbientLight(0xc8e7ff, 1.15));
-  const sun = new DirectionalLight(0xffddbb, 2.04);
-  sun.position.set(-3, 8, 6);
-  scene.add(sun);
+  const actorKit = createActors(kit);
+  const atmosphere = createAtmosphere(kit);
+  const fx = createEffects(scene, kit, camera);
+  scene.add(actors, atmosphere.root);
+
+  const ground = new HemisphereLight(0xaabddb, 0x716575, 1.16);
+  const key = new DirectionalLight(0xffd2ab, 1.8);
+  key.castShadow = true;
+  key.shadow.camera.left = -8.2;
+  key.shadow.camera.right = 8.2;
+  key.shadow.camera.top = 8;
+  key.shadow.camera.bottom = -8;
+  key.shadow.camera.near = .32;
+  key.shadow.camera.far = 28;
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.bias = -.00012;
+  key.shadow.normalBias = .027;
+  key.shadow.radius = 3;
+  const practicals = [
+    new PointLight(0xffdab5, 41, 15, 2), new PointLight(0xa8dfe8, 32, 17, 2)
+  ];
+  scene.add(ground, key, key.target, ...practicals);
+
+  let disposed = false;
+  let environment;
+  new HDRLoader().load(hdri, (source) => {
+    if (disposed) {
+      source.dispose();
+      return;
+    }
+    const pmrem = new PMREMGenerator(renderer);
+    environment = pmrem.fromEquirectangular(source);
+    scene.environment = environment.texture;
+    source.dispose();
+    pmrem.dispose();
+  });
+
+  const floors = FLOORS.map((_, index) => buildSet(kit, index));
+  const shadows = kit.graphic(64, 64, (ctx) => {
+    const fade = ctx.createRadialGradient(32, 32, 3, 32, 32, 32);
+    fade.addColorStop(0, '#10101ed8');
+    fade.addColorStop(.51, '#14111f7a');
+    fade.addColorStop(1, '#11152500');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 64, 64);
+  }, { transparent: true, depthWrite: false });
+  const disc = kit.ownGeometry(new PlaneGeometry(2, 2));
+
   let shownFloor = -1;
   let shownTargets;
   let models = [];
   let drone;
+  let rigPool;
+  let backdrop;
+  let entryProps;
+  let entryKey;
+  let doors = [];
+  let width = 1;
+  let height = 1;
+  let post;
+  let quality;
+  const initial = renderer.extensions.has('EXT_color_buffer_float') ? 0 : 1;
+  const adaptation = createQualityController(initial);
 
-  function resize(width, height) {
+  function updateSize() {
+    const ratio = Math.min(devicePixelRatio, 1920 / width, 1080 / height) * quality.scale;
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(1, height);
     camera.fov = Math.max(47, 360 / Math.PI * Math.atan(.71 / camera.aspect));
     camera.updateProjectionMatrix();
+    if (post) {
+      post.composer.setPixelRatio(ratio);
+      post.composer.setSize(width, height);
+    }
   }
 
-  function cameraRail(mission) {
+  function dropPost() {
+    if (!post) return;
+    post.output.dispose();
+    post.bloom.dispose();
+    post.composer.dispose();
+    post = null;
+  }
+
+  function configure(next) {
+    quality = next;
+    canvas.dataset.quality = quality.name;
+    renderer.shadowMap.enabled = Boolean(quality.shadow);
+    renderer.shadowMap.type = quality.bloom ? PCFShadowMap : BasicShadowMap;
+    key.castShadow = Boolean(quality.shadow);
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+    key.shadow.mapSize.set(quality.shadow || 128, quality.shadow || 128);
+    key.shadow.needsUpdate = true;
+    if (quality.bloom && !post) {
+      const target = new WebGLRenderTarget(2, 2, { type: HalfFloatType, samples: 2 });
+      const composer = new EffectComposer(renderer, target);
+      const bloom = new UnrealBloomPass(new Vector2(2, 2), .22, .47, 1.16);
+      const output = new OutputPass();
+      composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(bloom);
+      composer.addPass(output);
+      post = { composer, bloom, output };
+    } else if (!quality.bloom) dropPost();
+    updateSize();
+  }
+
+  configure(QUALITY[initial]);
+
+  function resize(w, h) {
+    width = Math.max(1, w);
+    height = Math.max(1, h);
+    updateSize();
+  }
+
+  function shadow(x, z, sx, sz) {
+    const contact = new Mesh(disc, shadows);
+    contact.position.set(x, .014, z);
+    contact.rotation.x = -Math.PI / 2;
+    contact.scale.set(sx, sz, 1);
+    actors.add(contact);
+    return contact;
+  }
+
+  function cameraRail(mission, shake) {
     const t = mission.phase === 'travel' ? clamp((mission.clock - mission.phaseAt) / travelTime(mission)) : 1;
     const ease = t * t * (3 - 2 * t);
     const startZ = mission.wave ? 8.4 : 15.7;
     const endZ = mission.wave ? .4 : 8.4;
-    const drift = Math.sin(t * Math.PI) * (mission.wave ? -.48 : .60);
-    camera.position.set(drift, 2.36 + Math.sin(t * Math.PI * 3) * .035 * (1 - t), startZ + (endZ - startZ) * ease);
-    camera.lookAt(-drift * .42, 1.64, camera.position.z - 10);
+    const s = (mission.floor + mission.wave) % 2 ? -1 : 1;
+    const drift = Math.sin(t * Math.PI) * s * .76;
+    const step = Math.sin(t * Math.PI * 5) * Math.sin(t * Math.PI);
+    const y = 2.36 + step * .069;
+    const glance = s * Math.sin(t * Math.PI * 2) * Math.sin(t * Math.PI) * .83;
+    camera.position.set(drift + shake.x, y + shake.y, startZ + (endZ - startZ) * ease);
+    camera.lookAt(glance - drift * .42, 1.64 + shake.y * .2 + step * .025, camera.position.z - 10);
     camera.updateMatrixWorld();
+    const anchor = mission.wave ? -9.5 : -2.1;
+    const z = mission.phase === 'travel' ? camera.position.z - 10 : anchor;
+    key.position.set(-3.8, mission.floor === 3 ? 8.4 : 7.8, z + 5.8);
+    key.target.position.set(0, 1.12, z);
+    practicals[0].position.set(-3.7, mission.floor === 3 ? 4.4 : 4.93, z + 2.6);
+    practicals[1].position.set(4.25, mission.floor === 3 ? 3.2 : 4.82, z - 5.25);
+  }
+
+
+  function setEntryProps(mission) {
+    const token = mission.floor * 2 + mission.wave;
+    if (token === entryKey) return;
+    entryKey = token;
+    entryProps?.removeFromParent();
+    entryProps = new Group();
+    scene.add(entryProps);
+    doors = [];
+    const { bevel, box, material } = kit;
+    const bodies = encounter(mission.floor, mission.wave, mission.players.length, mission.difficulty);
+    for (const target of bodies) {
+      if (target.kind !== 'guard') continue;
+      const entrance = entranceFor(mission.floor, mission.wave, target.id);
+      const stop = coverFor(target, entrance);
+      if (stop) {
+        bevel(entryProps, material(mission.floor === 1 ? 0x61717a : 0x425763, 'metal'),
+          stop.x, stop.height * .47, stop.z, .89, stop.height * .94, .58).castShadow = true;
+        bevel(entryProps, material(0x9ba4a3, 'metal'), stop.x, stop.height - .038, stop.z, .93, .078, .63);
+        box(entryProps, material(0xe3a974), stop.x, stop.height * .54, stop.z + .301, .63, .032, .019);
+      }
+      if (entrance === 'door') {
+        const gateZ = target.z - 2.73;
+        const iron = material(0x597280, 'metal');
+        const silver = material(0x889999, 'metal');
+        box(entryProps, iron, target.x, 2.61, gateZ, 2.03, .21, .35);
+        for (const side of [-1, 1]) {
+          box(entryProps, iron, target.x + side * 1.02, 1.32, gateZ, .18, 2.62, .26);
+          const panel = bevel(entryProps, silver, target.x + side * .46, 1.29, gateZ, .90, 2.45, .16);
+          doors.push({ panel, side, x: target.x, delay: target.id * .009 });
+        }
+        box(entryProps, material(0x8defcd, 'light'), target.x, 2.55, gateZ + .18, 1.57, .035, .026);
+      }
+    }
+  }
+
+  function patrols(mission) {
+    return [-1, 1].map((side, index) => {
+      const target = {
+        id: index, kind: 'guard', color: index, x: side * 6.16, z: mission.wave ? -16 : -8.6,
+        victim: null, hitAt: -Infinity, downAt: null
+      };
+      return { target, ...actorKit.person(target), aim: 0, side };
+    });
   }
 
   function sync(mission) {
+    setEntryProps(mission);
     if (shownFloor !== mission.floor) {
-      floors[shownFloor]?.removeFromParent();
+      floors[shownFloor]?.set.removeFromParent();
       shownFloor = mission.floor;
-      const theme = THEMES[shownFloor];
-      scene.add(floors[shownFloor]);
-      scene.background = new Color(theme.sky);
-      scene.fog = new Fog(theme.sky, shownFloor === 3 ? 35 : 17, shownFloor === 3 ? 96 : 42);
+      const t = THEMES[shownFloor];
+      scene.add(floors[shownFloor].set);
+      scene.background = new Color(t.fog);
+      scene.fog = new Fog(t.fog, shownFloor === 3 ? 33 : 16, shownFloor === 3 ? 104 : 42);
+      scene.environmentIntensity = [.66, .70, .52, .55][shownFloor];
+      scene.environmentRotation.y = shownFloor * .83;
+      renderer.toneMappingExposure = t.exposure;
+      key.color.setHex(t.key);
+      key.intensity = [1.3, 1.15, .77, 1.68][shownFloor];
+      ground.color.setHex(t.sky);
+      ground.intensity = [.83, .82, .69, .76][shownFloor];
+      practicals[0].color.setHex(t.practical);
+      practicals[0].intensity = [53, 48, 52, 22][shownFloor];
+      practicals[1].color.setHex(t.accent);
+      practicals[1].intensity = [31, 40, 30, 23][shownFloor];
+      fx.reset();
     }
     if (shownTargets === mission.targets) return;
     shownTargets = mission.targets;
+    rigPool?.dispose();
+    rigPool = null;
+    kit.releaseBatch(actors);
     actors.clear();
+    backdrop = null;
     drone = null;
     if (mission.targets[0]?.kind === 'core') {
-      drone = buildDrone(actors);
-      drone.position.z = mission.targets[0].z;
-      shadow(actors, 0, mission.targets[0].z, 3, 1.22);
+      drone = actorKit.drone(actors);
+      drone.hull.position.z = mission.targets[0].z;
+      shadow(0, mission.targets[0].z, 3.76, 1.93);
     }
     models = mission.targets.map((target) => {
-      if (target.kind === 'core') {
-        const group = new Group();
-        actors.add(group);
-        tube(group, STEEL, 0, 0, -.13, .68, .34, .68).rotation.x = Math.PI / 2;
-        const gem = crystal(group, CORE, 0, 0, .11, .53, .53, .53, true);
-        return { target, group, gem };
-      }
-      const group = makePerson(target);
-      actors.add(group);
-      shadow(actors, target.x, target.z, .62, .42);
-      return { target, group };
+      if (target.kind === 'core') return { target, ...actorKit.core(actors) };
+      const person = actorKit.person(target);
+      const cover = target.kind === 'guard' ? coverFor(target, entranceFor(mission.floor, mission.wave, target.id)) : null;
+      return { target, ...person, cover, contact: shadow(target.x, target.z, .82, .65), aim: 0 };
     });
+    if (!mission.targets.length) backdrop = patrols(mission);
+    const people = backdrop ?? models.filter(({ target }) => target.kind !== 'core');
+    if (people.length) rigPool = actorKit.pool(actors, people);
   }
 
   function point(x, y, z) {
@@ -346,64 +277,116 @@ export function createWorld(canvas) {
   function region(target, x, y, z, width, height, part) {
     const center = point(x, y, z);
     return {
-      ...center, target, part, weak: part === 'weak',
+      ...center, target, part, z, weak: part === 'weak',
       rx: Math.abs(point(x + width, y, z).x - center.x),
       ry: Math.abs(point(x, y + height, z).y - center.y)
     };
   }
 
-  function frame(mission) {
-    sync(mission);
-    cameraRail(mission);
-    const regions = [];
-    const bob = Math.sin(mission.clock * 2.15) * .21;
-    if (drone) drone.position.y = 2.23 + bob;
-    for (const { target, group, gem } of models) {
-      const { x, z, kind } = target;
-      const sinceHit = mission.clock - target.hitAt;
-      const hurt = Math.max(0, 1 - sinceHit / .27);
-      const exit = target.downAt === null ? 0 : clamp((mission.clock - target.downAt) / .42);
-      group.visible = exit < 1 || kind === 'core';
-      group.scale.setScalar(kind === 'core' ? 1 : 1 - exit * .72);
-      const sway = Math.sin(mission.clock * 2.3 + target.id * 1.86) * .21 - hurt * .12;
-      const charging = target.victim !== null;
-      if (kind === 'core') {
-        const y = target.y + bob;
-        group.position.set(x, y, z + .60);
-        gem.rotation.set(mission.clock, mission.clock * 2.2, 0);
-        gem.material = material(target.hp ? charging ? WARM : CORE : 0x223348, true);
-        if (target.hp) regions.push(region(target, x, y, z + .8, .34, .33, 'weak'));
-      } else {
-        group.position.set(x + sway, -exit * .2, z - hurt * .16);
-        group.rotation.z = hurt * .18 + exit * (target.id % 2 ? .9 : -.9);
-        if (kind === 'civilian' && exit) {
-          group.position.x += exit * (x < 0 ? -1.3 : 1.3);
-          group.position.z -= exit * 1.9;
-          group.rotation.z *= .2;
-        }
-        if (target.hp) {
-          if (kind === 'guard') regions.push(region(target, x + sway, 2.02, z + .33, .34, .32, 'weak'));
-          const extent = kind === 'civilian' ? .61 : .69;
-          regions.push(region(target, x + sway, 1.11, z + .27, extent, 1.01, 'body'));
-        }
-      }
+
+  function bodyRegions(model, regions) {
+    const { target, group, head, headCenter, torso, bodyCenter, cover, limbs } = model;
+    if (!target.hp || !group.visible || group.position.y < -.45) return;
+    function limbRegion(bone, x, y, z, w, h, part = 'body') {
+      hitCenter.set(x, y, z).applyMatrix4(bone.matrixWorld);
+      if (cover && hitCenter.y < cover.height + h * .25 && hitCenter.z < cover.z) return;
+      regions.push(region(target, hitCenter.x, hitCenter.y, hitCenter.z, w, h, part));
     }
-    regions.sort((a, b) => b.target.z - a.target.z || Number(b.weak) - Number(a.weak));
-    return regions;
+    if (target.kind === 'civilian') {
+      limbRegion(torso, 0, 1.40, .279, .61, .75, 'rescue');
+      limbRegion(head, 0, 1.97, .30, .28, .30);
+      limbRegion(torso, 0, 1.30, .269, .47, .45);
+      for (const { knee } of limbs) limbRegion(knee, 0, -.22, .14, .16, .28);
+      return;
+    }
+    limbRegion(head, headCenter.x, headCenter.y, headCenter.z, .31, .28, 'weak');
+    limbRegion(torso, bodyCenter.x, bodyCenter.y, bodyCenter.z, .48, .45);
+    for (const { elbow, knee } of limbs) {
+      limbRegion(elbow, 0, -.17, .22, .167, .25);
+      limbRegion(knee, 0, -.23, .16, .162, .27);
+    }
   }
 
-  function draw() { renderer.render(scene, camera); }
+  function animatePatrols(mission, age, dt) {
+    if (!backdrop) return;
+    const p = clamp(age / travelTime(mission));
+    for (const person of backdrop) {
+      const { target, side } = person;
+      const clip = characterMotion(target, mission.floor, mission.wave, mission.clock, 2.10 + age);
+      clip.moveX = target.x + side * p * 3.2;
+      clip.moveZ = target.z - p * 2.5;
+      clip.turn = side * 1.1 + Math.sin(age * 1.8) * .29;
+      clip.stride = .53;
+      clip.waveHand = .46 * Math.sin(age * Math.PI / travelTime(mission)) ** 4;
+      clip.visible = p < .94;
+      actorKit.posed(person, clip, dt);
+    }
+  }
+
+  function frame(mission, dt = 0) {
+    sync(mission);
+    cameraRail(mission, fx.frame(dt));
+    atmosphere.frame(mission.floor, mission.clock, quality);
+    const regions = [];
+    const age = mission.clock - mission.phaseAt;
+    const doorProgress = mission.phase === 'travel' ? 0 : Math.min(1, age * 4.8);
+    for (const { panel, side, x, delay } of doors) {
+      panel.position.x = x + side * (.46 + Math.max(0, doorProgress - delay) * .97);
+    }
+    animatePatrols(mission, age, dt);
+    const bob = Math.sin(mission.clock * 2.15) * .21;
+    const droneDrift = drone ? Math.sin(mission.clock * 1.68) * .29 : 0;
+    const droneDescent = drone && mission.phase === 'clear' ? Math.min(2.5, age * 2.8) : 0;
+    if (drone) {
+      drone.hull.position.x = droneDrift;
+      drone.hull.position.y = 2.23 + bob - droneDescent;
+      drone.hull.rotation.z = Math.sin(mission.clock * 2.15 + 1.4) * .037;
+      drone.engines.forEach((rotor, i) => { rotor.rotation.y = mission.clock * (i ? 27 : -27); });
+    }
+    for (const model of models) {
+      const { target, group, contact } = model;
+      const { x, z, kind } = target;
+      if (kind === 'core') {
+        const y = target.y + bob - droneDescent;
+        group.position.set(x + droneDrift, y, z + .80);
+        actorKit.coreState(model, target, mission.clock);
+        if (target.hp) regions.push(region(target, x + droneDrift, y, z + .93, .36, .34, 'weak'));
+        continue;
+      }
+      const evacuating = mission.phase === 'clear' && kind === 'civilian';
+      const clip = characterMotion(target, mission.floor, mission.wave, mission.clock,
+        mission.phase === 'clear' && !evacuating ? 2 + age : age, evacuating);
+      actorKit.posed(model, clip, dt);
+      contact.visible = group.visible;
+      contact.position.x = group.position.x;
+      contact.position.z = group.position.z;
+      contact.scale.set(.82 * clip.scale, .65 * clip.scale, 1);
+      if (mission.phase === 'fight') bodyRegions(model, regions);
+    }
+    rigPool?.frame();
+    return regions.sort((a, b) => a.target === b.target ? Number(b.weak) - Number(a.weak) : b.z - a.z);
+  }
+
+  function draw(frameMs) {
+    if (post) post.composer.render();
+    else renderer.render(scene, camera);
+    const next = adaptation.sample(frameMs);
+    if (next) configure(next);
+  }
 
   function dispose() {
-    for (const floor of floors) floor.traverse((object) => {
-      if (!object.userData.sign) return;
-      object.geometry.dispose();
-      object.material.map.dispose();
-      object.material.dispose();
-    });
+    disposed = true;
+    dropPost();
+    rigPool?.dispose();
+    for (const floor of floors) floor.sky?.dispose();
+    fx.dispose();
+    atmosphere.dispose();
+    kit.dispose();
+    key.shadow.dispose();
+    environment?.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   }
 
-  return { resize, frame, draw, dispose };
+  return { resize, frame, draw, shot: fx.shot, incoming: fx.incoming, dispose };
 }
