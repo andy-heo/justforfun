@@ -1,24 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" role="img" aria-label="노을 우체국을 달리는 스파크 카트">
   <defs>
-    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#1a3550"/><stop offset="1" stop-color="#6bc0af"/></linearGradient>
-    <linearGradient id="road" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#3b4c63"/><stop offset="1" stop-color="#131e36"/></linearGradient>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#262749"/><stop offset=".54" stop-color="#a6597c"/><stop offset="1" stop-color="#ffd091"/></linearGradient>
+    <linearGradient id="mesa" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#c17c7f"/><stop offset="1" stop-color="#643c59"/></linearGradient>
+    <linearGradient id="track" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#995c66"/><stop offset=".56" stop-color="#4f4054"/><stop offset="1" stop-color="#211c31"/></linearGradient>
+    <linearGradient id="yellow" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff7b8"/><stop offset=".36" stop-color="#ffd161"/><stop offset=".66" stop-color="#d98135"/><stop offset="1" stop-color="#713653"/></linearGradient>
+    <linearGradient id="metal" x2="1" y2="1"><stop stop-color="#bfcad6"/><stop offset=".55" stop-color="#4d5165"/><stop offset="1" stop-color="#231d34"/></linearGradient>
+    <linearGradient id="rubber" x2="1" y2="1"><stop stop-color="#585468"/><stop offset=".48" stop-color="#252233"/><stop offset="1" stop-color="#080713"/></linearGradient>
+    <radialGradient id="sun"><stop stop-color="#ffefac"/><stop offset=".43" stop-color="#ffd07e"/><stop offset="1" stop-color="#ffc98a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="visor" x2=".65" y2="1"><stop stop-color="#aefdf5"/><stop offset=".42" stop-color="#447981"/><stop offset="1" stop-color="#192139"/></linearGradient>
+    <pattern id="grains" width="24" height="17" patternUnits="userSpaceOnUse"><path d="M1 8h3m4 7h2m8-10h3M10 2h2" stroke="#ffeac1" stroke-opacity=".23"/></pattern>
+    <g id="wheel"><ellipse rx="53" ry="63" fill="#0e0f1d"/><ellipse cx="-9" rx="49" ry="62" fill="url(#rubber)" stroke="#211a2d" stroke-width="4"/><path d="m-44-32 19 11m-24 1 19 9m-22 8 19 4m-21 10 20 2m-18 13 18-3" stroke="#191827" stroke-width="4"/><ellipse cx="10" rx="26" ry="37" fill="url(#metal)" stroke="#9b8491" stroke-width="3"/><path d="M10-27v54m-17-42 34 30M-7 15l34-30" stroke="#242135" stroke-width="5"/><ellipse cx="10" rx="9" ry="12" fill="#dcb0a0"/></g>
+    <g id="box"><path d="M0-35 30-7 0 32-30-7Z" fill="#60dbe4" fill-opacity=".77" stroke="#c7fff1" stroke-width="3"/><path d="m0-35 13 29L0 32-13-6Z" fill="#bcfff0" fill-opacity=".4"/><path d="M-30-7H30" stroke="#f9e39c" stroke-width="2"/><path d="M-6-11c0-11 21-10 12 1L0-3v6m0 4v4" fill="none" stroke="#fff1bb" stroke-width="3" stroke-linecap="round"/></g>
   </defs>
   <path fill="url(#sky)" d="M0 0h960v480H0z"/>
-  <circle fill="#ffcf86" cx="715" cy="105" r="48"/>
-  <path fill="#305d67" d="M0 219 142 110l95 83 109-58 107 66 111-79 135 74 112-26 149-77v387H0z"/>
-  <path fill="#377a71" d="M0 232 227 175l168 82 239-56 326 39v240H0Z"/>
-  <path fill="#25615f" d="M0 306 246 233l150 39 232-45 332 88v165H0z"/>
-  <path fill="url(#road)" stroke="#d9d8bd" stroke-width="7" d="M103 480c166-179 574-182 564-229-4-20-76-28-179-39 228-9 305 13 286 59-26 65-267 80-326 209Z"/>
-  <path fill="none" stroke="#f7dca0" stroke-width="4" stroke-dasharray="27 31" d="M285 480c116-139 411-163 437-219 10-22-55-38-152-46"/>
-  <path fill="#2d4556" d="M113 359h14l-7-57zm-37 17h16l-8-73zm698-33h13l-6-51zm59-14h12l-6-56z"/>
-  <path fill="#111b2c" opacity=".73" d="m369 414 235-6-73 34-201-2z"/>
-  <g stroke="#172336" stroke-width="5" stroke-linejoin="round">
-    <path fill="#142039" d="m351 381 35 1 7 53-39-2-10-18zm184-10 39-4 10 49-41 11-8-21z"/>
-    <path fill="#21b89d" d="m345 384 50-31 37-50 107-12 52 30 10 61-52 33-155 13-51-14z"/>
-    <path fill="#476c81" d="m400 353 36-46 102-12 35 24-54 24z"/>
-    <path fill="#173348" d="m520 343 55-21 13 31-43 22z"/>
-    <path fill="#0c857c" d="m345 384 58 10 146-19 49-25 3 32-52 33-155 13-51-14z"/>
-    <path fill="#a4ffe5" d="m362 379 38-5 11 11-40 8zm121-18 54-7 13 12-54 8z"/>
+  <circle cx="730" cy="134" r="141" fill="url(#sun)"/>
+  <circle cx="730" cy="134" r="49" fill="#ffdd9c"/>
+  <path d="m0 111 186 15 63-8 193 23-220 1L90 132 0 143m636 49 113-14 115 7 96-8v17l-161 12zM493 58l156 14 65-12 246 27-243-5-68 8Z" fill="#ffbcad" opacity=".33"/>
+  <path d="M0 215 76 186l48-7 40-32 66 3 48 51 57 20 75-35 45 7 25 21 54-26 63 1 39 41 64-14 20 10 80-47 74 3 58 27 48-11v284H0Z" fill="url(#mesa)"/>
+  <path d="m0 215 86-24 57-3 35-28 50 1 41 44-102-16-22 21-65 6-80 19m720-17 90-38 77 7 57 29 16-8v19l-92-16-23-13-64 5z" fill="#ecc098" opacity=".34"/>
+  <path d="M0 276c164-47 268 2 387-22s309-32 573 9v217H0Z" fill="#a26c69"/>
+  <path d="M960 250C585 194 346 234 339 278c-5 27 84 39 110 57C490 363 239 397 0 410v70h960z" fill="url(#track)"/>
+  <path d="M960 263C629 213 371 241 371 273c0 23 67 28 109 50 78 42-170 89-480 116" fill="none" stroke="#f9cb92" stroke-width="6"/>
+  <path d="M960 287C739 255 462 243 439 268c-11 11 57 29 113 48C689 374 340 463 97 474" fill="none" stroke="#f1dab5" stroke-opacity=".62" stroke-width="3" stroke-dasharray="26 18"/>
+  <path d="M960 250C585 194 346 234 339 278c-5 27 84 39 110 57C490 363 239 397 0 410v70h960z" fill="url(#grains)" opacity=".47"/>
+  <g transform="translate(773 237) scale(.61)"><use href="#box"/><use href="#box" transform="translate(92 14) scale(.81)"/></g>
+  <path d="M949 364 651 419 960 389m-960-57 380-43-89 21-291 32m960-12-153 31 153-16M0 462l262-22" fill="#ffe2a2" opacity=".41"/>
+  <g transform="translate(634 342) rotate(-13) scale(.95)">
+    <ellipse cx="-14" cy="58" rx="217" ry="34" fill="#1c1427" opacity=".48"/>
+    <use href="#wheel" transform="translate(-145 13) scale(.94)"/><use href="#wheel" transform="translate(116 -18) scale(.82)"/>
+    <path d="M-142 17v-25l44-44 153-7 90 30 30 39-7 31-102 21-168-12z" fill="url(#metal)" stroke="#231a2b" stroke-width="5"/>
+    <path d="m-134-7 29-37 84-15 34-16 80 8 48 35 5 39-56 26-175 5z" fill="url(#yellow)" stroke="#f8af72" stroke-width="3"/>
+    <path d="m8-63 79 8 44 26-125 9-58-15z" fill="#ffdf90" opacity=".7"/>
+    <path d="m-125-7 74 14 109-11 84-21-2 19-75 29-130 2z" fill="#9b463f" opacity=".8"/>
+    <path d="m-63 15 83-10 21 15-98 12z" fill="#31263a" stroke="#ffe39f" stroke-width="2"/>
+    <text x="-36" y="26" fill="#fff2c7" font-size="18" font-weight="900" font-family="sans-serif">07</text>
+    <path d="m64 19 68-23 2 11-63 24z" fill="#ffa869" stroke="#ffe3a5" stroke-width="3"/>
+    <path d="M-84-32c-18-2-19-19-10-27l27-20 59 8 23 40-36 15z" fill="url(#metal)"/>
+    <path d="M-91-80c0-26 21-43 51-42 28 2 48 15 48 35 0 23-18 38-47 40-28 2-52-11-52-33z" fill="url(#yellow)" stroke="#ffd39e" stroke-width="2"/>
+    <path d="M-61-98c21-9 53-8 69 4l-3 19c-20 12-49 11-69-1z" fill="url(#visor)" stroke="#45304e" stroke-width="4"/>
+    <path d="m-55-96 43 3 11 6-52 2z" fill="#baffef" opacity=".6"/>
+    <use href="#wheel" transform="translate(-123 44) scale(.78)"/><use href="#wheel" transform="translate(132 30) scale(.91)"/>
+    <path d="m-136 14-52 12-36 17 53-4-54 18 94-19z" fill="#78f2d9" opacity=".86"/>
+    <path d="m-137 25-65 24 68-16z" fill="#e0ffbd"/>
   </g>
-  <path stroke="#a2ffde" stroke-width="3" opacity=".6" d="M638 373h76m-55 15h94m-154 43h85M198 360h65"/>
+  <g fill="#ffcf8b"><path d="m432 378-45 3 26-6zm-26 20-42 9 16-8zm419 1 54-11-35 15zm-412 13-29 11 13-11z"/></g>
+  <path d="M0 0h517l-42 25H0Z" fill="#17142a" opacity=".8"/>
+  <text x="55" y="61" fill="#ffbc92" font-size="19" font-weight="800" letter-spacing="5" font-family="sans-serif">QUEST ARCADE</text>
+  <g font-family="sans-serif" font-weight="950" stroke-linejoin="round">
+    <text x="52" y="145" font-size="79" fill="#251833" stroke="#251833" stroke-width="11">SPARK</text>
+    <text x="48" y="139" font-size="79" fill="#fff1b5" letter-spacing="-2">SPARK</text>
+    <text x="53" y="211" font-size="71" fill="#281831" stroke="#291932" stroke-width="9">KART</text>
+    <text x="49" y="205" font-size="71" fill="#fff0ba" letter-spacing="2">KART</text>
+  </g>
 </svg>

@@ -1,0 +1,157 @@
+import { ACESFilmicToneMapping, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, WebGLRenderer } from 'three';
+import { clamp, wrapAngle } from './car.js';
+import { createEffects } from './effects.js';
+import { createKartModel, createWheelSet, kartMaterials } from './kart.js';
+import { createWorld } from './world.js';
+
+const tiers = [
+  { scale: .55, shadow: 0 }, { scale: .66, shadow: 0 }, { scale: .8, shadow: 512 }, { scale: 1, shadow: 1024 }
+];
+
+export function createRenderer(stage, canvas, track, key, race) {
+  const split = race.racers.filter(racer => racer.player).length >= 3;
+  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.17;
+  renderer.outputColorSpace = SRGBColorSpace;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.info.autoReset = false;
+  renderer.autoClear = false;
+  const world = createWorld(renderer, track, key, race.tiles);
+  const fx = createEffects(world.scene, world, key === 'frost');
+  const mats = kartMaterials();
+  const poseWheels = createWheelSet(world.scene,race.racers.length,mats);
+  for (const racer of race.racers) {
+    racer.look = createKartModel(racer.color,racer.number,mats,world.halo);
+    racer.camera = new PerspectiveCamera(58,1,.25,780);
+    racer.view = racer.car.heading;
+    racer.cameraY = 0;
+    racer.shakeUntil = -Infinity;
+    world.scene.add(racer.look.root);
+  }
+
+  let quality = split ? 2 : 3;
+  const originalMaterials = new Map();
+  function simplifyMaterials() {
+    world.scene.traverse(mesh => {
+      const original = mesh.material;
+      if (!original?.isMeshStandardMaterial || originalMaterials.has(mesh)) return;
+      const { color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite } = original;
+      mesh.material = new MeshLambertMaterial({ color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite });
+      originalMaterials.set(mesh,original);
+    });
+  }
+  const updateTier = () => {
+    const setting = tiers[quality];
+    renderer.setPixelRatio(setting.scale);
+    renderer.setSize(Math.max(1,stage.clientWidth),Math.max(1,stage.clientHeight),false);
+    renderer.shadowMap.enabled = Boolean(setting.shadow);
+    if (setting.shadow && world.sun.shadow.mapSize.x !== setting.shadow) {
+      world.sun.shadow.map?.dispose();
+      world.sun.shadow.map = null;
+      world.sun.shadow.mapSize.setScalar(setting.shadow);
+    }
+    if (quality < 2 && !originalMaterials.size) simplifyMaterials();
+    canvas.dataset.quality = String(quality);
+  };
+  const layout = new ResizeObserver(updateTier);
+  layout.observe(stage);
+  updateTier();
+
+  function pose(racer, dt) {
+    const { car, look, camera } = racer;
+    const spin = car.hit ? Math.sin(car.hit / .62 * Math.PI) * 1.2 : 0;
+    look.root.position.set(car.x,car.y + Math.sin(race.elapsed*19+racer.number)*Math.min(.038,Math.abs(car.speed)*.002),car.z);
+    look.root.rotation.y = car.heading + spin;
+    look.body.rotation.z = car.steer * (car.drifting ? .16 : .08) + spin * .17;
+    look.body.rotation.x = car.boost ? -.045 : car.air * .12;
+    look.guard.visible = car.guard > 0;
+    look.jet.visible = car.boost > 0;
+    look.glow.visible = look.jet.visible && quality > 1;
+    look.jet.scale.z = .6 + Math.sin(race.elapsed*31)*.24;
+    for (const pivot of look.pivots) pivot.rotation.y = -car.steer * .47;
+    for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .48;
+
+    racer.view += wrapAngle(car.heading - racer.view) * (1 - Math.exp(-7 * dt));
+    racer.cameraY += (car.y - racer.cameraY) * (1 - Math.exp(-5 * dt));
+    const shake = race.elapsed < racer.shakeUntil ? Math.sin(race.elapsed * 71) * .13 : 0;
+    const backing = car.boost ? 7.4 : 6.7;
+    camera.position.set(car.x - Math.sin(racer.view) * backing + shake,3.18 + racer.cameraY + shake * .3,
+      car.z - Math.cos(racer.view) * backing);
+    camera.lookAt(car.x + Math.sin(racer.view) * 5.2,1.18 + racer.cameraY,car.z + Math.cos(racer.view) * 5.2);
+    camera.fov = 56 + clamp(car.speed,0,44) * .21 + (car.boost ? 4 : 0);
+  }
+
+  const samples = [];
+  let sharedLast = true, renderCount = 0;
+  function draw(views,time,dt,frame) {
+    for (const racer of race.racers) pose(racer,dt);
+    poseWheels(race.racers);
+    world.animate(time,quality - 1);
+    fx.draw(race,dt,quality - 1,time);
+
+    const shared = race.phase !== 'race' || race.elapsed < .72;
+    const focused = race.phase === 'podium' ? race.ordered[0] : views[0];
+    if (!focused) return;
+    if (shared !== sharedLast) {
+      samples.length = 0;
+      sharedLast = shared;
+    }
+    if (tiers[quality].shadow && renderCount++ % 2 === 0) {
+      world.followSun(focused.car.x,focused.car.z);
+      renderer.shadowMap.needsUpdate = true;
+    }
+    const w0 = stage.clientWidth, h0 = stage.clientHeight;
+    renderer.info.reset();
+    renderer.setScissorTest(false);
+    renderer.clear();
+    renderer.setScissorTest(true);
+    for (const racer of shared ? [focused] : views) {
+      const [x,y,w,h] = shared ? [0,0,1,1] : racer.box;
+      const rect = [Math.round(x*w0),Math.round((1-y-h)*h0),Math.round(w*w0),Math.round(h*h0)];
+      renderer.setViewport(...rect);
+      renderer.setScissor(...rect);
+      racer.camera.aspect = rect[2] / Math.max(1,rect[3]);
+      racer.camera.updateProjectionMatrix();
+      renderer.render(world.scene,racer.camera);
+    }
+
+    if (!shared && document.visibilityState === 'visible' && frame > 0) samples.push(frame);
+    if (samples.length >= (quality ? 36 : 72)) {
+      samples.sort((a,b) => a-b);
+      const median = samples[Math.floor(samples.length * .5)], p95 = samples[Math.floor(samples.length * .95)];
+      canvas.dataset.frameMedianMs = median.toFixed(1);
+      canvas.dataset.frameP95Ms = p95.toFixed(1);
+      canvas.dataset.measuredTier = String(quality);
+      canvas.dataset.calls = String(renderer.info.render.calls);
+      if (quality > 0 && (median > 19 || p95 > 29)) {
+        quality--;
+        updateTier();
+      }
+      samples.length = 0;
+    }
+  }
+
+  function dispose() {
+    renderer.setAnimationLoop(null);
+    layout.disconnect();
+    fx.dispose();
+    const resources = new Set([world.sky.map]);
+    function cleanupMaterial(material) {
+      for (const value of Object.values(material)) if (value?.isTexture) resources.add(value);
+      resources.add(material);
+    }
+    for (const mat of Object.values(mats)) cleanupMaterial(mat);
+    for (const mat of originalMaterials.values()) cleanupMaterial(mat);
+    world.scene.traverse(({ geometry, material }) => {
+      if (geometry) resources.add(geometry);
+      if (material) cleanupMaterial(material);
+    });
+    resources.forEach(resource => resource.dispose());
+    world.environment.dispose();
+    world.sun.shadow.dispose();
+    renderer.dispose();
+  }
+  return { run: loop => renderer.setAnimationLoop(loop), draw, burst: fx.burst, dispose };
+}

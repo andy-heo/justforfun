@@ -5,19 +5,13 @@ export const ROAD_HALF = 7;
 export const WALL_OFFSET = 13;
 export const SPACING = 2;
 
-export const CIRCUIT = [
-  [0, 0], [90, 0], [175, 5], [228, 40], [232, 100], [190, 140], [130, 128], [84, 150],
-  [72, 205], [100, 255], [70, 305], [5, 318], [-55, 285], [-70, 225], [-40, 170],
-  [-48, 115], [-105, 90], [-135, 40], [-100, -5], [-45, -2]
-];
-
 function spline(p0, p1, p2, p3, t) {
   const t2 = t * t;
   const t3 = t2 * t;
   return .5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
 }
 
-export function createTrack(points = CIRCUIT) {
+export function createTrack(points) {
   // 1) 곡선을 촘촘히 찍는다.
   const fine = [];
   const count = points.length;
@@ -94,47 +88,3 @@ export function createTrack(points = CIRCUIT) {
 }
 
 // 바퀴 수와 랩 타임. 출발선(0번 점)을 앞으로 지날 때마다 한 바퀴다.
-// 뒤로 가면 진행도가 줄어들 뿐이라, 출발선 앞뒤로 왔다 갔다 해서는 바퀴가 올라가지 않는다.
-export class LapTimer {
-  laps = 0;
-  last = null;
-  best = null;
-  #size;
-  #index;
-  #progress;
-  #started = null;
-
-  constructor(size, startIndex) {
-    this.#size = size;
-    this.#index = startIndex;
-    this.#progress = startIndex > size / 2 ? startIndex - size : startIndex;
-  }
-
-  get running() {
-    return this.#started !== null;
-  }
-
-  elapsed(now) {
-    return this.#started === null ? 0 : now - this.#started;
-  }
-
-  // 방금 한 바퀴를 마쳤으면 그 기록을, 아니면 null을 돌려준다. 시간 단위는 now와 같다.
-  update(index, now) {
-    let delta = index - this.#index;
-    if (delta > this.#size / 2) delta -= this.#size;
-    if (delta < -this.#size / 2) delta += this.#size;
-    this.#index = index;
-    this.#progress += delta;
-    if (this.#started === null) {
-      if (this.#progress >= 0) this.#started = now;
-      return null;
-    }
-    if (this.#progress < this.#size) return null;
-    this.#progress -= this.#size;
-    this.last = now - this.#started;
-    this.best = this.best === null ? this.last : Math.min(this.best, this.last);
-    this.#started = now;
-    this.laps++;
-    return this.last;
-  }
-}
