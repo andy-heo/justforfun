@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, CylinderGeometry,
-  Float32BufferAttribute, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial,
+  Float32BufferAttribute, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, NoColorSpace,
   MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TubeGeometry, Vector2, Vector3
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -11,21 +11,30 @@ function shell(sections, offset = 0) {
   const positions = [];
   const uv = [];
   const indices = [];
-  for (const [z, w, low, high] of sections) {
-    positions.push(offset - w, low, z, offset - w, (low + high) / 2, z,
-      offset - w * .69, high, z, offset + w * .69, high, z,
-      offset + w, (low + high) / 2, z, offset + w, low, z);
-    for (let i = 0; i < 6; i++) uv.push(i / 5, (z + 2.6) / 5.2);
-  }
-  const last = (sections.length - 1) * 6;
-  for (let start = 0; start < last; start += 6) {
-    for (let i = 0; i < 6; i++) {
-      const a = start + i;
-      const b = start + (i + 1) % 6;
-      indices.push(a, a + 6, b, b, a + 6, b + 6);
+  const profile = [[-.73, 0], [-.94, .10], [-1, .34], [-.94, .64], [-.70, .89], [-.34, .985],
+    [.34, .985], [.70, .89], [.94, .64], [1, .34], [.94, .10], [.73, 0]];
+  const curve = new CatmullRomCurve3(sections.map(([z, w, , high]) => new Vector3(z, w, high)), false, 'catmullrom', .37);
+  const resolution = (sections.length - 1) * 3;
+  for (let section = 0; section <= resolution; section++) {
+    const { x: z, y: w, z: high } = curve.getPoint(section / resolution);
+    const a = Math.floor(section / 3);
+    const low = sections[a][2] + (sections[Math.min(a + 1, sections.length - 1)][2] - sections[a][2]) * (section % 3 / 3);
+    for (let i = 0; i < profile.length; i++) {
+      const [width, height] = profile[i];
+      positions.push(offset + w * width, low + (high - low) * height, z);
+      uv.push(i / (profile.length - 1), (z + 2.6) / 5.2);
     }
   }
-  for (let i = 1; i < 5; i++) indices.push(0, i, i + 1, last, last + i + 1, last + i);
+  const row = profile.length;
+  const last = resolution * row;
+  for (let start = 0; start < last; start += row) {
+    for (let i = 0; i < row; i++) {
+      const a = start + i;
+      const b = start + (i + 1) % row;
+      indices.push(a, a + row, b, b, a + row, b + row);
+    }
+  }
+  for (let i = 1; i < row - 1; i++) indices.push(0, i, i + 1, last, last + i + 1, last + i);
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
@@ -126,7 +135,18 @@ export function createCarMaterials() {
     brush.fillStyle = shade;
     brush.fillRect(0, 0, 2, 2);
   });
+  const paintRoughness = texture([64, 128], (brush) => {
+    const random = seededRandom(37);
+    brush.fillStyle = '#e0e0e0';
+    brush.fillRect(0, 0, 64, 128);
+    for (let i = 0; i < 700; i++) {
+      brush.fillStyle = i % 3 ? '#d0d0d0' : '#f1f1f1';
+      brush.fillRect(random() * 64, random() * 128, .85, 1);
+    }
+  });
+  paintRoughness.colorSpace = NoColorSpace;
   return {
+    paintRoughness,
     carbon: new MeshStandardMaterial({ color: '#353a43', map: carbonMap, roughness: .45, metalness: .28 }),
     rubber: new MeshStandardMaterial({ color: '#24272c', map: rubberMap, roughness: .72 }),
     sidewall: new MeshStandardMaterial({ map: sidewall, roughness: .67 }),
@@ -162,7 +182,8 @@ export function createCarModel(team, number, finish) {
   const near = new Group();
   const far = new Group();
   const body = new Group();
-  const paint = new MeshPhysicalMaterial({ color: team.color, roughness: .27, metalness: .37, clearcoat: .86, clearcoatRoughness: .19 });
+  const paint = new MeshPhysicalMaterial({ color: team.color, roughness: .29, roughnessMap: finish.paintRoughness,
+    metalness: .37, clearcoat: .86, clearcoatRoughness: .19 });
   const accent = new MeshStandardMaterial({ color: team.accent, roughness: .33, metalness: .27 });
   const { carbon, rubber, metal, sidewall } = finish;
   const painted = [shell([
@@ -209,7 +230,15 @@ export function createCarModel(team, number, finish) {
     piece.castShadow = true;
     body.add(piece);
   }
-  body.add(new Mesh(ellipsoid(0,.963,-.54,.165,.171,.165), accent), liveryPlate(team, number));
+  const rearMark = liveryPlate(team, number);
+  body.add(new Mesh(ellipsoid(0,.963,-.54,.165,.171,.165), accent), rearMark);
+  const sidePlate = new PlaneGeometry(.84, .14);
+  for (const side of [-1, 1]) {
+    const sideMark = new Mesh(sidePlate, rearMark.material);
+    sideMark.rotation.set(-.28, side * Math.PI / 2, 0, 'YXZ');
+    sideMark.position.set(side * .958, .515, -.43);
+    body.add(sideMark);
+  }
   const visor = new Mesh(ellipsoid(0,.982,-.431,.157,.052,.060),
     new MeshStandardMaterial({ color: '#263648', metalness: .65, roughness: .16 }));
   body.add(visor);

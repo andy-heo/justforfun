@@ -23,7 +23,10 @@ export function createTrack(points = CIRCUITS[0].points) {
     const [a, b, c, d] = [-1, 0, 1, 2].map((offset) => points[(i + offset + count) % count]);
     for (let step = 0; step < 40; step++) {
       const t = step / 40;
-      fine.push([spline(a[0], b[0], c[0], d[0], t), spline(a[1], b[1], c[1], d[1], t)]);
+      fine.push([
+        spline(a[0], b[0], c[0], d[0], t), spline(a[1], b[1], c[1], d[1], t),
+        spline(a[2] ?? 0, b[2] ?? 0, c[2] ?? 0, d[2] ?? 0, t)
+      ]);
     }
   }
   // 2) 길이를 따라 같은 간격으로 다시 찍는다.
@@ -36,6 +39,9 @@ export function createTrack(points = CIRCUITS[0].points) {
   const size = Math.round(length / SPACING);
   const x = new Float32Array(size);
   const z = new Float32Array(size);
+  const heights = new Float32Array(size);
+  const grades = new Float32Array(size);
+  const spacing = length / size;
   for (let i = 0, segment = 0; i < size; i++) {
     const at = i * length / size;
     while (lengths[segment + 1] < at) segment++;
@@ -44,6 +50,7 @@ export function createTrack(points = CIRCUITS[0].points) {
     const to = fine[(segment + 1) % fine.length];
     x[i] = from[0] + (to[0] - from[0]) * t;
     z[i] = from[1] + (to[1] - from[1]) * t;
+    heights[i] = from[2] + (to[2] - from[2]) * t;
   }
   // 3) 각 점의 진행 방향.
   const tx = new Float32Array(size);
@@ -56,10 +63,17 @@ export function createTrack(points = CIRCUITS[0].points) {
     const norm = Math.hypot(dx, dz);
     tx[i] = dx / norm;
     tz[i] = dz / norm;
+    grades[i] = (heights[after] - heights[before]) / (2 * spacing);
   }
 
   return {
-    size, length, x, z, tx, tz, spacing: length / size,
+    size, length, x, z, tx, tz, spacing, heights, grades,
+
+    heightAt(progress) {
+      const wrapped = (progress % size + size) % size;
+      const from = Math.floor(wrapped);
+      return heights[from] + (heights[(from + 1) % size] - heights[from]) * (wrapped - from);
+    },
 
     heading(index) {
       return Math.atan2(tx[index], tz[index]);
@@ -87,7 +101,7 @@ export function createTrack(points = CIRCUITS[0].points) {
       }
       const lateral = (px - x[best]) * -tz[best] + (pz - z[best]) * tx[best];
       const along = (px - x[best]) * tx[best] + (pz - z[best]) * tz[best];
-      return { index: best, lateral, progress: best + along / (length / size) };
+      return { index: best, lateral, progress: best + along / spacing };
     }
   };
 }

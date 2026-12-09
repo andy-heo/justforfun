@@ -41,7 +41,7 @@ export const gripAt = (machine, speed) => machine.grip + machine.aero * speed **
 export const steeringLock = (grip, speed) => Math.min(TUNE.maxLock,
   Math.atan(TUNE.wheelbase * grip * TUNE.gripOverdrive / Math.max(1, speed ** 2)));
 
-export function stepCar(car, controls, machine, ground, dt) {
+export function stepCar(car, controls, machine, ground, dt, grade = 0) {
   car.steer += clamp(controls.steer - car.steer, -TUNE.steerRate * dt, TUNE.steerRate * dt);
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
@@ -59,7 +59,7 @@ export function stepCar(car, controls, machine, ground, dt) {
     if (car.stopped >= TUNE.reverseDelay) forward = Math.max(-TUNE.reverseSpeed, forward - braking * .24 * dt);
   } else {
     car.stopped = 0;
-    forward += engine * dt;
+    forward += (engine - TUNE.gravity * grade) * dt;
     forward -= Math.min(Math.max(0, forward), braking * dt);
   }
   const resistance = TUNE.rolling + drag * Math.abs(forward);
@@ -79,6 +79,10 @@ export function stepCar(car, controls, machine, ground, dt) {
   car.slip = side;
   car.pitch = approach(car.pitch, clamp((before - forward) / dt * .00165, -.044, .075), 8 * dt);
   car.roll = approach(car.roll, clamp(correction / dt * .0027, -.064, .064), 7 * dt);
+}
+
+export function carGrade(track, index, heading) {
+  return track.grades[index] * Math.cos(heading - track.heading(index));
 }
 
 export function hitWall(car, track, here, dt) {

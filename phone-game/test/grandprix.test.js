@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import game from '../src/games/grandprix/game.js';
 import { garageRoster, garageView, updateMachineChoice } from '../src/games/grandprix/garage.js';
-import { angle, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
+import { angle, carGrade, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
 import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
@@ -104,6 +104,26 @@ test('the phone wheel uses a calibrated center and keeps the same sign on either
   assert.ok(Math.abs(wheelSteering([0, 30, -90], profile) - wheelSteering([0, -30, 90], opposite)) < .001);
 });
 
+test('the mountain pass has a continuous crest and grade affects a coasting car in both directions', () => {
+  const summit = CIRCUITS.find(({ kind }) => kind === 'mountain');
+  const track = createTrack(summit.points);
+  assert.ok(Math.max(...track.heights) - Math.min(...track.heights) > 55);
+  assert.ok(Math.abs(track.heightAt(track.size - .01) - track.heightAt(.01)) < .01);
+  assert.ok(Math.max(...track.grades.map(Math.abs)) < .24);
+  const climb = track.grades.findIndex((grade) => grade > .18);
+  assert.ok(climb > 0);
+  const forward = track.heading(climb);
+  const up = carGrade(track, climb, forward);
+  const down = carGrade(track, climb, forward + Math.PI);
+  assert.ok(up > 0 && Math.abs(up + down) < 1e-6);
+  const uphill = atSpeed(track, 30);
+  const downhill = { ...uphill };
+  const coast = { gas: 0, brake: 0, steer: 0 };
+  stepCar(uphill, coast, MACHINES[0], 'road', .1, up);
+  stepCar(downhill, coast, MACHINES[0], 'road', .1, down);
+  assert.ok(uphill.speed < 30 && downhill.speed > 30);
+});
+
 test('machine differences affect speed, launch and downforce', () => {
   const [arrow, wing, spark] = MACHINES;
   assert.ok(arrow.speed > spark.speed && spark.speed > wing.speed);
@@ -185,7 +205,8 @@ test('every machine races a full timed lap on every circuit without hitting a wa
       const timer = new LapTimer(track.size, index);
       const entry = { car, index, lateral, gridLateral: lateral, line: 0, pace: .97, machine, targets: speedPlan(track, machine) };
       for (let i = 0; i < 65 / TUNE.step && !timer.laps; i++) {
-        stepCar(car, aiControls(track, entry, [entry], i * TUNE.step), machine, surface(entry.lateral), TUNE.step);
+        stepCar(car, aiControls(track, entry, [entry], i * TUNE.step), machine, surface(entry.lateral),
+          TUNE.step, carGrade(track, entry.index, car.heading));
         const here = track.locate(car.x, car.z, entry.index);
         assert.ok(Math.abs(here.lateral) < TUNE.wallOffset - TUNE.bodyLength);
         entry.index = here.index;

@@ -9,6 +9,7 @@ import {
   CylinderGeometry,
   DirectionalLight,
   DoubleSide,
+  Euler,
   Fog,
   Group,
   HemisphereLight,
@@ -24,13 +25,16 @@ import {
   Quaternion,
   SRGBColorSpace,
   Scene,
+  SphereGeometry,
   Vector3
 } from 'three';
 import { ROAD_HALF, WALL_OFFSET } from './track.js';
 import { startingPosition } from './race.js';
 import { TUNE } from './tuning.js';
-import { roadMaterials, seededRandom, sunDirection } from './materials.js';
+import { roadMaterials, seededRandom, sunDirection, surfaceMaps } from './materials.js';
 import { buildVenue, fenceMaterial } from './venue.js';
+import { buildLandmarks } from './landmarks.js';
+import { venueMap } from './venue-art.js';
 
 // 트랙을 따라가는 띠. a와 b는 { lateral, y } 가장자리이고, paint(i)가 칸마다 색을 정한다(null이면 그 칸은 비운다).
 // a가 b의 왼쪽이면 윗면이 위를 본다.
@@ -46,7 +50,9 @@ function strip(track, a, b, paint, fence = false) {
     const [bx, bz] = track.point(i, b.lateral);
     const [cx, cz] = track.point(next, a.lateral);
     const [dx, dz] = track.point(next, b.lateral);
-    positions.push(ax, a.y, az, bx, b.y, bz, cx, a.y, cz, cx, a.y, cz, bx, b.y, bz, dx, b.y, dz);
+    const h = track.heights[i], hNext = track.heights[next];
+    positions.push(ax, a.y + h, az, bx, b.y + h, bz, cx, a.y + hNext, cz,
+      cx, a.y + hNext, cz, bx, b.y + h, bz, dx, b.y + hNext, dz);
     for (const [x, y, z, edge, n] of [[ax,a.y,az,a,i],[bx,b.y,bz,b,i],[cx,a.y,cz,a,i+1],[cx,a.y,cz,a,i+1],[bx,b.y,bz,b,i],[dx,b.y,dz,b,i+1]]) {
       if (fence) uv.push(n * track.spacing / 2, y / 2);
       else if (a.y !== b.y) uv.push(n * track.spacing / 5, y / 1.7);
@@ -81,12 +87,26 @@ function checkerTexture() {
   return texture;
 }
 
+function terrainHeight(track, x, z) {
+  const index = track.locate(x, z).index;
+  const distance = Math.hypot(x - track.x[index], z - track.z[index]);
+  const away = Math.min(1, Math.max(0, (distance - 25) / 65));
+  return track.heights[index] - 2 + away * (14 * Math.sin(x * .022) * Math.cos(z * .017) - distance * .084);
+}
+
 export function createWorld(track, circuit, mode, humans) {
   const scene = new Scene();
   scene.background = new Color(circuit.sky);
-  scene.fog = new Fog(circuit.sky, 106, 720);
-  scene.add(new HemisphereLight('#d8edff', '#819280', 1.08));
-  const sun = new DirectionalLight(circuit.id === 'sunreach' ? '#ffcb94' : '#fff1db', 2.55);
+  scene.fog = new Fog(circuit.sky, ...circuit.fog);
+  const [sunColor, sunlight, fillColor, fill, environment] = circuit.lights;
+  const mountain = circuit.kind === 'mountain';
+  const coast = circuit.kind === 'marina' || circuit.kind === 'port';
+  const desert = circuit.kind === 'dunes' || circuit.kind === 'canyon';
+  const bounds = { minX: Math.min(...track.x), maxX: Math.max(...track.x), minZ: Math.min(...track.z), maxZ: Math.max(...track.z) };
+  const { minX, maxX, minZ, maxZ } = bounds;
+  scene.add(new HemisphereLight(fillColor, circuit.ground, fill));
+  scene.environmentIntensity = environment;
+  const sun = new DirectionalLight(sunColor, sunlight);
   sun.position.copy(sunDirection).multiplyScalar(52);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -43;
   sun.shadow.camera.right = sun.shadow.camera.top = 43;
@@ -95,20 +115,30 @@ export function createWorld(track, circuit, mode, humans) {
   sun.shadow.normalBias = .07;
   sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
-  const { asphalt: road, concrete: flat, turf } = roadMaterials();
-  for (const map of [turf.map, turf.normalMap, turf.roughnessMap]) map.repeat.set(400, 400);
-  turf.color.set(circuit.ground);
-
-  const ground = new Mesh(new PlaneGeometry(2800, 2800), turf);
-  ground.rotation.x = -Math.PI / 2;
+  const groundImage = desert ? 'sand' : mountain ? 'alpine' : circuit.kind === 'park' ? null : 'concrete';
+  const { asphalt: road, concrete: flat, turf } = roadMaterials(groundImage);
+  const fieldX = mountain ? maxX - minX + 460 : coast ? maxX - minX + 180 : 2800;
+  const fieldZ = mountain ? maxZ - minZ + 460 : coast ? maxZ - minZ + 130 : 2800;
+  const centreX = (minX + maxX) / 2;
+  const centreZ = (minZ + maxZ) / 2;
+  const fieldCentre = coast ? centreZ + 29 : centreZ;
+  for (const map of [turf.map, turf.normalMap, turf.roughnessMap]) map.repeat.set(fieldX / 10, fieldZ / 10);
+  turf.color.set(circuit.ground).lerp(new Color('#fff'), groundImage ? .28 : 0);
+  const landscape = new PlaneGeometry(fieldX, fieldZ, mountain ? 110 : 1, mountain ? 110 : 1)
+    .rotateX(-Math.PI / 2).translate(centreX, -.10, fieldCentre);
+  if (mountain) {
+    const vertices = landscape.attributes.position;
+    for (let i = 0; i < vertices.count; i++) vertices.setY(i, terrainHeight(track, vertices.getX(i), vertices.getZ(i)));
+    landscape.computeVertexNormals();
+  }
+  const ground = new Mesh(landscape, turf);
   ground.receiveShadow = true;
   scene.add(ground);
 
   // 바닥에 겹쳐 놓는 면들은 멀리서 깜빡이지 않도록 높이를 조금씩 띄우고 깊이를 살짝 당긴다.
   const asphalt = new Color('#565b60');
   const alternate = new Color('#555a5f');
-  const white = new Color('#f2f2f2');
-  const red = new Color('#d8433b');
+  const [red, white] = circuit.kerbs.map((color) => new Color(color));
   const runoff = new Color(circuit.runoff);
   const runoffLine = new Color(circuit.runoff).lerp(white, .25);
   const add = (geometry, material = flat, shadow = true) => {
@@ -133,16 +163,35 @@ export function createWorld(track, circuit, mode, humans) {
   const fence = fenceMaterial();
   const wallLight = new Color('#e9edf2');
   const wallDark = new Color(circuit.wall);
+  const mountainVerge = new Color(circuit.ground);
   for (const side of [-1, 1]) {
+    if (mountain) {
+      const from = { lateral: side * (ROAD_HALF + TUNE.runoffWidth), y: .01 };
+      const to = { lateral: side * WALL_OFFSET, y: 0 };
+      add(strip(track, ...(side > 0 ? [from, to] : [to, from]), () => mountainVerge));
+      add(strip(track, { lateral: to.lateral, y: -4 }, { lateral: to.lateral, y: .01 }, () => wallDark), wall);
+    }
     add(strip(track, { lateral: side * WALL_OFFSET, y: 0 }, { lateral: side * WALL_OFFSET, y: 1.1 }, (i) => (i >> 3) % 4 ? wallDark : wallLight), wall);
     add(strip(track, { lateral: side * WALL_OFFSET, y: 1.1 }, { lateral: side * WALL_OFFSET, y: 1.25 }, () => wallLight), wall);
     add(strip(track, { lateral: side * (WALL_OFFSET + .18), y: 1.24 }, { lateral: side * (WALL_OFFSET + .18), y: 3.4 }, () => wallLight, true), fence, false);
+  }
+  if (circuit.tunnel) {
+    const [entry, exit] = circuit.tunnel.map((f) => Math.floor(f * track.size));
+    const paint = (color) => (i) => i >= entry && i < exit ? color : null;
+    add(strip(track, { lateral: -WALL_OFFSET, y: 6.7 }, { lateral: WALL_OFFSET, y: 6.7 }, paint(wallDark)), wall);
+    for (const side of [-1, 1]) {
+      add(strip(track, { lateral: side * WALL_OFFSET, y: 1.1 }, { lateral: side * WALL_OFFSET, y: 6.7 }, paint(wallLight)), wall);
+      const lane = side * (ROAD_HALF + .8);
+      const lamps = new MeshBasicMaterial({ color: new Color('#d8f7ff').multiplyScalar(2.5), side: DoubleSide, vertexColors: true });
+      add(strip(track, { lateral: lane - .18, y: 6.62 }, { lateral: lane + .18, y: 6.62 },
+        (i) => i >= entry + 1 && i < exit - 1 && i % 5 < 3 ? white : null), lamps, false);
+    }
   }
 
   // 출발선과 출발 문
   const [startX, startZ] = track.point(0);
   const start = new Group();
-  start.position.set(startX, 0, startZ);
+  start.position.set(startX, track.heights[0], startZ);
   start.rotation.y = track.heading(0);
   const line = new Mesh(new PlaneGeometry(ROAD_HALF * 2, 2), new MeshBasicMaterial({ map: checkerTexture(), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   line.rotation.x = -Math.PI / 2;
@@ -172,13 +221,13 @@ export function createWorld(track, circuit, mode, humans) {
   const matrix = new Matrix4();
   const local = new Matrix4();
   const rotation = new Quaternion();
-  const vertical = new Vector3(0, 1, 0);
+  const slope = new Euler(0, 0, 0, 'YXZ');
   let markIndex = 0;
   for (let row = 0; row < 12; row++) {
     const { index, lateral } = startingPosition(track, row, mode, humans);
     const [x, z] = track.point(index, lateral);
-    rotation.setFromAxisAngle(vertical, track.heading(index));
-    matrix.compose(new Vector3(x, .096, z), rotation, new Vector3(1, 1, 1));
+    rotation.setFromEuler(slope.set(-Math.atan(track.grades[index]), track.heading(index), 0));
+    matrix.compose(new Vector3(x, track.heights[index] + .096, z), rotation, new Vector3(1, 1, 1));
     for (const [cx, cz, w, d] of [[0, 2.9, 3.1, .14], [-1.5, 2.35, .12, 1.1], [1.5, 2.35, .12, 1.1]]) {
       local.makeScale(w, 1, d).setPosition(cx, 0, cz).premultiply(matrix);
       marking.setMatrixAt(markIndex++, local);
@@ -186,32 +235,25 @@ export function createWorld(track, circuit, mode, humans) {
   }
   scene.add(marking);
   buildVenue(scene, track, circuit, start);
+  buildLandmarks(scene, track, circuit, bounds);
 
   // 나무: 트랙에서 충분히 떨어진 자리에만 심는다.
   const next = seededRandom(circuit.seed);
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (let i = 0; i < track.size; i++) {
-    minX = Math.min(minX, track.x[i]);
-    maxX = Math.max(maxX, track.x[i]);
-    minZ = Math.min(minZ, track.z[i]);
-    maxZ = Math.max(maxZ, track.z[i]);
-  }
   const spots = [];
-  for (let tries = 0; tries < 1200 && spots.length < 240; tries++) {
+  const plantCount = { park: 168, canyon: 32, marina: 20, street: 0, port: 0, dunes: 0, mountain: 212 }[circuit.kind];
+  for (let tries = 0; tries < 1200 && spots.length < plantCount; tries++) {
     const x = minX - 160 + next() * (maxX - minX + 320);
     const z = minZ - 160 + next() * (maxZ - minZ + 320);
     const { index } = track.locate(x, z);
     if (Math.hypot(x - track.x[index], z - track.z[index]) < WALL_OFFSET + 15) continue;
-    spots.push([x, z, .8 + next() * .9]);
+    if (coast && (x < minX - 80 || x > maxX + 80 || z < minZ - 24 || z > maxZ + 84)) continue;
+    spots.push([x, z, .85 + next() * 1.12, mountain ? terrainHeight(track, x, z) : 0]);
   }
   const trunkForm = new CylinderGeometry(.26, .45, 3.2, 7);
   const bark = new MeshStandardMaterial({ color: '#6b4a32', roughness: .92 });
-  const desert = circuit.id === 'sunreach';
-  const canopy = new IcosahedronGeometry(1, 1);
-  const leaf = new MeshStandardMaterial({ color: circuit.foliage, roughness: .85 });
+  const canopy = mountain ? new CylinderGeometry(.04, 1, 2, 8) : new IcosahedronGeometry(1, 1);
+  const leaf = plantCount ? new MeshStandardMaterial({ color: circuit.foliage, roughness: .89,
+    ...surfaceMaps(circuit.seed, 198, .44, 195) }) : null;
   const still = new Quaternion();
   // 분할 화면마다 화면 밖 숲을 한 번에 빼도록 가까운 나무끼리 묶어요.
   const groves = new Map();
@@ -223,12 +265,12 @@ export function createWorld(track, circuit, mode, humans) {
   for (const grove of groves.values()) {
     const trunks = new InstancedMesh(trunkForm, bark, grove.length);
     const leaves = new InstancedMesh(canopy, leaf, grove.length * 2);
-    grove.forEach(([x, z, scale], index) => {
+    grove.forEach(([x, z, scale, groundY], index) => {
       const size = new Vector3(scale, scale, scale);
-      trunks.setMatrixAt(index, matrix.compose(new Vector3(x, 1.2 * scale, z), still, size));
-      leaves.setMatrixAt(index * 2, matrix.compose(new Vector3(x, (desert ? 3.2 : 4.9) * scale, z), still,
+      trunks.setMatrixAt(index, matrix.compose(new Vector3(x, groundY + 1.2 * scale, z), still, size));
+      leaves.setMatrixAt(index * 2, matrix.compose(new Vector3(x, groundY + (desert ? 3.2 : 4.9) * scale, z), still,
         new Vector3(2.8 * scale, (desert ? 1.65 : 3.1) * scale, 2.4 * scale)));
-      leaves.setMatrixAt(index * 2 + 1, matrix.compose(new Vector3(x + scale, (desert ? 3.5 : 6.45) * scale, z + scale), still,
+      leaves.setMatrixAt(index * 2 + 1, matrix.compose(new Vector3(x + (mountain ? 0 : scale), groundY + (desert ? 3.5 : 6.45) * scale, z + (mountain ? 0 : scale)), still,
         new Vector3(1.55 * scale, (desert ? 1.2 : 2.05) * scale, 1.5 * scale)));
       for (let i = 0; i < 2; i++) leaves.setColorAt(index * 2 + i, new Color().setHSL(.14 + next() * .16, .13, .58 + next() * .30));
     });
@@ -236,41 +278,57 @@ export function createWorld(track, circuit, mode, humans) {
   }
 
   // 먼 산과 방호벽 밖 잔디 둔덕을 불규칙한 능선으로 만들어요.
-  const rockForm = new IcosahedronGeometry(1, 3);
+  const rockForm = new SphereGeometry(1, 24, 14);
   const coords = rockForm.attributes.position;
+  const rockColors = new Float32Array(coords.count * 3);
+  const topColor = new Color(mountain ? '#c7d3d7' : desert ? '#f4b989' : '#82a078');
+  const face = circuit.kind === 'canyon' ? 'sandstone' : mountain ? 'alpine' : null;
+  const rootColor = new Color(circuit.hills);
+  if (face) rootColor.lerp(new Color('#fff'), .54);
+  const tone = new Color();
   for (let i = 0; i < coords.count; i++) {
     const x = coords.getX(i), y = coords.getY(i), z = coords.getZ(i);
-    const ridge = .9 + .16 * Math.sin(8 * x + 4 * z) + .09 * Math.cos(z * 15 - x * 9);
-    coords.setY(i, y > 0 ? y * ridge : y * .55);
+    const ridge = circuit.kind === 'dunes' ? .94 + .07 * Math.sin(4 * x + 3 * z) :
+      .9 + .16 * Math.sin(8 * x + 4 * z) + .09 * Math.cos(z * 15 - x * 9);
+    const peak = circuit.kind === 'canyon' ? Math.min(y * 1.72, .73 + ridge * .10) : y * ridge;
+    coords.setY(i, y > 0 ? peak : y * .55);
+    const layer = circuit.kind === 'canyon' ? .11 * Math.sin(peak * 53 + .65 * x) : .06 * Math.cos(16 * z + 14 * x);
+    tone.copy(rootColor).lerp(topColor, Math.max(0, y) ** 1.9 * .71).multiplyScalar(.87 + layer);
+    tone.toArray(rockColors, i * 3);
   }
+  rockForm.setAttribute('color', new BufferAttribute(rockColors, 3));
   rockForm.computeVertexNormals();
-  const mounds = new InstancedMesh(rockForm, turf, 32);
+  const moundMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: .92,
+    map: face ? venueMap(face, 3, 1) : null });
+  const mounds = new InstancedMesh(rockForm, moundMaterial, 32);
   let bumps = 0;
-  for (const [x,z,scale] of spots) {
+  for (const [x,z,scale,groundY] of spots) {
     if (bumps >= mounds.count) break;
     const here = track.locate(x,z);
     if (Math.hypot(x-track.x[here.index],z-track.z[here.index]) < WALL_OFFSET + 23) continue;
-    mounds.setMatrixAt(bumps++, matrix.compose(new Vector3(x,-.7,z), still, new Vector3(11 * scale, 2.15 * scale, 8.5 * scale)));
+    mounds.setMatrixAt(bumps++, matrix.compose(new Vector3(x,groundY - .7,z), still, new Vector3(11 * scale, 2.15 * scale, 8.5 * scale)));
   }
   mounds.count = bumps;
   scene.add(mounds);
-  const hill = new MeshStandardMaterial({ color: circuit.hills, roughness: 1 });
-  const centreX = (minX + maxX) / 2;
-  const centreZ = (minZ + maxZ) / 2;
-  for (let i = 0; i < 12; i++) {
-    const angle = i / 14 * Math.PI * 2 + next();
-    const height = 55 + next() * 106;
-    const mountain = new Mesh(rockForm, hill);
-    mountain.scale.set(130 + next() * 132, height, 138 + next() * 120);
-    mountain.position.set(centreX + Math.cos(angle) * 645, -4, centreZ + Math.sin(angle) * 645);
-    scene.add(mountain);
+  if (!coast && circuit.kind !== 'street') {
+    const peaks = new InstancedMesh(rockForm, moundMaterial, 18);
+    for (let i = 0; i < peaks.count; i++) {
+      const angle = i / peaks.count * Math.PI * 2 + next() * .22;
+      const radiusX = (maxX - minX) * .53 + 229;
+      const radiusZ = (maxZ - minZ) * .55 + 192;
+      const height = circuit.kind === 'dunes' ? 13 + next() * 23 : desert ? 35 + next() * 70 :
+        mountain ? 42 + next() * 64 : 12 + next() * 20;
+      peaks.setMatrixAt(i, matrix.compose(new Vector3(centreX + Math.cos(angle) * radiusX, -4, centreZ + Math.sin(angle) * radiusZ),
+        still, new Vector3(82 + next() * 93, height, 55 + next() * 55)));
+    }
+    scene.add(peaks);
   }
 
   const scenery = [];
   const variants = new Map();
   scene.traverse((item) => {
     const material = item.material;
-    if (!material?.isMeshStandardMaterial) return;
+    if (!material?.isMeshStandardMaterial || material.emissiveIntensity > 1) return;
     if (!variants.has(material)) {
       variants.set(material, new MeshLambertMaterial({
         color: material.color, map: material.map, side: material.side, vertexColors: material.vertexColors

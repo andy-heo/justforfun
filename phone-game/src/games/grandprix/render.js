@@ -147,14 +147,14 @@ export function createRaceRenderer(count, sun) {
 
   function begin(humans, qualifying) {
     if (renderer.shadowMap.enabled) {
-      const { car } = humans[0];
+      const { car, look } = humans[0];
       const isolated = qualifying && humans.length > 1;
       sun.castShadow = !isolated;
       const now = performance.now();
       if (!isolated && (count === 1 || now - lastShadow >= 28)) {
         lastShadow = now;
         renderer.shadowMap.needsUpdate = true;
-        centre.set(car.x + Math.sin(car.heading) * 11, 0, car.z + Math.cos(car.heading) * 11);
+        centre.set(car.x + Math.sin(car.heading) * 11, look.model.position.y, car.z + Math.cos(car.heading) * 11);
         sun.target.position.copy(centre);
         sun.position.copy(centre).addScaledVector(sunDirection, 51);
       }

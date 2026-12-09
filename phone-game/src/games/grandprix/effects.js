@@ -49,7 +49,8 @@ export function createTrackEffects(scene) {
       p.life = p.max = kind === 0 ? .24 + Math.random() * .32 : .55 + Math.random() * .56;
       p.x = car.x - fx * 1.65 + fz * side;
       p.z = car.z - fz * 1.65 - fx * side;
-      p.y = .26 + Math.random() * .14;
+      p.floor = entry.look.model.position.y + .13;
+      p.y = p.floor + .13 + Math.random() * .14;
       const trail = kind === 0 ? .39 : .08;
       p.vx = car.vx * trail + side * (kind === 0 ? 8 : 2);
       p.vz = car.vz * trail + (Math.random() - .5) * (kind === 0 ? 14 : 2);
@@ -63,7 +64,7 @@ export function createTrackEffects(scene) {
       if (p.life <= 0) continue;
       p.vy -= dt * (p.kind ? .32 : 9.8);
       p.x += p.vx * dt;
-      p.y = Math.max(.13, p.y + p.vy * dt);
+      p.y = Math.max(p.floor, p.y + p.vy * dt);
       p.z += p.vz * dt;
       const age = p.life / p.max;
       positions.set([p.x,p.y,p.z], alive * 3);

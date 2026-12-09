@@ -1,17 +1,14 @@
 import {
-  BoxGeometry, CanvasTexture, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
+  BoxGeometry, CanvasTexture, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { angle } from './physics.js';
 import { WALL_OFFSET } from './track.js';
 import { seededRandom } from './materials.js';
+import { venueMap } from './venue-art.js';
 
-export const SPONSORS = [
-  { name: 'VELOFORGE', line: 'COMPOSITE SYSTEMS', color: '#26395a', accent: '#edf5ff' },
-  { name: 'KITEWAVE', line: 'MOTION ENGINEERING', color: '#14554f', accent: '#a6fce2' },
-  { name: 'ORBITAL NINE', line: 'RACE TECHNOLOGY', color: '#631d3c', accent: '#ffe8c2' }
-];
+const SIGN_ART = ['veloforge', 'kitewave', 'orbital'];
 
 export function fenceMaterial() {
   const canvas = document.createElement('canvas');
@@ -36,39 +33,17 @@ export function fenceMaterial() {
   return new MeshBasicMaterial({ map, alphaTest: .28, side: DoubleSide });
 }
 
-function signMaterial(sponsor) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  const fill = ctx.createLinearGradient(0, 0, 0, 128);
-  fill.addColorStop(0, sponsor.color);
-  fill.addColorStop(1, '#171e2d');
-  ctx.fillStyle = fill;
-  ctx.fillRect(0, 0, 512, 128);
-  ctx.fillStyle = sponsor.accent;
-  ctx.fillRect(0, 0, 512, 5);
-  ctx.fillRect(0, 123, 512, 5);
-  ctx.beginPath();
-  ctx.moveTo(27, 85);
-  ctx.lineTo(45, 32);
-  ctx.lineTo(81, 32);
-  ctx.lineTo(64, 85);
-  ctx.fill();
-  ctx.font = '900 44px sans-serif';
-  ctx.fillText(sponsor.name, 107, 68, 385);
-  ctx.font = '700 19px monospace';
-  ctx.fillText(sponsor.line, 109, 95);
-  const map = new CanvasTexture(canvas);
-  map.colorSpace = SRGBColorSpace;
-  return new MeshStandardMaterial({ color: '#e6e6e6', roughness: .72, map, side: DoubleSide });
+function signMaterial(name) {
+  const map = venueMap(name, 1, .64);
+  map.offset.y = .18;
+  return new MeshStandardMaterial({ color: '#ebeff2', roughness: .76, map, side: DoubleSide });
 }
 
 const structure = (color, roughness = .7, metalness = .14) => new MeshStandardMaterial({ color, roughness, metalness });
 function at(track, index, offset) {
   const group = new Group();
   const [x, z] = track.point(index, offset);
-  group.position.set(x, 0, z);
+  group.position.set(x, track.heights[index], z);
   group.rotation.y = track.heading(index);
   return group;
 }
@@ -95,10 +70,12 @@ function building(parent) {
 export function buildVenue(scene, track, circuit, start) {
   const steel = structure('#465467', .37, .67);
   const concrete = structure('#Babdc2');
-  const glass = structure('#31495c', .23, .55);
+  concrete.map = venueMap('concrete');
+  const glass = structure('#7799b2', .32, .44);
+  glass.map = venueMap('glass', 2);
   const dark = structure('#303643');
   const paint = structure(circuit.wall, .43, .3);
-  const signs = SPONSORS.map(signMaterial);
+  const signs = SIGN_ART.map(signMaterial);
   const indexAt = (fraction) => Math.floor(fraction * track.size);
   const next = seededRandom(circuit.seed * 47);
   const transform = new Matrix4();
@@ -133,14 +110,12 @@ export function buildVenue(scene, track, circuit, start) {
   seating.box(concrete, 11.7, .17, 61, .2, 7.6, 5, -.15);
   seating.box(paint, .19, .44, 61, -5.54, 8.32, 5);
   seating.build();
-  const crowd = new InstancedMesh(new BoxGeometry(.38, .48, .34), structure('#fff'), 480);
-  const shirts = ['#a7dafa','#ebbd67','#9da6bd','#98344d','#283c68','#7a8999','#b9a4ca'];
-  for (let i = 0; i < crowd.count; i++) {
-    const row = i % 8;
-    transform.makeTranslation(row * .87 - 3.1, .79 + row * .52, Math.floor(i / 8) * .93 - 23.5 + next() * .25);
-    crowd.setMatrixAt(i, transform);
-    crowd.setColorAt(i, new Color(shirts[Math.floor(next() * shirts.length)]));
-  }
+  const crowdMap = venueMap('crowd', 3, .48);
+  crowdMap.offset.y = .25;
+  const crowd = new Mesh(new PlaneGeometry(58, 8.18),
+    new MeshStandardMaterial({ map: crowdMap, side: DoubleSide, roughness: .91 }));
+  crowd.rotation.set(-1.04, -Math.PI / 2, 0, 'YXZ');
+  crowd.position.set(-.1, 2.7, 5);
   stand.add(crowd);
   scene.add(stand);
 
@@ -157,7 +132,7 @@ export function buildVenue(scene, track, circuit, start) {
   for (const side of [-1, 1]) {
     for (let i = 0; i < track.size; i += 4) {
       const [x, z] = track.point(i, side * (WALL_OFFSET + .18));
-      poles.setMatrixAt(pole++, transform.makeRotationY(track.heading(i)).setPosition(x, 1.71, z));
+      poles.setMatrixAt(pole++, transform.makeRotationY(track.heading(i)).setPosition(x, track.heights[i] + 1.71, z));
     }
   }
   scene.add(poles);
@@ -172,9 +147,9 @@ export function buildVenue(scene, track, circuit, start) {
     display.add(board);
     if (i % 3 === 1) {
       const marshal = building(display);
-      marshal.box(dark, 2, 2.65, 3.8, -side * 1.45, 1.33, 3.8);
-      marshal.box(glass, 2.01, .6, 3.81, -side * 1.45, 1.95, 3.8);
-      marshal.box(paint, 2.6, .3, 4.3, -side * 1.45, 2.75, 3.8, -.1);
+      marshal.box(dark, 2, 2.65, 3.8, side * -1.45, 1.33, 3.8);
+      marshal.box(glass, 2.01, .6, 3.81, side * -1.45, 1.95, 3.8);
+      marshal.box(paint, 2.6, .3, 4.3, side * -1.45, 2.75, 3.8, -.1);
       marshal.build();
     }
     scene.add(display);
@@ -211,7 +186,7 @@ export function buildVenue(scene, track, circuit, start) {
     if (Math.abs(bend) < .14 || next() < .4) continue;
     const [x, z] = track.point(i, -Math.sign(bend) * (2 + next() * 2.8));
     transform.makeScale(.46 + next() * .4, 1, 4 + next() * 11);
-    transform.premultiply(new Matrix4().makeRotationY(track.heading(i) + next() * .16 - .08)).setPosition(x, .084, z);
+    transform.premultiply(new Matrix4().makeRotationY(track.heading(i) + next() * .16 - .08)).setPosition(x, track.heights[i] + .084, z);
     trail.setMatrixAt(marks++, transform);
   }
   trail.count = marks;
