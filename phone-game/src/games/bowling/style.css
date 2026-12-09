@@ -1,4 +1,5 @@
 .arcade:has(.bw-host) .play-tools { bottom: 12px; }
+.arcade:has(#play-link:not([hidden])) .bw-sheet { bottom: 102px; }
 .bw-host {
   position: absolute; inset: 0; overflow: hidden; color: #f8f1e6;
   background: #111224; --slot: #f2c14e;
@@ -104,4 +105,36 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .bw-phone-diagram span, .bw-celebrate, .bw-result[data-kind="gutter"] strong { animation: none; }
+}
+
+.bw-intro-art {
+  display: none; position: absolute; top: max(122px, 16vh); left: clamp(16px, 3vw, 48px);
+  width: clamp(144px, 17vw, 245px); aspect-ratio: 1.12;
+  background: #15112b url("./assets/intro.webp") center 60% / cover no-repeat;
+  border: 2px solid #837094; box-shadow: 5px 5px 0 #100b1b;
+}
+.bw-host[data-phase=practice] .bw-intro-art { display: block; }
+.bw-result:is([data-kind=strike], [data-kind=spare], [data-kind=turkey]) .bw-celebrate {
+  background: linear-gradient(90deg, #160e2bf7, #160e2bdc 57%, #160e2b50),
+    url("./assets/impact.webp") center 53% / cover;
+  border-color: #a17966;
+  min-width: clamp(143px, 22vw, 320px);
+  text-align: center;
+}
+.bw-results-scene .results-intro {
+  min-height: clamp(120px, 16vw, 213px);
+  display: grid; align-content: center;
+  isolation: isolate; position: relative; overflow: hidden;
+}
+.bw-results-scene .results-intro::before {
+  content: ""; position: absolute; inset: 0 0 0 34%; z-index: -1;
+  background:
+    radial-gradient(ellipse at 75% 50%, transparent 15%, #141229 80%),
+    url("./assets/winner.webp") 85% 49% / auto 113% no-repeat,
+    linear-gradient(90deg, transparent, #251a37);
+  mask-image: linear-gradient(90deg, transparent, black 25%);
+}
+@media (max-width: 680px) {
+  .bw-intro-art { top: max(112px, 17vh); width: 102px; }
+  .bw-results-scene .results-intro::before { opacity: .57; }
 }
