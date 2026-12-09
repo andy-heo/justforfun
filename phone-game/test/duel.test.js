@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { upVector } from '../src/shared/steering.js';
+import { bladeSample, detectSlash, guardAngle, lineAngle, newDetector, quantize, slashThreshold } from '../src/games/duel/motion.js';
+import { blockedBy, holdGuard, makeRound, modeFor, points, stats, stepRound, swing } from '../src/games/duel/match.js';
+
+function trace(samples) {
+  let state = newDetector();
+  return samples.flatMap(([o, r], index) => {
+    const result = detectSlash(state, bladeSample({ o, r }), index * 16);
+    state = result.state;
+    return result.slash ? [result.slash.line] : [];
+  });
+}
+
+test('가로, 세로, 대각선의 칼끝 방향을 중력으로 읽어요', () => {
+  const rates = [8, 35, 89, 142, 211, 190, 127, 65, 22, 5];
+  for (const [line, [vertical, lateral]] of [[0, [0, 1]], [2, [1, 0]], [1, [1, 1]], [3, [1, -1]]]) {
+    for (const direction of [-1, 1]) {
+      assert.deepEqual(trace(rates.map((speed, i) => {
+        const orientation = [i * 39 % 360, 5 + i * .54, -77 + i * .65];
+        const [x, , z] = upVector(orientation[1], orientation[2]);
+        const scale = speed * direction / Math.hypot(x, z);
+        return [orientation, [(-x * vertical - z * lateral) * scale, (z * vertical - x * lateral) * scale, 0]];
+      })), [line]);
+    }
+  }
+});
+
+test('걷기, 자세 바꾸기, 손잡이 돌리기와 한 샘플 튐을 무시해요', () => {
+  const orientation = [0, 15, -85];
+  assert.deepEqual(trace(Array.from({ length: 150 }, (_, i) => [
+    orientation, [32 * Math.sin(i / 8), 24 * Math.cos(i / 5), 15]
+  ])), []);
+  assert.deepEqual(trace(Array.from({ length: 50 }, (_, i) => [
+    [i * 3, 12 + i, -78], [39, 29, 55]
+  ])), []);
+  assert.deepEqual(trace(Array.from({ length: 12 }, (_, i) => [orientation, [i === 5 ? 245 : 18, 12, 0]])), []);
+  assert.deepEqual(trace(Array.from({ length: 20 }, () => [orientation, [17, 20, 272]])), []);
+});
+
+test('가드는 방위각이 달라져도 같고 보정으로 감도를 정해요', () => {
+  assert.equal(guardAngle([2, 30, -76]), guardAngle([275, 30, -76]));
+  assert.equal(quantize(guardAngle([271, 0, -88])), 0);
+  assert.equal(quantize(guardAngle([15, 85, 0])), 2);
+  assert.equal(guardAngle([62, 0, 0]), null);
+  assert.equal(slashThreshold(12, [205, 187]), .55 * 187);
+  assert.equal(slashThreshold(12, [110, 87]), 80);
+  assert.equal(slashThreshold(65, [203, 277]), 160);
+});
+
+const roster = () => [1, 2].map(id => ({ id, stats: stats() }));
+test('직각 가드는 공격을 막고 반격에는 밀려나요', () => {
+  const round = makeRound(roster());
+  const [a, b] = round.fighters;
+  assert.equal(blockedBy(lineAngle(0), 2), true);
+  assert.equal(blockedBy(lineAngle(0), 0), false);
+  holdGuard(b, lineAngle(0), round.time);
+  assert.equal(swing(round, a, 2), true);
+  stepRound(round, .2, kind => assert.equal(kind, 'block'));
+  assert.equal(b.depth, 1.1);
+  assert.equal(swing(round, a, 0), false);
+  assert.equal(swing(round, b, 0), true);
+  stepRound(round, .2, kind => assert.equal(kind, 'counter'));
+  assert.equal(b.entry.stats.hits, 1);
+});
+
+test('가드를 오래 잡으면 강타로 막는 상대를 물에 빠뜨려요', () => {
+  const round = makeRound(roster());
+  const [a, b] = round.fighters;
+  holdGuard(a, lineAngle(0), round.time);
+  holdGuard(b, lineAngle(0), round.time);
+  b.depth = 4.2;
+  stepRound(round, .8, assert.fail);
+  swing(round, a, 2);
+  stepRound(round, .2, assert.fail);
+  stepRound(round, .3, kind => assert.equal(kind, 'power'));
+  assert.equal(round.winner, a);
+  assert.equal(round.ringout, true);
+  assert.ok(points(a.entry.stats) > 108);
+  stepRound(round, 30, assert.fail);
+  assert.equal(a.entry.stats.wins, 1);
+});
+
+test('입력이 없을 때도 시간 제한으로 라운드가 끝나요', () => {
+  const round = makeRound(roster());
+  stepRound(round, 24, assert.fail);
+  assert.ok(round.winner);
+  assert.equal(round.ringout, false);
+  assert.deepEqual([1, 2, 3, 4].map(modeFor), ['solo', 'duel', 'ladder', 'ladder']);
+});
