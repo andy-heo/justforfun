@@ -16,7 +16,7 @@ export function dressBanks(world) {
         const bank = [7.1, 8.7, 13, 34][j];
         pos.push(center(s) + side * (bank + Math.sin(s * .9) * .34),
           [-.47, .06, .79, .71][j] + Math.sin(s * .37 + j) * .13, 54 - s);
-        uv.push(bank * .32, s * .37);
+        uv.push(bank * .13, s * .14);
         tint.set(['#a7a276','#8d9a64','#718c58','#7a8c59'][j]).multiplyScalar(.95 + .19 * Math.cos(i * 1.51 + j));
         colors.push(tint.r, tint.g, tint.b);
         if (i > 0 && j > 0) {
@@ -42,7 +42,10 @@ export function dressBanks(world) {
     terrain.setIndex(faces);
     terrain.computeVertexNormals();
     const bank = mesh(terrain, '#ffffff', scene, 0, 0, 0, { vertexColors: true, side: T.DoubleSide });
+    world.art.surface(bank.material, 'field', 1.25);
     bank.castShadow = false;
   }
   scene.add(stems);
+  world.art.surface(stems.material, 'foliage');
+  for (let s = 3; s <= 105; s += 26) world.art.sign(scene, center(s) + 8.4, .6, 54 - s, -.32, 1.16);
 }

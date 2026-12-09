@@ -17,9 +17,11 @@ export function createGame(ctx) {
         outline.bezierCurveTo(.67, -1.48, .68, 1.31, 0, 2.05);
         outline.bezierCurveTo(-.68, 1.31, -.67, -1.48, 0, -2.05);
         const shell = world.mesh(new T.ExtrudeGeometry(outline, { depth: .28, bevelEnabled: true, bevelThickness: .12, bevelSize: .075, bevelSegments: 2, steps: 1, curveSegments: 10 }),
-          i ? '#e88a38' : '#2d867b', boat.hull, 0, -.22, 0);
+          i ? '#fab344' : '#33a493', boat.hull, 0, -.22, 0, { physical: true });
+        world.art.surface(shell.material, 'metal');
         shell.rotation.x = Math.PI / 2;
         const deck = world.mesh(new T.ShapeGeometry(outline), '#523c32', boat.hull, 0, -.17, 0);
+        world.art.surface(deck.material, 'wood');
         deck.rotation.x = -Math.PI / 2;
         deck.scale.set(.85, .89, 1);
         for (const z of [-.85, .85]) world.box(.86, .105, .3, '#dcb57a', boat.hull, 0, -.02, z);
@@ -53,9 +55,10 @@ export function createGame(ctx) {
           bank.scale.set(1.36, .68, 1.15);
           if (s % 3 === 0) {
             const x = center(s) + side * 11;
-            cylinder(.17, .22, 2.7, '#7b5a42', scene, x, 1.1, 54 - s);
-            cylinder(0, 1.3, 2.7, '#4d7259', scene, x, 3.3, 54 - s);
-            cylinder(0, 1.15, 2.4, '#668456', scene, x, 4.1, 54 - s);
+            const height = 4.3 + .6 * Math.sin(s * 1.37);
+            world.art.tree(x, .44, 54 - s, height * .62, height, s % 2 ? 3 : 2);
+            world.art.tree(x + side * (3.2 + .7 * Math.cos(s)), .64, 56.5 - s, height * .88, height * 1.18, s % 2 ? 5 : 3);
+            world.art.tree(x + side * 2, .57, 51.4 - s, height * .41, height * .47, 6);
           }
         }
       }
@@ -66,7 +69,10 @@ export function createGame(ctx) {
       }
       const finishX = center(rules.length);
       for (const sign of [-1, 1]) cylinder(.13, .18, 4.2, '#e9d6a7', scene, finishX + sign * 6.7, 1.5, 54 - rules.length);
-      for (let i = 0; i < 18; i++) box(.75, .46, .13, i % 2 ? '#f1e6c6' : '#334952', scene, finishX - 6.375 + i * .75, 3.45, 54 - rules.length);
+      for (let i = 0; i < 18; i++) {
+        const flag = box(.75, .46, .13, i % 2 ? '#f1e6c6' : '#334952', scene, finishX - 6.375 + i * .75, 3.45, 54 - rules.length);
+        world.art.surface(flag.material, 'fabric', 1, false);
+      }
     }
 
     function paddle(e, side, t) {

@@ -1,8 +1,9 @@
 import { playerColors } from '../../platform/catalog.js';
 import { createWorld } from './world.js';
 import { createChant, words } from './chant.js';
+import { momentArt } from './art.js';
 import { dressYard } from './yard.js';
-import { Vector3 } from 'three';
+import { MeshPhongMaterial, Vector3 } from 'three';
 import { Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
 import game from './game.js';
 import '../../platform/pixel.css';
@@ -16,6 +17,7 @@ export function createGame(ctx) {
   hud.innerHTML = '<div class="party-title pixel-panel"><h1></h1></div><strong class="party-clock pixel-panel"></strong><div class="party-status pixel-panel" role="status"><strong></strong><small></small></div><div class="party-roster"></div>';
   hud.querySelector('h1').textContent = game.title;
   hud.classList.add('redlight-hud');
+  const illustration = momentArt(hud, game.id);
   const timer = hud.querySelector('.party-clock');
   const headline = hud.querySelector('.party-status strong');
   const hint = hud.querySelector('small');
@@ -30,7 +32,7 @@ export function createGame(ctx) {
   headline.after(call);
   ctx.stage.append(canvas, hud);
   let world;
-  try { world = createWorld(canvas, false); } catch (error) { console.error(error); }
+  try { world = createWorld(canvas, false, game.id); } catch (error) { console.error(error); }
   const human = !ctx.demo && ctx.players.length > 1 ? ctx.players.find(p => p.role === 'tagger') : null;
   const entrants = ctx.demo ? playerColors.map((color, i) => ({ id: i, color, name: 'P' + (i + 1) }))
     : ctx.players.filter(p => p !== human);
@@ -50,14 +52,20 @@ export function createGame(ctx) {
   if (world) {
     const { scene, box, cylinder } = world;
     const track = box(12, .18, 46, '#c87a58', scene, 0, -.39, 0);
-    track.material.map = world.groundTexture;
+    track.material.dispose();
+    track.material = new MeshPhongMaterial({ color: '#fff5e9', specular: '#161210', shininess: 5 });
+    world.art.surface(track.material, 'surface', 11);
+    const stripe = (width, length, x, z) => {
+      const paint = box(width, .02, length, '#fff3d4', scene, x, -.28, z);
+      world.art.surface(paint.material, 'chalk');
+    };
     dressYard(world);
     for (const r of racers) r.shadow = world.effects.shadow(r.lane, -.291, 21, .9, 1.3);
     for (let i = 0; i <= entrants.length; i++) {
-      box(.055, .015, 44, '#f0d6ad', scene, (i - entrants.length / 2) * 1.65, -.29, 0);
+      stripe(.055, 44, (i - entrants.length / 2) * 1.65, 0);
     }
-    box(12, .02, .23, '#ffe9be', scene, 0, -.28, 21);
-    box(12, .02, .23, '#ffe9be', scene, 0, -.28, -22);
+    stripe(12, .23, 0, 21);
+    stripe(12, .23, 0, -22);
     cylinder(1.4, 1.55, .26, '#4c7772', scene, 0, -.36, -23.5);
     tagger.root.position.set(0, -.22, -23.5);
     tagger.root.scale.setScalar(1.35);
@@ -164,6 +172,7 @@ export function createGame(ctx) {
     syllables.forEach((node, i) => node.classList.toggle('lit', i === word));
     headline.hidden = speaking;
     count = Math.max(0, Math.ceil(start - t));
+    illustration(counting ? 'intro' : ending ? (winner ? 'winner' : 'result') : null);
     headline.textContent = counting ? count : ending || (caught && t - caught.catchAt < .93 ? caught.p.name + ' 잡혔어요!' : '멈춰요!');
     hint.textContent = counting ? '폰을 꽉 잡아요' : ending ? (winner ? '술래를 터치했어요!' : '달린 거리를 확인해요') : speaking ? '흔들어서 달려요' : '폰을 가만히 잡아요';
     if (world) {

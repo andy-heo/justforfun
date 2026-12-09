@@ -1,5 +1,6 @@
 import { playerColors } from '../../platform/catalog.js';
 import { createWorld } from '../redlight/world.js';
+import { momentArt } from '../redlight/art.js';
 import '../../platform/pixel.css';
 import '../redlight/style.css';
 
@@ -10,12 +11,13 @@ export function round(ctx, game, { duration, water, setup }) {
   hud.className = 'party-hud pixel-ui ' + game.id + '-hud';
   hud.innerHTML = '<div class="party-title pixel-panel"><h1></h1></div><strong class="party-clock pixel-panel"></strong><div class="party-status pixel-panel" role="status"><strong></strong><small></small></div><div class="party-roster"></div>';
   hud.querySelector('h1').textContent = game.title;
+  const illustration = momentArt(hud, game.id);
   const timer = hud.querySelector('.party-clock');
   const headline = hud.querySelector('.party-status strong');
   const hint = hud.querySelector('small');
   ctx.stage.append(canvas, hud);
   let world;
-  try { world = createWorld(canvas, water); } catch (error) { console.error(error); }
+  try { world = createWorld(canvas, water, game.id); } catch (error) { console.error(error); }
   const players = ctx.demo ? playerColors.map((color, i) => ({ id: i, color, name: 'P' + (i + 1) })) : ctx.players;
   const entries = players.map((p, i) => {
     const panel = document.createElement('div');
@@ -82,6 +84,7 @@ export function round(ctx, game, { duration, water, setup }) {
     if (podium) {
       const { stars, at } = podium;
       const age = t - at;
+      illustration(stars.length ? 'winner' : 'result');
       const title = gameRound.podiumTitle?.(stars) ?? (stars.length ? stars.map(e => e.p.name).join(' · ') + ' 승리!' : '시간이 끝났어요!');
       view(title, gameRound.podiumHint?.() ?? (stars.length ? '결과를 확인해요' : '이번에는 완주한 팀이 없어요'));
       for (const e of entries) {
@@ -96,6 +99,7 @@ export function round(ctx, game, { duration, water, setup }) {
     }
     const ended = gameRound.tick(seconds, dt, count);
     if (count) view(count, '폰을 꽉 잡아요');
+    illustration(count ? 'intro' : null);
     timer.textContent = Math.max(0, Math.ceil(duration - seconds)) + '초';
     if (t >= broadcast && !ctx.demo) {
       for (const entry of entries) entry.p.send({ type: 'status', count, ...gameRound.status(entry, elapsed) });

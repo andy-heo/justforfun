@@ -47,7 +47,18 @@ export function createGame(ctx) {
     const direction = new T.Vector3();
     if (world) {
       const { scene, box, cylinder, person, mesh } = world;
-      box(16, .27, 11, '#547f85', scene, 0, -.39, 0).material.map = world.groundTexture;
+      world.art.surface(box(16, .27, 11, '#9bc0b8', scene, 0, -.39, 0).material, 'surface', 4);
+      world.art.sign(scene, -5.5, .34, -6.42, 0, 1.18);
+      world.art.sign(scene, 5.5, .34, -6.42, 0, 1.18);
+      for (const x of [-9.45, 9.45]) {
+        box(.45, .98, 17.8, '#c49476', scene, x, -.04, -1);
+        box(.59, .14, 17.9, '#e0bc99', scene, x, .51, -1);
+      }
+      box(19.15, 1.05, .55, '#bd916d', scene, 0, -.01, -9.75);
+      box(19.25, .15, .71, '#e0bc99', scene, 0, .58, -9.75);
+      for (const x of [-7.3, 7.3]) {
+        world.art.tree(x, .15, -8.75, 1.8, 1.28, 6);
+      }
       for (const e of entries) e.shadow = world.effects.shadow(0, -.246, 0, .92, .82);
       for (let i = 0; i < 4; i++) {
         const spectator = person(['#c9905c', '#7a80af', '#728c55', '#ba716a'][i]);
@@ -60,18 +71,16 @@ export function createGame(ctx) {
         const x = (i - 11) * .65;
         const flag = mesh(new T.ConeGeometry(.23, .37, 3), ['#d78263','#e3c578','#6d9b83','#8494bb'][i % 4], scene, x, 3.27 + x*x*.018, -6.17);
         flag.rotation.z = Math.PI;
+        world.art.surface(flag.material, 'fabric', 1, false);
         flag.castShadow = false;
       }
       for (const x of [-7.8, 7.8]) {
         box(2.1, .48, 1.2, '#89624d', scene, x, -.24, 3.65);
-        for (let i = 0; i < 4; i++) {
-          const shrub = mesh(new T.IcosahedronGeometry(.42 + i*.037, 1), '#718951', scene, x + (i - 1.5) * .37, .22, 3.55);
-          shrub.scale.y = .72 + i * .14;
-        }
+        world.art.tree(x, -.015, 3.56, 2.05, .73, 6);
         world.effects.shadow(x, -.481, 3.65, 3.4, 2.3);
       }
-      for (const z of [-4.8, 4.8]) box(15, .02, .075, '#d8d4b6', scene, 0, -.24, z);
-      for (const x of [-7.5, 7.5]) box(.075, .02, 9.6, '#d8d4b6', scene, x, -.24, 0);
+      for (const z of [-4.8, 4.8]) world.art.surface(box(15, .02, .075, '#f5ead0', scene, 0, -.24, z).material, 'chalk');
+      for (const x of [-7.5, 7.5]) world.art.surface(box(.075, .02, 9.6, '#f5ead0', scene, x, -.24, 0).material, 'chalk');
       const ring = mesh(new T.TorusGeometry(2.7, .038, 5, 64), '#e0d5af', scene, 0, -.24, 0);
       ring.rotation.x = -Math.PI / 2;
       for (let i = 0; i < 3; i++) {
@@ -90,6 +99,7 @@ export function createGame(ctx) {
       }
       rope = new T.InstancedMesh(new T.CylinderGeometry(.051, .051, 1, 6),
         new T.MeshStandardMaterial({ color: '#e8b149', emissive: '#e9b246', emissiveIntensity: .28 }), 36);
+      world.art.surface(rope.material, 'fabric');
       rope.instanceMatrix.setUsage(T.DynamicDrawUsage);
       rope.frustumCulled = false;
       rope.castShadow = true;
