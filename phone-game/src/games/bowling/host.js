@@ -90,11 +90,13 @@ export function createGame(ctx) {
   const sheet = node('table', 'pixel-panel bw-sheet');
   sheet.setAttribute('aria-label', '볼링 기록표');
   const feedback = node('div', 'bw-feedback');
+  const introArt = node('div', 'bw-intro-art');
+  introArt.setAttribute('aria-hidden', 'true');
   const release = node('div', 'pixel-panel bw-release');
   const result = node('div', 'bw-result');
   const reactions = node('div', 'bw-reactions');
   feedback.append(result, release);
-  chrome.append(title, status, feedback, reactions, sheet);
+  chrome.append(title, status, introArt, feedback, reactions, sheet);
   surface.append(world, chrome);
   ctx.stage.append(surface);
 
@@ -128,6 +130,17 @@ export function createGame(ctx) {
       playerId: player.id, score: deliveries ? partialScore(frames) : null,
       detail: `${frameCount} 프레임 · 범퍼 ${bumpers ? '켜요' : '꺼요'}`
     })));
+    const resultsScene = ctx.stage.parentElement?.querySelector('[data-scene="results"]')
+      ?? document.querySelector('#scene-content[data-scene="results"]');
+    if (resultsScene) {
+      resultsScene.classList.add('bw-results-scene');
+      const clearArt = new MutationObserver(() => {
+        if (resultsScene.dataset.scene === 'results') return;
+        resultsScene.classList.remove('bw-results-scene');
+        clearArt.disconnect();
+      });
+      clearArt.observe(resultsScene, { attributes: true, attributeFilter: ['data-scene'] });
+    }
   }
 
   function renderSheet() {
