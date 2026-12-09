@@ -11,7 +11,7 @@ function spline(p0, p1, p2, p3, t) {
   return .5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
 }
 
-export function createTrack(points) {
+export function createTrack(points, course = {}) {
   // 1) 곡선을 촘촘히 찍는다.
   const fine = [];
   const count = points.length;
@@ -44,6 +44,7 @@ export function createTrack(points) {
   // 3) 각 점의 진행 방향.
   const tx = new Float32Array(size);
   const tz = new Float32Array(size);
+  const y = new Float32Array(size);
   for (let i = 0; i < size; i++) {
     const before = (i - 1 + size) % size;
     const after = (i + 1) % size;
@@ -52,10 +53,31 @@ export function createTrack(points) {
     const norm = Math.hypot(dx, dz);
     tx[i] = dx / norm;
     tz[i] = dz / norm;
+    y[i] = course.height ?? 0;
+    for (const [center,width,rise] of course.rises ?? []) {
+      const distance = Math.abs(i / size - center);
+      const taper = Math.max(0, 1 - Math.min(distance,1-distance) * 2 / width);
+      y[i] += rise * Math.sin(taper * Math.PI / 2) ** 2;
+    }
+  }
+
+  const width = course.width ?? ROAD_HALF;
+  const wall = width + (course.shoulder ?? WALL_OFFSET - ROAD_HALF);
+  function shortcutWidth(index, side) {
+    const shortcut = course.shortcut;
+    if (!shortcut || side !== shortcut.side) return 0;
+    const t = (index / size - shortcut.start) / (shortcut.end - shortcut.start);
+    return t > 0 && t < 1 ? shortcut.extra * Math.min(1,t * 6,(1-t) * 6) : 0;
   }
 
   return {
-    size, length, x, z, tx, tz,
+    size, length, x, y, z, tx, tz, width, wall, shortcutWidth, course,
+
+    elevation(index, px, pz) {
+      const along = (px-x[index])*tx[index] + (pz-z[index])*tz[index];
+      const next = (index + Math.sign(along) + size) % size;
+      return y[index] + (y[next]-y[index]) * Math.min(1,Math.abs(along) * size / length);
+    },
 
     heading(index) {
       return Math.atan2(tx[index], tz[index]);
@@ -86,5 +108,3 @@ export function createTrack(points) {
     }
   };
 }
-
-// 바퀴 수와 랩 타임. 출발선(0번 점)을 앞으로 지날 때마다 한 바퀴다.

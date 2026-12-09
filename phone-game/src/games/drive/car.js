@@ -5,13 +5,13 @@ const decay = (x, dt) => Math.max(0, x - dt);
 
 export function createCar(x = 0, z = 0, heading = 0) {
   return {
-    x, z, y: 0, air: 0, heading, vx: 0, vz: 0, steer: 0, speed: 0, slip: 0,
-    stopped: 0, charge: 0, drifting: false, boost: 0, hit: 0, guard: 0, fog: 0, grace: 0
+    x, z, y: 0, ground: 0, air: 0, heading, vx: 0, vz: 0, steer: 0, speed: 0, slip: 0,
+    stopped: 0, charge: 0, drifting: false, boost: 0, hit: 0, guard: 0, fog: 0, grace: 0, slow: 0
   };
 }
 
-export function stepCar(car, input, onRoad, dt) {
-  for (const field of ['boost', 'hit', 'guard', 'fog', 'grace', 'air']) car[field] = decay(car[field], dt);
+export function stepCar(car, input, onRoad, dt, grip = 1) {
+  for (const field of ['boost', 'hit', 'guard', 'fog', 'grace', 'air', 'slow']) car[field] = decay(car[field], dt);
   car.y = Math.sin(Math.PI * car.air / .86) * 2.6;
   const steer = clamp(input.steer, -1, 1) * (car.fog ? .68 : 1);
   car.steer += clamp(steer - car.steer, -10 * dt, 10 * dt);
@@ -26,7 +26,7 @@ export function stepCar(car, input, onRoad, dt) {
     car.charge = 0;
   }
 
-  const max = !onRoad ? (car.boost ? 29 : 13) : car.boost ? 47 : CAR.topSpeed;
+  const max = car.slow ? 15 : !onRoad ? (car.boost ? 29 : 13) : car.boost ? 47 : CAR.topSpeed;
   if (input.gas || car.boost) forward += (car.boost ? 39 : 19) * dt * (car.hit ? .18 : 1);
   if (input.brake) {
     if (forward > .3) forward = Math.max(0, forward - 45 * dt);
@@ -38,7 +38,7 @@ export function stepCar(car, input, onRoad, dt) {
   const drag = car.hit ? 3.8 : !onRoad ? 2.5 : .9;
   forward *= Math.exp(-drag * dt * (car.hit || !onRoad || !input.gas && !car.boost ? 1 : .12));
   if (forward > max) forward = Math.max(max, forward - 31 * dt);
-  side *= Math.exp(-(car.drifting ? 3.1 : car.air ? 2 : 10) * dt);
+  side *= Math.exp(-(car.drifting ? 3.1 : car.air ? 2 : 10) * grip * dt);
 
   const rate = (car.drifting ? 2.25 : 1.68) * Math.min(1, Math.abs(forward) / 8) / (1 + Math.max(0, Math.abs(forward) - 20) * .025);
   car.heading = wrapAngle(car.heading - car.steer * rate * Math.sign(forward) * dt * (car.hit ? .25 : 1));
@@ -51,7 +51,7 @@ export function stepCar(car, input, onRoad, dt) {
 }
 
 export function bump(a, b) {
-  if (Math.abs(a.y - b.y) > 1) return false;
+  if (Math.abs(a.y + a.ground - b.y - b.ground) > 1) return false;
   const dx = b.x - a.x, dz = b.z - a.z;
   const distance = Math.hypot(dx, dz);
   if (distance >= CAR.radius * 2) return false;

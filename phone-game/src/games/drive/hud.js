@@ -12,6 +12,12 @@ export function createHud(parent, views, track, race) {
   const scale = 74 / Math.max(width,height);
   const coord = (x,z) => [46 + (x - bounds[0] - width / 2) * scale,46 + (z - bounds[1] - height / 2) * scale];
   const route = Array.from(track.x, (x,i) => coord(x,track.z[i]).map(n => n.toFixed(1)).join(' ')).join('L');
+  const shortcut = track.course.shortcut;
+  const branch = shortcut ? Array.from({ length:Math.ceil((shortcut.end-shortcut.start)*track.size) },(_,i) => {
+    const index = Math.floor(shortcut.start*track.size)+i;
+    const offset = shortcut.side * (track.width + track.shortcutWidth(index,shortcut.side)*.5);
+    return coord(...track.point(index,offset)).map(n => n.toFixed(1)).join(' ');
+  }).join('L') : '';
   const start = coord(track.x[0],track.z[0]);
   const { boxes } = viewLayout('grid',views.length);
   for (const [i, racer] of views.entries()) {
@@ -30,21 +36,24 @@ export function createHud(parent, views, track, race) {
       <div class="kart-gauge pixel-panel"><strong data-field="speed"></strong><small>km/h</small></div>
       <div class="kart-map pixel-panel"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
       <path class="kart-map-track" d="M${route}Z"/>
+      ${branch ? `<path class="kart-map-shortcut" d="M${branch}"/>` : ''}
       <rect class="kart-map-start" x="${start[0]-3}" y="${start[1]-3}" width="6" height="6"/>
+      ${race.courseHazards.map((_,i) => `<circle class="kart-map-hazard" data-hazard="${i}" r="2.4"/>`).join('')}
       ${race.racers.filter(r => r !== racer).concat(racer).map(r =>
         `<rect data-number="${r.number}" width="${r === racer ? 8 : 6}" height="${r === racer ? 8 : 6}" fill="${r.color}" stroke="var(--qa-shadow)" stroke-width="1.2"/>`).join('')}
       </svg></div>
       <div class="kart-feedback pixel-toast" data-field="note" role="status"></div><div class="kart-haze"></div><div class="kart-wind"></div>`;
     const fields = Object.fromEntries([...panel.querySelectorAll('[data-field]')].map(el => [el.dataset.field,el]));
     const dots = Array.from(panel.querySelectorAll('[data-number]'));
+    const obstacleDots = Array.from(panel.querySelectorAll('[data-hazard]'));
     fields.name.textContent = racer.name;
-    racer.hud = { panel, fields, dots };
+    racer.hud = { panel, fields, dots, obstacleDots };
     parent.append(panel);
   }
 
   function update() {
     for (const racer of views) {
-      const { panel, fields, dots } = racer.hud;
+      const { panel, fields, dots, obstacleDots } = racer.hud;
       const item = ITEMS[racer.item];
       fields.rank.textContent = `${race.ordered.indexOf(racer) + 1}위`;
       fields.lap.textContent = racer.finishedAt !== null ? timeText(racer.finishedAt) :
@@ -65,6 +74,13 @@ export function createHud(parent, views, track, race) {
       }
       panel.classList.toggle('mist', car.fog > 0);
       panel.classList.toggle('rush', car.boost > 0);
+      for (const [i,dot] of obstacleDots.entries()) {
+        const hazard = race.courseHazards[i];
+        const [x,z] = coord(hazard.x,hazard.z);
+        dot.style.display = hazard.active || hazard.warning ? '' : 'none';
+        dot.setAttribute('cx',x);
+        dot.setAttribute('cy',z);
+      }
       for (const dot of dots) {
         const { car } = race.racers[Number(dot.dataset.number) - 1];
         const [x,z] = coord(car.x,car.z);

@@ -67,14 +67,14 @@ export function surface(base, { seed = 4, type = 'stone', roughness = .85, metal
     new THREE.MeshStandardMaterial(config);
 }
 
-export function makeSky(cold) {
+export function makeSky(cold, palette) {
   const width = 256, height = 128;
   const data = new Float32Array(width * height * 4);
-  const top = new THREE.Color(cold ? '#4d8bc2' : '#626fa2');
-  const horizon = new THREE.Color(cold ? '#c6e8fc' : '#ffc697');
-  const ground = new THREE.Color(cold ? '#617e97' : '#70433b');
+  const top = new THREE.Color(palette?.top ?? (cold ? '#4d8bc2' : '#626fa2'));
+  const horizon = new THREE.Color(palette?.horizon ?? (cold ? '#c6e8fc' : '#ffc697'));
+  const ground = new THREE.Color(palette?.skyGround ?? (cold ? '#617e97' : '#70433b'));
   const light = new THREE.Vector3(-.52, .37, -.76).normalize();
-  const tint = new THREE.Color(cold ? '#ffeaca' : '#ffc286');
+  const tint = new THREE.Color(palette?.sun ?? (cold ? '#ffeaca' : '#ffc286'));
   const color = new THREE.Color();
   for (let y = 0; y < height; y++) {
     const latitude = (y / (height - 1) - .5) * Math.PI;

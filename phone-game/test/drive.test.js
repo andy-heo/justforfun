@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CAR, bump, createCar, stepCar } from '../src/games/drive/car.js';
+import { applyCourseHazards, makeCourseHazards, moveCourseHazards } from '../src/games/drive/course-hazards.js';
 import game, { courses } from '../src/games/drive/game.js';
+import { itemShake } from '../src/games/drive/item-gesture.js';
 import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
 import { STEP, advance, createRace, launchResult, standings, stepRace } from '../src/games/drive/race.js';
-import { createTrack, WALL_OFFSET } from '../src/games/drive/track.js';
+import { createTrack } from '../src/games/drive/track.js';
 import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
 const track = createTrack(courses.mesa.points);
@@ -38,20 +40,22 @@ test('An odd-size canvas uses common edges between all four viewports', () => {
   ]);
 });
 
-test('Both routes are closed and uniformly sampled, and each ruleset has its own board', () => {
-  for (const { points } of Object.values(courses)) {
-    const t = createTrack(points);
-    assert.ok(t.length > 400 && t.length < 700);
+test('All six routes are closed, uniformly sampled, and have separate boards', () => {
+  assert.equal(Object.keys(courses).length,6);
+  for (const [id,course] of Object.entries(courses)) {
+    const t = createTrack(course.points,course);
+    assert.ok(t.length > 350 && t.length < 850,id);
     const gap = t.length / t.size;
     for (let i = 0; i < t.size; i++) {
       const n = (i + 1) % t.size;
       assert.ok(Math.abs(Math.hypot(t.x[n] - t.x[i], t.z[n] - t.z[i]) - gap) < .12);
-      const [x,z] = t.point(i, 4);
+      const [x,z] = t.point(i,2.5);
       const here = t.locate(x,z,i);
       assert.equal(here.index,i);
-      assert.ok(Math.abs(here.lateral - 4) < 1e-4);
+      assert.ok(Math.abs(here.lateral-2.5) < 1e-4);
     }
   }
+  assert.equal(new Set(Object.keys(courses).map(track => game.variant({ track }))).size,6);
   assert.equal(game.score.better,'lower');
   assert.notEqual(game.variant({track:'frost'}),game.variant({track:'mesa'}));
   assert.notEqual(game.variant({laps:'2'}),game.variant({laps:'3'}));
@@ -169,9 +173,9 @@ test('Line crossings only count after a whole lap and finished karts keep their 
   assert.equal(a.finishedAt,14);
 });
 
-test('Six bots race, drift and use items on both tracks and naturally reach the podium', () => {
-  for (const { points } of Object.values(courses)) {
-    const t = createTrack(points);
+test('Six bots race, drift and use items on every course and naturally reach the podium', () => {
+  for (const [name,course] of Object.entries(courses)) {
+    const t = createTrack(course.points,course);
     const events = [];
     let drift = 0;
     const race = createRace(t,Array.from({ length:6 },(_,i) => entrant(i)),{
@@ -180,13 +184,79 @@ test('Six bots race, drift and use items on both tracks and naturally reach the 
     for (let i=0;i<240/STEP && race.phase !== 'podium';i++) {
       stepRace(race,silent);
       if (race.racers.some(r => r.car.drifting)) drift++;
-      assert.ok(race.racers.every(r => Math.abs(t.locate(r.car.x,r.car.z,r.index).lateral) <= WALL_OFFSET + .7));
+      for (const r of race.racers) {
+        const { lateral } = t.locate(r.car.x,r.car.z,r.index);
+        assert.ok(Math.abs(lateral) <= t.wall + t.shortcutWidth(r.index,Math.sign(lateral)) + 2,name);
+      }
     }
     assert.equal(race.phase,'podium');
     assert.ok(drift > 50,'bots drift');
     assert.ok(events.filter(type => type === 'use').length >= 9,'bots use items');
-    assert.equal(race.racers.filter(r => r.finishedAt !== null).length,6);
+    assert.equal(race.racers.filter(r => r.finishedAt !== null).length,6,name);
   }
+});
+
+test('The bridge and attic climb, and the caldera inside lane shortens the bend', () => {
+  assert.ok(Math.max(...createTrack(courses.coast.points,courses.coast).y) > 2);
+  assert.ok(Math.max(...createTrack(courses.attic.points,courses.attic).y) > 6);
+  const course = courses.caldera;
+  const track = createTrack(course.points,course);
+  const { start,end,side } = course.shortcut;
+  const from = Math.floor(start*track.size), to = Math.ceil(end*track.size);
+  assert.ok(track.shortcutWidth(Math.round((from+to)/2),side) > 6);
+  function length(offsetAt) {
+    let total = 0, previous = track.point(from,0);
+    for (let i=from+1;i<=to;i++) {
+      const point = track.point(i,offsetAt(i));
+      total += Math.hypot(point[0]-previous[0],point[1]-previous[1]);
+      previous = point;
+    }
+    return total;
+  }
+  const inside = length(i => {
+    const t = (i/track.size-start)/(end-start);
+    return side * (track.width+3) * Math.max(0,Math.min(1,t*6,(1-t)*6));
+  });
+  assert.ok(inside < length(() => 0)-7);
+});
+
+test('Terrain hazards telegraph, slow grounded karts and leave jumping karts alone', () => {
+  const coast = createTrack(courses.coast.points,courses.coast);
+  const waves = makeCourseHazards(coast);
+  moveCourseHazards(coast,waves,2);
+  assert.equal(waves[0].warning,true);
+  assert.equal(waves[0].active,false);
+  moveCourseHazards(coast,waves,3.4);
+  const wave = waves[0];
+  assert.equal(wave.active,true);
+  const racer = raceWith(entrant(1)).racers[0];
+  Object.assign(racer.car,{ x:wave.x,z:wave.z,ground:wave.y,y:2 });
+  applyCourseHazards(racer,[wave],3.4,() => {});
+  assert.equal(racer.car.slow,0);
+  racer.car.y = 0;
+  applyCourseHazards(racer,[wave],3.4,() => {});
+  assert.ok(racer.car.slow > 0);
+
+  const attic = createTrack(courses.attic.points,courses.attic);
+  const spools = makeCourseHazards(attic);
+  moveCourseHazards(attic,spools,0);
+  const original = { ...spools[0] };
+  moveCourseHazards(attic,spools,1.68);
+  assert.ok(Math.hypot(spools[0].x-original.x,spools[0].z-original.z) > 6);
+});
+
+test('The item gesture needs two fresh shakes with a steady wheel while armed', () => {
+  const state = { count:0, angle:null, at:-Infinity };
+  const sample = (count,angle,now,armed=true) => itemShake(state,{ count,angle,now,armed });
+  assert.equal(sample(1,0,100,false),false);
+  assert.equal(sample(2,0,300),false);
+  assert.equal(sample(3,.29,510),false,'turning the wheel cancels the pair');
+  assert.equal(sample(4,.08,700),false);
+  assert.equal(sample(5,.12,940),true);
+  assert.equal(sample(5,.12,951),false,'one acknowledgement per pair');
+  assert.equal(sample(6,.08,1100),false);
+  assert.equal(sample(7,.08,2000),false,'the first shake expired');
+  assert.equal(sample(8,null,2200),false,'missing pose cannot authorize a shake');
 });
 
 test('Silence clears live input and sustained silence can finish a race with assisted results', () => {

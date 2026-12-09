@@ -39,15 +39,15 @@ export function createEffects(scene, world, cold) {
     for (let i=0;i<strength;i++) {
       const x = car.x - Math.sin(car.heading) * 1.15 + (Math.random()-.5) * 1.6;
       const z = car.z - Math.cos(car.heading) * 1.15 + (Math.random()-.5) * 1.6;
-      active.push({kind,x,z,y:car.y + .38,vx:(Math.random()-.5)*8,vy:Math.random()*4,
+      active.push({kind,x,z,y:car.ground + car.y + .38,ground:car.ground,vx:(Math.random()-.5)*8,vy:Math.random()*4,
         vz:(Math.random()-.5)*8,age:0,life:.26+Math.random()*.36});
     }
   }
 
-  function draw(race,dt,quality,time) {
+  function draw(race,dt,effects,time) {
     const { racers, hazards } = race;
     racers.forEach(({ car }, i) => {
-      stamp(shadows,i,car.x,.029,car.z,3.9+car.y*.7,1,5.1+car.y*.7,car.heading);
+      stamp(shadows,i,car.x,car.ground+.029,car.z,3.9+car.y*.7,1,5.1+car.y*.7,car.heading);
     });
     shadows.count = racers.length;
     shadows.instanceMatrix.needsUpdate = true;
@@ -57,15 +57,15 @@ export function createEffects(scene, world, cold) {
       for (const racer of racers) {
         const { car } = racer;
         if (car.y > .2 || car.speed < 5) continue;
-        if (quality > 0 && car.drifting) burst(racer,2);
-        if (quality > 0 && !racer.surface) burst(racer,2,'dust');
+        if (effects && car.drifting) burst(racer,2);
+        if (effects && !racer.surface) burst(racer,2,'dust');
         if (car.drifting) for (const side of [-1,1]) {
           marks.push({ x: car.x - Math.sin(car.heading) - Math.cos(car.heading)*side*1.13,
-            z: car.z - Math.cos(car.heading) + Math.sin(car.heading)*side*1.13, yaw: car.heading, time });
+            z: car.z - Math.cos(car.heading) + Math.sin(car.heading)*side*1.13, y:car.ground, yaw:car.heading, time });
         }
       }
       while (marks.length && (marks.length > 240 || time - marks[0].time > 6)) marks.shift();
-      marks.forEach(({x,z,yaw},i) => stamp(skids,i,x,.016,z,.31,1,1.65,yaw));
+      marks.forEach(({x,y,z,yaw},i) => stamp(skids,i,x,y+.016,z,.31,1,1.65,yaw));
       skids.count = marks.length;
       skids.instanceMatrix.needsUpdate = true;
     }
@@ -78,7 +78,7 @@ export function createEffects(scene, world, cold) {
       const mesh = p.kind === 'spark' ? sparks : dust;
       if (mesh.count >= mesh.instanceMatrix.count) continue;
       const size = p.kind === 'spark' ? .09 * (1 - p.age/p.life) : .16 + p.age * .72;
-      stamp(mesh,mesh.count++,p.x,Math.max(.13,p.y),p.z,size,size,size * 1.7);
+      stamp(mesh,mesh.count++,p.x,Math.max(p.ground+.13,p.y),p.z,size,size,size * 1.7);
     }
     sparks.instanceMatrix.needsUpdate = dust.instanceMatrix.needsUpdate = true;
     for (const [h, model] of hazardMeshes) if (!hazards.includes(h)) {
@@ -93,7 +93,10 @@ export function createEffects(scene, world, cold) {
         scene.add(model);
         hazardMeshes.set(h,model);
       }
-      model.position.set(h.x, type === 2 ? h.target.car.y + h.ttl * 9 : type === 1 ? .78 : .58, h.z);
+      const i = race.track.locate(h.x,h.z,h.owner.index).index;
+      const elevation = type === 2 ? h.target.car.ground + h.target.car.y + h.ttl * 9 :
+        race.track.elevation(i,h.x,h.z) + (type === 1 ? .78 : .58);
+      model.position.set(h.x,elevation,h.z);
       model.rotation.y = type === 1 ? Math.atan2(h.vx,h.vz) : time * 3;
     }
   }
