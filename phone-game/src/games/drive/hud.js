@@ -25,21 +25,23 @@ export function createHud(parent, views, track, race) {
     const [x,y,w,h] = boxes[i];
     racer.box = boxes[i];
     panel.className = 'kart-hud';
+    if (y + h === 1 && x > 0) panel.classList.add('kart-hud-center-gauge');
+    if (y + h === 1 && x + w < 1) panel.classList.add('kart-hud-center-map');
     Object.assign(panel.style, {
       left: `${x*100}%`,top: `${y*100}%`,width: `${w*100}%`,height: `${h*100}%`
     });
-    panel.style.setProperty('--slot',racer.color);
-    panel.innerHTML = `<div class="kart-rank"><strong data-field="rank"></strong><div><span data-field="name"></span><small data-field="lap"></small></div></div>
-      <div class="kart-item"><b data-field="glyph"></b><span data-field="item"></span></div>
-      <div class="kart-gauge"><strong data-field="speed"></strong><small>km/h</small></div>
-      <div class="kart-map"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
-      <path d="M${route}Z" fill="none" stroke="#131923" stroke-width="7"/>
-      <path d="M${route}Z" fill="none" stroke="#a1adbd" stroke-width="2.4"/>
-      <circle cx="${start[0]}" cy="${start[1]}" r="3.8" fill="white"/>
+    panel.style.setProperty('--player-color',racer.color);
+    panel.innerHTML = `<div class="kart-rank pixel-panel"><strong data-field="rank"></strong>
+      <div><span class="pixel-badge pixel-player"><span data-field="name"></span></span><small data-field="lap"></small></div></div>
+      <div class="kart-item pixel-badge"><b data-field="glyph" aria-hidden="true"></b><span data-field="item"></span></div>
+      <div class="kart-gauge pixel-panel"><strong data-field="speed"></strong><small>km/h</small></div>
+      <div class="kart-map pixel-panel"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
+      <path class="kart-map-track" d="M${route}Z"/>
+      <rect class="kart-map-start" x="${start[0]-3}" y="${start[1]-3}" width="6" height="6"/>
       ${race.racers.filter(r => r !== racer).concat(racer).map(r =>
-        `<circle data-number="${r.number}" r="${r === racer ? 4.6 : 3}" fill="${r.color}" stroke="#172129" stroke-width="1.1"/>`).join('')}
+        `<rect data-number="${r.number}" width="${r === racer ? 8 : 6}" height="${r === racer ? 8 : 6}" fill="${r.color}" stroke="var(--qa-shadow)" stroke-width="1.2"/>`).join('')}
       </svg></div>
-      <div class="kart-feedback" data-field="note"></div><div class="kart-haze"></div><div class="kart-wind"></div>`;
+      <div class="kart-feedback pixel-toast" data-field="note" role="status"></div><div class="kart-haze"></div><div class="kart-wind"></div>`;
     const fields = Object.fromEntries([...panel.querySelectorAll('[data-field]')].map(el => [el.dataset.field,el]));
     const dots = Array.from(panel.querySelectorAll('[data-number]'));
     fields.name.textContent = racer.name;
@@ -56,19 +58,26 @@ export function createHud(parent, views, track, race) {
         `${Math.min(racer.laps + 1, race.laps)} / ${race.laps} 바퀴`;
       fields.glyph.textContent = item?.icon ?? '◇';
       fields.item.textContent = item?.name ?? '아이템 없음';
-      fields.glyph.style.color = item?.color ?? '#b3b9c1';
+      fields.glyph.style.color = item?.color ?? 'var(--qa-muted)';
       fields.speed.textContent = Math.round(Math.abs(racer.car.speed) * 3.6);
       const { car } = racer;
-      fields.note.textContent = racer.noteUntil > race.elapsed ? racer.note : racer.offline > .5 && !racer.bot ?
+      const hasNote = racer.noteUntil > race.elapsed;
+      const disconnected = racer.offline > .5 && !racer.bot;
+      const note = hasNote ? racer.note : disconnected ?
         (racer.offline > 2 ? 'AI가 대신 달려요' : '폰 연결을 기다려요') :
         car.charge >= .55 ? '드리프트를 놓아 부스트해요' : '';
+      if (fields.note.textContent !== note) {
+        fields.note.textContent = note;
+        fields.note.dataset.tone = hasNote ? racer.noteTone : disconnected ? 'warning' : '';
+      }
       panel.classList.toggle('mist', car.fog > 0);
       panel.classList.toggle('rush', car.boost > 0);
       for (const dot of dots) {
         const { car } = race.racers[Number(dot.dataset.number) - 1];
         const [x,z] = coord(car.x,car.z);
-        dot.setAttribute('cx', x);
-        dot.setAttribute('cy', z);
+        const offset = Number(dot.getAttribute('width')) / 2;
+        dot.setAttribute('x', Math.round(x) - offset);
+        dot.setAttribute('y', Math.round(z) - offset);
       }
     }
   }
