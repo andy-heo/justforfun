@@ -5,8 +5,9 @@ import {
 } from './run.js';
 import { makeWinterTrack } from './winter.js';
 import { winterBeat } from './beat.js';
+import { glyph, healthMeter } from './ui.js';
+import '../../platform/pixel.css';
 import './rudolph.css';
-import './scene-light.css';
 
 const COUNT_IN = 3;
 const DEMO_SEED = 726951;
@@ -16,12 +17,18 @@ export function createGame(ctx) {
   canvas.className = 'rd-track';
   canvas.setAttribute('aria-label', '오로라 아래 펼쳐진 눈길');
   const overlay = document.createElement('section');
-  overlay.className = 'rd-hud';
+  overlay.className = 'rd-hud pixel-ui';
   overlay.innerHTML = `
-    <header class="rd-title"><span>❄</span><h1>가장 빠른 루돌프</h1></header>
-    <div class="rd-clock"><span>생존 시간</span><strong>00:00.0</strong><small>26 km/h</small></div>
-    <div class="rd-start"><strong>3</strong><p>눈길을 달릴 준비를 해요</p></div>
-    <footer class="rd-key"><span><i>↑</i> 바위를 뛰어넘어요</span><span><i>↓</i> 나뭇가지 아래로 숙여요</span></footer>
+    <header class="rd-title pixel-panel">
+      <span class="rd-title-icon pixel-badge">${glyph('snow')}</span>
+      <h1>가장 빠른 루돌프</h1>
+    </header>
+    <div class="rd-clock pixel-panel"><span>생존 시간</span><strong>00:00.0</strong><small>26 km/h</small></div>
+    <div class="rd-start pixel-toast" role="status"><strong>3</strong><p>눈길을 달릴 준비를 해요</p></div>
+    <footer class="rd-key pixel-panel">
+      <span><i class="pixel-badge">${glyph('jump')}</i> 바위를 뛰어넘어요</span>
+      <span><i class="pixel-badge">${glyph('duck')}</i> 나뭇가지 아래로 숙여요</span>
+    </footer>
   `;
   ctx.stage.append(canvas, overlay);
   const headsUp = overlay.querySelector('.rd-clock strong');
@@ -38,12 +45,12 @@ export function createGame(ctx) {
 
   const racers = entries.map((player) => {
     const card = document.createElement('section');
-    card.className = 'rd-lane';
-    card.style.setProperty('--scarf', player.color);
-    card.innerHTML = '<strong></strong><div class="rd-hearts" aria-label="하트 3개">♥♥♥</div><small></small>';
+    card.className = 'rd-lane pixel-panel';
+    card.style.setProperty('--player-color', player.color);
+    card.innerHTML = `<span class="rd-player pixel-badge pixel-player"><strong></strong></span>${healthMeter}<small></small>`;
     card.querySelector('strong').textContent = player.name;
     overlay.append(card);
-    return { player, card, runner: newRunner(), botIndex: 0, cheerAt: -Infinity };
+    return { player, card, meter: card.querySelector('progress'), runner: newRunner(), botIndex: 0, cheerAt: -Infinity };
   });
   const track = makeWinterTrack(canvas, racers.length);
   racers.forEach(({ card }, i) => {
@@ -158,8 +165,12 @@ export function createGame(ctx) {
     }
     const startsIn = (began - now) / 1000;
     count.hidden = startsIn < -.67;
-    countValue.textContent = startsIn > 0 ? Math.ceil(startsIn) : '출발!';
-    countLabel.hidden = startsIn <= 0;
+    const cue = startsIn > 0 ? String(Math.ceil(startsIn)) : '출발!';
+    if (countValue.textContent !== cue) {
+      countValue.textContent = cue;
+      count.dataset.started = String(startsIn <= 0);
+      countLabel.hidden = startsIn <= 0;
+    }
     const time = clockText(finishedAt ?? clock);
     if (headsUp.textContent !== time) headsUp.textContent = time;
     const sceneryTime = (now - began) / 1000;
@@ -170,10 +181,8 @@ export function createGame(ctx) {
       nextStatus = now + 110;
       speed.textContent = speedText(finishedAt ?? clock);
       for (const racer of racers) {
-        const { runner, card, player } = racer;
-        const hearts = card.querySelector('.rd-hearts');
-        hearts.textContent = '♥'.repeat(runner.hearts) + '♡'.repeat(3 - runner.hearts);
-        hearts.setAttribute('aria-label', `하트 ${runner.hearts}개`);
+        const { runner, card, meter, player } = racer;
+        if (meter.value !== runner.hearts) meter.value = runner.hearts;
         card.dataset.out = String(runner.ended !== null);
         card.querySelector('small').textContent = runner.ended !== null
           ? `탈락 · ${clockText(runner.ended)}`

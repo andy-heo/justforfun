@@ -1,43 +1,44 @@
 import { GestureDetector, gestureSettings } from './gesture.js';
 import { STUMBLE_LENGTH, clockText } from './run.js';
+import { glyph, healthMeter } from './ui.js';
+import '../../platform/pixel.css';
 import './rudolph.css';
-import './scene-light.css';
 
 const labels = {
-  jump: ['↑', '뛰어요!'],
-  duck: ['↓', '숙여요!'],
-  hit: ['✦', '부딪혔어요!'],
-  run: ['❄', '달리고 있어요']
+  jump: ['jump', '뛰어요!'],
+  duck: ['duck', '숙여요!'],
+  hit: ['hit', '부딪혔어요!'],
+  run: ['snow', '달리고 있어요']
 };
 
 export function createPad(ctx) {
   const panel = document.createElement('section');
-  panel.className = 'rd-pad';
-  panel.style.setProperty('--scarf', ctx.player.color);
+  panel.className = 'rd-pad pixel-ui pixel-panel';
+  panel.style.setProperty('--player-color', ctx.player.color);
   panel.innerHTML = `
     <header class="rd-pad-head">
-      <div><small>가장 빠른 루돌프</small><strong></strong></div>
-      <div class="rd-pad-hearts" aria-label="하트 3개">♥♥♥</div>
+      <div><small>가장 빠른 루돌프</small><span class="rd-player pixel-badge pixel-player"><strong></strong></span></div>
+      ${healthMeter}
     </header>
-    <div class="rd-pad-readout">
-      <div class="rd-pad-icon" aria-hidden="true">❄</div>
-      <strong class="rd-pad-pose" aria-live="polite">출발을 기다려요</strong>
+    <div class="rd-pad-readout pixel-panel">
+      <div class="rd-pad-icon pixel-badge">${glyph('snow')}</div>
+      <p class="rd-pad-pose pixel-toast" role="status">출발을 기다려요</p>
       <time>00:00.0</time>
-      <span class="rd-pad-speed">26 km/h</span>
+      <span class="rd-pad-speed pixel-badge">26 km/h</span>
     </div>
     <div class="rd-pad-actions">
-      <button type="button" data-action="jump"><b>↑</b> 뛰어요</button>
-      <button type="button" data-action="duck"><b>↓</b> 숙여요</button>
+      <button type="button" class="pixel-button" data-action="jump" data-tone="warning">${glyph('jump')} 뛰어요</button>
+      <button type="button" class="pixel-button" data-action="duck" data-tone="primary">${glyph('duck')} 숙여요</button>
     </div>
-    <button type="button" class="rd-cheer" hidden>❄ 친구를 응원해요</button>
+    <button type="button" class="rd-cheer pixel-button" data-tone="primary" hidden>${glyph('snow')} 친구를 응원해요</button>
     <p class="rd-pad-hint">화면을 위아래로 밀어도 돼요</p>
   `;
   panel.querySelector('.rd-pad-head strong').textContent = ctx.player.name;
-  const hearts = panel.querySelector('.rd-pad-hearts');
+  const hearts = panel.querySelector('progress');
   const clock = panel.querySelector('time');
   const speed = panel.querySelector('.rd-pad-speed');
   const title = panel.querySelector('.rd-pad-pose');
-  const icon = panel.querySelector('.rd-pad-icon');
+  const icon = panel.querySelector('.rd-pad-icon .rd-glyph');
   const hint = panel.querySelector('.rd-pad-hint');
   const controls = panel.querySelector('.rd-pad-actions');
   const cheer = panel.querySelector('.rd-cheer');
@@ -54,10 +55,13 @@ export function createPad(ctx) {
   let lastGesture = -Infinity;
   let hostPose = 'run';
 
-  function show(pose, text, glyph) {
-    panel.dataset.pose = pose;
+  function show(pose, text, mark) {
+    if (panel.dataset.pose !== pose) {
+      panel.dataset.pose = pose;
+      title.dataset.tone = pose === 'hit' || pose === 'jump' ? 'warning' : 'primary';
+    }
     const [symbol, label] = labels[pose] ?? labels.run;
-    if (icon.textContent !== (glyph ?? symbol)) icon.textContent = glyph ?? symbol;
+    if (icon.dataset.glyph !== (mark ?? symbol)) icon.dataset.glyph = mark ?? symbol;
     if (title.textContent !== (text ?? label)) title.textContent = text ?? label;
   }
 
@@ -122,8 +126,7 @@ export function createPad(ctx) {
     ready = event.count === 0;
     out = event.out;
     hostPose = event.pose;
-    hearts.textContent = '♥'.repeat(event.hearts) + '♡'.repeat(3 - event.hearts);
-    hearts.setAttribute('aria-label', `하트 ${event.hearts}개`);
+    if (hearts.value !== event.hearts) hearts.value = event.hearts;
     clock.textContent = clockText(event.time);
     speed.textContent = event.speed;
     cheer.hidden = !out;
@@ -136,9 +139,9 @@ export function createPad(ctx) {
     } else if (event.type === 'cheered') {
       ctx.vibrate(23);
       flashUntil = performance.now() + 550;
-      show('out', '응원을 보냈어요!', '✧');
+      show('out', '응원을 보냈어요!', 'hit');
     } else if (!ready) {
-      show('ready', `출발까지 ${event.count}초`, '❄');
+      show('ready', `출발까지 ${event.count}초`, 'snow');
     }
   });
 
@@ -153,7 +156,7 @@ export function createPad(ctx) {
     if (move.action && now - lastGesture > 310) act(move.action, 'motion');
     updateHeld(move.duckHeld);
     if (ready && now >= flashUntil) {
-      if (out) show('out', '달리기를 마쳤어요', '❄');
+      if (out) show('out', '달리기를 마쳤어요', 'snow');
       else show(hostPose);
     }
     const message = out ? '친구에게 눈꽃을 보내요' : ctx.sensors.motion ? '폰을 위아래로 움직이거나 화면을 밀어요' : '화면을 위아래로 밀어도 돼요';
