@@ -8,15 +8,12 @@ export function dressLake(world) {
     const z = Math.sin(i * 1.23) * .8;
     const bank = mesh(new T.DodecahedronGeometry(1, 0), ['#858557', '#6c8355', '#9a9570'][i % 3], shore, x, -.22, z - 3.85);
     bank.scale.set(2.7, .84 + (i % 4) * .19, 3.6);
+    world.art.surface(bank.material, 'field', 2, false);
     const rock = mesh(new T.DodecahedronGeometry(1, 0), '#717a70', shore, x + .35, -.18, z - .85);
     rock.scale.set(.83, .5, .75);
     if (i % 2 === 0) {
       const h = 2.4 + i % 5 * .37;
-      cylinder(.11, .2, h, '#674f40', shore, x, h * .55, z - 5);
-      for (let j = 0; j < 2; j++) {
-        const crown = mesh(new T.IcosahedronGeometry(1, 1), j ? '#527952' : '#456a59', shore, x + j * .3, h + j * .68, z - 5);
-        crown.scale.set(1.08, 1.2, 1);
-      }
+      world.art.tree(x - 2, .12, z - 15, h * .69, h + 1.3, i % 3 ? 2 : 5);
     }
     effects.shadow(x - 2, -.482, z - 11.2, 3.2, 2.8);
   }
@@ -31,7 +28,10 @@ export function dressLake(world) {
     reeds.setMatrixAt(i, stem.matrix);
   }
   scene.add(reeds);
+  world.art.surface(reeds.material, 'foliage');
   const dock = group(scene, 5.5, -.16, -8);
+  world.art.surface(box(.82, .45, .045, '#e6b470', dock, 0, .34, 2.36).material, 'fabric');
+  world.art.sign(dock, 1.03, .58, 1.7, 0, .86);
   for (let i = 0; i < 13; i++) box(2.05, .14, .31, i % 2 ? '#9d704e' : '#ba8660', dock, 0, 0, i * .33 - 1.75);
   for (const x of [-.83, .83]) {
     for (const z of [-1.6, 1.75]) cylinder(.095, .115, 1.1, '#75543f', dock, x, -.13, z);

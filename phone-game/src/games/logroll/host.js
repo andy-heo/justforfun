@@ -16,10 +16,15 @@ export function createGame(ctx) {
       dressLake(world);
       world.effects.shadow(0, -.489, 0, 12, 3.2);
       log = group(scene, 0, -.21, 0);
+      for (const e of entries) e.shadow = world.effects.shadow(0, .747, 0, .78, .78);
       const wood = cylinder(.96, .96, 10.8, '#895137', log, 0, 0, 0);
+      wood.material.dispose();
+      wood.material = new T.MeshStandardMaterial({ color: '#f4cf9f', roughness: .89 });
+      world.art.surface(wood.material, 'bark', 4);
       wood.rotation.z = Math.PI / 2;
       for (const sign of [-1, 1]) {
         const cap = cylinder(.9, .9, .035, '#c9955c', log, sign * 5.41, 0, 0);
+        world.art.surface(cap.material, 'wood');
         cap.rotation.z = Math.PI / 2;
         for (let i = 1; i < 5; i++) {
           const ring = mesh(new T.TorusGeometry(.16 * i, .018, 5, 28), '#91653f', log, sign * 5.44, 0, 0);
@@ -105,6 +110,8 @@ export function createGame(ctx) {
             const fallAge = e.state.score === null ? -1 : t - e.state.score;
             const fall = clamp((fallAge - .24) * 2.35, 0, 1);
             e.actor.root.position.set((e.i - (entries.length - 1) / 2) * 2.15, .74 + jump - fall * 1.85, e.state.lean * .65 + fall * 1.9);
+            e.shadow.position.set(e.actor.root.position.x, .75 + wave * .2, e.state.lean * .65);
+            e.shadow.material.opacity = (1 - .72 * jump) * (1 - fall);
             const mode = fall ? 'fall' : fallAge >= 0 ? 'flail' : jump ? 'jump' : elapsed < .09 ? 'brace' : elapsed < .68 ? 'land' : Math.abs(e.state.lean) > .57 ? 'flail' : 'balance';
             e.actor.pose(mode, t, fall || (mode === 'balance' ? e.state.lean : mode === 'jump' ? .5 + jump * .54 : 1));
             if (fall > .62 && splashPending.delete(e)) {

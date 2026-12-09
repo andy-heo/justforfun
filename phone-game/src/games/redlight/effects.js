@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-export function createEffects(scene) {
+export function createEffects(scene, sprite) {
   const contactCanvas = document.createElement('canvas');
   contactCanvas.width = contactCanvas.height = 64;
   const paint = contactCanvas.getContext('2d');
@@ -27,7 +27,9 @@ export function createEffects(scene) {
   const entries = Array.from({ length: count }, () => ({ ttl: 0 }));
   geometry.setAttribute('position', new T.BufferAttribute(positions, 3).setUsage(T.DynamicDrawUsage));
   geometry.setAttribute('color', new T.BufferAttribute(colors, 3).setUsage(T.DynamicDrawUsage));
-  const points = new T.Points(geometry, new T.PointsMaterial({ size: .13, vertexColors: true, transparent: true, opacity: .76, depthWrite: false }));
+  const points = new T.Points(geometry, new T.PointsMaterial({
+    size: sprite ? .29 : .13, map: sprite, vertexColors: true, transparent: true, opacity: .82, depthWrite: false
+  }));
   points.frustumCulled = false;
   scene.add(points);
   let next = 0;

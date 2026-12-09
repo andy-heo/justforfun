@@ -19,3 +19,5 @@
 .redlight-chant[hidden]{display:none}
 .redlight-chant b{color:#a4a7c2}
 .redlight-chant .lit{color:#ffd986;text-shadow:0 2px #9b462a}
+.party-moment-art{position:absolute;right:calc(100% + 14px);top:0;width:clamp(54px,8vw,118px);aspect-ratio:1;object-fit:cover;border:2px solid #fff1cf;box-shadow:4px 4px #251e49;transform:rotate(-5deg)}
+.party-moment-art[hidden]{display:none}
