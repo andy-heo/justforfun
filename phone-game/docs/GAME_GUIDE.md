@@ -23,6 +23,8 @@ export default {
 
 ### host.js
 
+Size your renderer and HUD from `ctx.stage`. During live play the arcade reserves a strip above it for phone connection warnings.
+
 ```js
 export function createGame(ctx) {
   const scores = new Map(ctx.players.map((p) => [p.id, 0]));

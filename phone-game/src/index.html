@@ -20,11 +20,13 @@
       <main id="scene-content" class="scene-content"></main>
       <footer class="foot"><span id="connection"></span><a href="/lab/">센서 시험</a></footer>
     </div>
-    <main id="stage" class="game-stage" hidden></main>
+    <div id="play-surface" class="play-surface">
+      <main id="stage" class="game-stage" hidden></main>
+    </div>
     <div id="play-tools" class="play-tools" hidden></div>
     <div id="play-link" class="play-link" hidden>
-      <div id="play-link-notice" role="status"></div>
-      <div id="play-link-strip" class="play-link-strip" aria-label="플레이어 연결 상태"></div>
+      <div id="play-link-notice" role="status" hidden></div>
+      <div id="play-link-strip" class="play-link-strip" aria-label="플레이어 연결 상태" aria-live="polite"></div>
     </div>
     <script type="module" src="./arcade/main.js"></script>
   </body>

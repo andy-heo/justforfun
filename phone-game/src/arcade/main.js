@@ -9,7 +9,7 @@ import { mascot, pixelIcon } from '../platform/brand.js';
 import { fullscreenControls } from '../platform/fullscreen.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobby-ui.js';
-import { linkBadge, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
+import { linkBadge, linkWarning, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
@@ -25,6 +25,7 @@ import './arcade.css';
 const content = document.querySelector('#scene-content');
 const shell = document.querySelector('#shell');
 const stage = document.querySelector('#stage');
+const playSurface = document.querySelector('#play-surface');
 const playTools = document.querySelector('#play-tools');
 const fullscreen = fullscreenControls();
 document.querySelector('#fullscreen-slot').append(fullscreen.control('fullscreen'));
@@ -202,15 +203,15 @@ function chip(player, text = player.name) {
   return node;
 }
 
-function playerSignal(player) {
-  const badge = linkBadge(player.id);
+function playerSignal(player, compact = false) {
+  const badge = linkBadge(player.id, { compact });
   renderLinkBadge(badge, players.get(player.id)?.link ?? measuring, { duration: true });
   return badge;
 }
 
-function linkedPlayer(player) {
+function linkedPlayer(player, { compact = false, name = player.name } = {}) {
   const node = element('span', 'linked-player');
-  node.append(chip(player), playerSignal(player));
+  node.append(chip(player, name), playerSignal(player, compact));
   return node;
 }
 
@@ -256,16 +257,27 @@ function updatePlayerLinks(sendReports = false) {
     const player = players.get(Number(badge.dataset.linkPlayer));
     if (player) renderLinkBadge(badge, player.link, { duration: true });
   }
-  if (playLink.hidden) return;
-  const notices = racers.filter(({ link }) => ['offline', 'asleep'].includes(link.state))
-    .map(({ name, link }) => `${name} 연결 끊김${link.state === 'asleep' ? ' · 화면 꺼짐' : ''}`);
-  const text = [relayWarning(), ...notices].filter(Boolean).join(' · ');
-  if (playLinkNotice.textContent !== text) playLinkNotice.textContent = text;
+  if (phase === 'play' && !demo) updatePlayLinks();
+}
+
+function updatePlayLinks() {
+  const warning = relayWarning();
+  if (playLinkNotice.textContent !== warning) playLinkNotice.textContent = warning;
+  playLinkNotice.hidden = !warning;
+  for (const entry of playLinkStrip.children) {
+    entry.hidden = !linkWarning(entry.lastElementChild.dataset.state);
+  }
+  playLink.hidden = !warning && !playLinkStrip.querySelector('.linked-player:not([hidden])');
+}
+
+function refreshPlayLinks() {
+  playLinkStrip.replaceChildren(...racers.map((player) => linkedPlayer(player, { compact: true })));
+  updatePlayLinks();
 }
 
 function refreshPlayers() {
   const list = markedPlayers();
-  strip.replaceChildren(...list.map(linkedPlayer));
+  strip.replaceChildren(...list.map((player) => linkedPlayer(player, { compact: true })));
   if (!list.length) strip.append(element('span', 'muted', '폰을 연결해 주세요'));
 }
 
@@ -274,7 +286,7 @@ function refresh() {
   if (phase === 'lobby') renderLobby();
   if (phase === 'calibrate') renderCalibration();
   if (phase === 'results') renderResults();
-  if (phase === 'play' && !demo) playLinkStrip.replaceChildren(...racers.map(linkedPlayer));
+  if (phase === 'play' && !demo) refreshPlayLinks();
 }
 
 const link = new HostLink(room, {
@@ -434,7 +446,8 @@ function changeScene(next) {
   shell.hidden = next === 'play';
   stage.hidden = next !== 'play';
   playTools.hidden = next !== 'play';
-  playLink.hidden = next !== 'play' || demo;
+  playLink.hidden = true;
+  playSurface.classList.toggle('play-surface-live', next === 'play' && !demo);
   if (next !== 'home') {
     previewFocus = null;
     updateCards();
@@ -978,8 +991,7 @@ async function startPlay(preview = false) {
   playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', demo ? stopPlay : askToEnd), playFullscreen);
   if (audio?.state !== 'running') playTools.append(button('소리 켜기', (event) => { unlockAudio(); event.currentTarget.remove(); }));
   if (!demo) {
-    playLinkStrip.replaceChildren(...racers.map(linkedPlayer));
-    playTools.append(playLink);
+    refreshPlayLinks();
     updatePlayerLinks();
   }
   broadcast();
@@ -1137,7 +1149,7 @@ function renderResults() {
     if (status) detail.append(element('span', 'result-save', status));
     item.append(
       element('span', 'rank', row.rank ? `${row.rank}위` : '—'),
-      chip(player, row.nickname || player.name),
+      linkedPlayer(player, { compact: true, name: row.nickname || player.name }),
       detail,
       element('strong', 'score', scoreText(row.score, game.score))
     );

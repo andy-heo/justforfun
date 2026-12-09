@@ -13,14 +13,24 @@ function icons() {
   return group;
 }
 
-export function linkBadge(playerId) {
+export function linkBadge(playerId, { compact = false } = {}) {
   const badge = element('span', 'link-badge');
+  if (compact) {
+    badge.classList.add('link-badge-compact');
+    badge.setAttribute('role', 'img');
+  }
   if (playerId !== undefined) badge.dataset.linkPlayer = playerId;
   const bars = element('span', 'link-bars');
   bars.setAttribute('aria-hidden', 'true');
   bars.append(element('i'), element('i'), element('i'));
   badge.append(bars, icons(), element('span', 'link-label'));
   return badge;
+}
+
+export function linkWarning(state) {
+  if (state === 'poor') return labels.poor;
+  if (state === 'offline' || state === 'asleep') return labels.offline;
+  return '';
 }
 
 function since(ms) {
@@ -45,7 +55,11 @@ export function renderLinkBadge(badge, quality, { name, duration = false } = {})
   badge.dataset.state = state;
   badge.dataset.path = direct === true ? 'direct' : direct === false ? 'relay' : '';
   const label = badge.lastElementChild;
-  if (label.textContent !== text) label.textContent = text;
+  const visible = badge.classList.contains('link-badge-compact') ? linkWarning(state) : text;
+  if (label.textContent !== visible) label.textContent = visible;
+  if (badge.classList.contains('link-badge-compact') && badge.getAttribute('aria-label') !== status) {
+    badge.setAttribute('aria-label', status);
+  }
   const detail = name ? text : `${text} · ${linkDetails(quality)}`;
   if (badge.title !== detail) badge.title = detail;
 }

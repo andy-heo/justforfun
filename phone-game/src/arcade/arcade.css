@@ -5,6 +5,12 @@
 .players { flex:1; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
 .linked-player { display:inline-grid; align-content:center; justify-items:start; min-width:0; gap:4px; }
 .linked-player > .chip { max-width:100%; }
+.players .linked-player,.result-row .linked-player { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
+.players .link-badge,.result-row .link-badge { font-size:1.125rem; }
+.players .link-bars,.result-row .link-bars { height:22px; gap:3px; }
+.players .link-bars i,.result-row .link-bars i { width:6px; height:8px; }
+.players .link-bars i:nth-child(2),.result-row .link-bars i:nth-child(2) { height:15px; }
+.players .link-bars i:nth-child(3),.result-row .link-bars i:nth-child(3) { height:22px; }
 .choice-seat .link-badge { font-size:.8rem; }
 #host-link-notice { width:min(1382px,calc(100% - 36px)); margin:10px auto 0; }
 #connection { display:inline-flex; align-items:center; gap:8px; }
@@ -69,20 +75,26 @@
 .results-intro h1 { display:flex; align-items:center; gap:12px; }
 .results-intro .pixel-icon { width:36px; height:36px; }
 .result-row { display:grid; grid-template-columns:minmax(50px,8%) minmax(80px,22%) 1fr auto; align-items:center; gap:14px; padding:13px clamp(12px,3vw,26px); }
-.result-row .chip { justify-self:start; }
+.result-row .linked-player { justify-self:start; }
 .result-save { display:block; margin-top:4px; color:var(--qa-mint); font-size:.875rem; }
 .rank { color:var(--qa-gold); font-size:22px; font-weight:700; }
 .score { font-size:clamp(18px,2.8vw,33px); color:var(--qa-sky); }
-.game-stage { position:fixed; inset:0; }
+.arcade { --play-link-height:42px; }
+.play-surface { position:fixed; inset:0; overflow:clip; }
+.play-surface:has(> .game-stage[hidden]) { display:none; }
+/* 연결 상태가 바뀌어도 게임 화면의 크기는 그대로예요. */
+.play-surface-live { top:calc(env(safe-area-inset-top, 0px) + var(--play-link-height)); }
+.game-stage { position:relative; width:100%; height:100%; }
 .loading-game { display:grid; place-items:center; height:100%; margin:0; font-family:var(--qa-font); }
 .play-tools { display:flex; position:fixed; bottom:76px; left:50%; z-index:5; gap:8px; transform:translateX(-50%); }
 .play-tools button { font-size:14px; }
-.play-link { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); pointer-events:none; display:grid; gap:5px; width:max-content; max-width:95vw; }
-.play-link-strip { display:flex; flex-wrap:wrap; gap:5px; justify-content:center; }
-.play-link-strip .linked-player { display:flex; align-items:center; padding:3px 6px; border:1px solid var(--qa-edge); background:var(--qa-night); opacity:.92; }
-.play-link-strip .chip { padding:0 1px; border:0; background:transparent; box-shadow:none; font-size:.71rem; }
-#play-link-notice { justify-self:center; width:max-content; max-width:100%; padding:5px 9px; border:2px solid var(--qa-pink); background:#54274e; color:var(--qa-ink); font-size:.87rem; overflow-wrap:anywhere; }
-#play-link-notice:empty { display:none; }
+.play-link { position:fixed; inset:env(safe-area-inset-top, 0px) 0 auto; display:flex; align-items:center; justify-content:center; gap:8px; height:var(--play-link-height); padding-inline:8px; pointer-events:none; font:700 .875rem/1.25 var(--qa-font); }
+.play-link-strip { display:flex; min-width:0; gap:6px; }
+.play-link-strip .linked-player { display:flex; align-items:center; min-width:0; gap:6px; padding:4px 7px; border:2px solid var(--qa-edge); background:var(--qa-recessed); }
+.play-link-strip .chip { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0; border:0; background:transparent; }
+.play-link-strip .chip::before { display:inline-block; margin-inline-end:6px; }
+.play-link-strip .link-badge { flex:none; font-size:inherit; }
+#play-link-notice { max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:4px 8px; border:2px solid var(--qa-pink); background:#54274e; color:var(--qa-ink); }
 .end-dialog { width:min(420px,calc(100% - 40px)); padding:22px; color:var(--ink); }
 .end-dialog::backdrop { background:#141230c8; }
 .end-dialog h2 { margin:0; color:var(--qa-gold); }

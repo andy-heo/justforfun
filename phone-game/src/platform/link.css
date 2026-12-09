@@ -12,8 +12,9 @@
 .link-badge[data-state=good] .link-bars i:nth-child(3) { opacity:1; }
 .link-path-icon { display:none; width:13px; height:13px; flex:none; }
 .link-path-icon svg { width:100%; height:100%; fill:currentColor; shape-rendering:crispEdges; }
-.link-badge:is([data-path=direct],[data-path=relay]) .link-path-icon { display:block; }
+.link-badge:not(.link-badge-compact):is([data-path=direct],[data-path=relay]) .link-path-icon { display:block; }
 .link-badge[data-path=direct] .link-relay-icon,.link-badge[data-path=relay] .link-direct-icon { display:none; }
+.link-badge-compact .link-path-icon,.link-badge-compact .link-label:empty { display:none; }
 .link-notice { display:flex; align-items:center; gap:10px; padding:11px 14px; font-size:1rem; color:var(--qa-ink); background:#54274e; border:2px solid var(--qa-pink); box-shadow:var(--qa-panel-shadow); }
 .link-notice[data-kind=recovered] { background:#224741; border-color:var(--qa-mint); }
 .link-notice:is([data-kind=poor],[data-kind=sensors],[data-kind=no-host]) { background:#463750; border-color:var(--qa-gold); }
