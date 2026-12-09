@@ -4,6 +4,7 @@ import game from '../src/games/golf/game.js'
 import { holes, height, lie } from '../src/games/golf/course.js'
 import { chooseClub, headingToCup, shotPath } from '../src/games/golf/physics.js'
 import { SwingDetector } from '../src/games/golf/swing.js'
+import { impactLeadMs, replaySwing } from '../src/games/golf/animation.js'
 
 const address = [8,-72,0]
 const trace = [0,0,1,4,10,17,25,29,30,28,24,17,10,3,-4,-10,-16]
@@ -41,6 +42,21 @@ test('calibration changes power and a soft putt uses the smaller stroke window',
   assert.ok(strong.power > soft.power)
 })
 
+test('practice animation mirrors both sides of impact and the replay contacts the ball on cue',()=>{
+  const detector=new SwingDetector(address)
+  const poses=trace.map((pitch,i)=>{
+    detector.sample([address[0],address[1]+pitch,0],i*16,false)
+    return detector.motion
+  })
+  assert.ok(Math.max(...poses)>.65)
+  assert.ok(poses.at(-1)<-.25)
+  assert.equal(replaySwing(-impactLeadMs,1,false),0)
+  assert.ok(replaySwing(-150,1,false)>.9)
+  assert.equal(replaySwing(0,1,false),0)
+  assert.ok(replaySwing(260,1,false)<-.9)
+  assert.ok(Math.abs(replaySwing(260,1,true))<.5)
+})
+
 test('the course has nine playable greens, all par types and leaderboard variants by hole count',()=>{
   assert.equal(holes.length,9)
   assert.deepEqual(new Set(holes.map(h=>h.par)),new Set([3,4,5]))
@@ -59,6 +75,9 @@ test('stronger shots carry farther, and wind and face angle move the landing',()
   const firm=shotPath(hole,tee,aim,0,.9,0)
   assert.ok(firm.carry > soft.carry)
   assert.ok(firm.roll > 0)
+  const touchdown=firm.points[firm.landingIndex]
+  assert.ok(firm.landingIndex>0)
+  assert.equal(touchdown.y,height(hole,touchdown.x,touchdown.z))
   assert.deepEqual(firm,shotPath(hole,tee,aim,0,.9,0))
   assert.ok(shotPath(hole,tee,aim,0,.9,10).landing.x > firm.landing.x)
   assert.ok(shotPath(hole,tee,aim,0,.9,0,[3,0]).landing.x > firm.landing.x)
@@ -73,6 +92,7 @@ test('water takes a penalty and a slow putt near the pin drops',()=>{
   assert.equal(chooseClub(hole,ball),3)
   const putt=shotPath(hole,ball,headingToCup(hole,ball),3,.115,0,[3,3])
   assert.equal(putt.carry,0)
+  assert.equal(putt.landingIndex,0)
   assert.equal(putt.result,'cup')
   assert.ok(putt.roll>0)
 })

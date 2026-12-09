@@ -35,12 +35,18 @@ export class SwingDetector {
     this.previous = null
     this.axis = null
     this.ready = false
+    this.motion = 0
+    this.visualAxis = null
+    this.visualUntil = -Infinity
   }
 
   sample(orientation, time, addressed, putting = false) {
     if (orientation?.length !== 3 || !orientation.every(Number.isFinite)) return null
     const up = upVector(orientation[1],orientation[2])
     const offset = angularDistance(up,this.zero)
+    const visualAxis = this.axis ?? (time <= this.visualUntil ? this.visualAxis : null)
+    const visualAngle = visualAxis ? Math.asin(clamp(dot(up,visualAxis),-1,1))*deg : offset
+    this.motion = clamp((Math.abs(visualAngle) < 2 ? 0 : visualAngle)/(putting ? 46 : 40),-1,1)
     const limits = swingLimits
     const old = this.previous
     if (old && time <= old.time) return null
@@ -64,6 +70,8 @@ export class SwingDetector {
         const minimum = Math.max(putting ? limits.puttMinSpeed : limits.minSpeed,reference*.27)
         const live = addressed && this.held
         const duration = time-this.backAt
+        this.visualAxis = this.axis
+        this.visualUntil = time+410
         this.axis = null
         this.ready = false
         if (speed < minimum || duration < limits.minBackTime || offset > limits.address*2.5) return null

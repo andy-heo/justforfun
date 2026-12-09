@@ -5,6 +5,7 @@ import { clubs, chooseClub, distanceToCup, headingToCup, shotPath } from './phys
 import { clamp, swingLimits } from './swing.js'
 import { createView } from './view.js'
 import { createMapView } from './map.js'
+import { impactLeadMs } from './animation.js'
 
 const surfaceNames = { fairway:'페어웨이', rough:'러프', green:'그린', sand:'벙커', water:'물' }
 const relative = n => n === 0 ? 'E' : n > 0 ? '+' + n : String(n)
@@ -56,6 +57,7 @@ export function createGame(ctx) {
   let frame
   let focus = 0
   let flightAt = 0
+  let impactPlayed = false
   let disposed = false
 
   function loadHole() {
@@ -86,6 +88,8 @@ export function createGame(ctx) {
       if (state.done) continue
       state.shot = null
       state.path = null
+      state.shotStart = null
+      state.lockedAt = null
       state.pathIndex = 0
       state.aim = headingToCup(hole,state.ball)
       state.club = chooseClub(hole,state.ball)
@@ -98,6 +102,7 @@ export function createGame(ctx) {
 
   function lock(state,power,face) {
     state.shot = {power,face}
+    state.lockedAt = now
     if (!ctx.demo) expires = Math.min(expires,now+4000)
     state.player.buzz(22)
     update()
@@ -120,7 +125,8 @@ export function createGame(ctx) {
 
   function launch() {
     phase = 'flight'
-    flightAt = now
+    flightAt = now+impactLeadMs
+    impactPlayed = false
     for (const state of active()) {
       state.strokes++
       if (!state.shot) {
@@ -130,12 +136,12 @@ export function createGame(ctx) {
       }
       state.idleRounds = 0
       const {power,face} = state.shot
+      state.shotStart = state.ball
       state.path = shotPath(hole,state.ball,state.aim,state.club,power,face,wind)
       state.pathIndex = 0
       state.report = Math.round(power*100)+'% · 페이스 '+Math.round(face)+'°'
       focus = states.indexOf(state)
     }
-    if (states.some(state=>state.path)) tone(370,83,.13,.11)
     update()
   }
 
@@ -246,7 +252,7 @@ export function createGame(ctx) {
       setup:'폰을 꽉 잡아요 · 주변을 살피고 작게 휘둘러요',
       intro:'폰을 꽉 잡아요 · 작게 휘둘러요',
       aim:'각자 스윙해요 · '+remaining+'초',
-      flight:'공이 날아가요',
+      flight:now < flightAt ? '스윙해요' : '공이 움직여요',
       review:'이번 샷을 확인해요',
       card:'스코어카드를 확인해요'
     })[phase]
@@ -285,9 +291,11 @@ export function createGame(ctx) {
     if (phase !== 'aim' || state.done || state.shot || event.round !== round) return
     if (event.type === 'aim' && Math.abs(event.direction) === 1) {
       state.aim += event.direction*swingLimits.aimStep*(state.club === 3 ? .5 : 1)
+      focus = states.indexOf(state)
     }
     if (event.type === 'club' && Math.abs(event.direction) === 1) {
       state.club = (state.club + event.direction + clubs.length) % clubs.length
+      focus = states.indexOf(state)
     }
     if (['swing','practice'].includes(event.type) && Number.isFinite(event.power) && Number.isFinite(event.face)) {
       const power = clamp(event.power,.07,1), face = clamp(event.face,-swingLimits.maxFace,swingLimits.maxFace)
@@ -295,6 +303,7 @@ export function createGame(ctx) {
       else {
         const path = shotPath(hole,state.ball,state.aim,state.club,power,face,wind)
         state.preview = { power, carry:path.carry, roll:path.roll }
+        focus = states.indexOf(state)
       }
     }
     update()
@@ -311,16 +320,26 @@ export function createGame(ctx) {
       expires = now+2100
     } else if (phase === 'intro' && now >= expires) startRound()
     else if (phase === 'aim') {
+      if (!ctx.demo) {
+        const practicing = states.findIndex(state=>!state.done && !state.shot &&
+          state.player.input?.alive && Math.abs(state.player.input.values[0] ?? 0) > .38)
+        if (practicing >= 0) focus = practicing
+      }
       if (ctx.demo && expires-now < 250) for (const state of active()) if (!state.shot) bot(state)
       if (active().every(state=>state.shot) || now >= expires) launch()
     } else if (phase === 'flight') {
       const statesInFlight = states.filter(state=>state.path)
+      if (!impactPlayed && now >= flightAt && statesInFlight.length) {
+        impactPlayed = true
+        tone(370,83,.13,.11)
+        update()
+      }
       for (const state of statesInFlight) {
         const points = state.path.points
-        state.pathIndex = Math.min(points.length-1,Math.floor((now-flightAt)*.153))
+        state.pathIndex = clamp(Math.floor((now-flightAt)*.134),0,points.length-1)
         state.display = points[state.pathIndex]
       }
-      if (statesInFlight.every(state=>state.pathIndex+1 === state.path.points.length)) finishFlight()
+      if (now >= flightAt && statesInFlight.every(state=>state.pathIndex+1 === state.path.points.length)) finishFlight()
     } else if (phase === 'review') {
       focus = Math.min(states.length-1,Math.floor((now-flightAt)/(2400/states.length)))
       if (now >= expires) {
@@ -336,7 +355,7 @@ export function createGame(ctx) {
       startRound()
     }
     if (now-lastUpdate >= 500) update()
-    view.draw(states,focus,phase==='flight',dt,frameMs)
+    view.draw(states,focus,dt,frameMs,{phase,elapsed:now-flightAt,now})
     if (!disposed) frame = requestAnimationFrame(tick)
   }
   update()

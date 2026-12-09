@@ -1,303 +1,335 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { center, fairwayBorder, height, lie } from './course.js'
+import { height, slope } from './course.js'
+import { replaySwing } from './animation.js'
+import { makeGolfer } from './golfer.js'
+import { buildCourse, makeSurfaceMaps, markerHeight, material, skyLighting } from './scenery.js'
 
-const palette = {
-  green: new T.Color('#71a951'), fairway: new T.Color('#65964a'),
-  rough: new T.Color('#345f3a'), sand: new T.Color('#dac092'), water: new T.Color('#208987')
-}
-const illumination = (x,z) => Math.sin(x * 15.13 + z * 29.91) * Math.cos(z * 7.51)
-const spread = (id,seed) => {
-  const value = Math.sin(id * 127.1 + seed * 311.7) * 43758.5453
-  return value - Math.floor(value)
-}
-const material = (color, extra) => new T.MeshStandardMaterial({ color, roughness: .86, ...extra })
-
-function turfTexture() {
-  const size = 128
-  const data = new Uint8Array(size*size*4)
-  for (let y=0;y<size;y++) for (let x=0;x<size;x++) {
-    const offset = (y*size+x)*4
-    const tint = Math.round(231+illumination(x,y)*17+Math.sin(x*1.2+y*.7)*7)
-    data.set([tint,tint,tint,255],offset)
-  }
-  const texture = new T.DataTexture(data,size,size)
-  texture.wrapS = texture.wrapT = T.RepeatWrapping
-  texture.magFilter = T.LinearFilter
-  texture.minFilter = T.LinearMipmapLinearFilter
-  texture.generateMipmaps = true
-  texture.needsUpdate = true
-  return texture
+const ballRadius=.02135
+const texKeys=['map','normalMap','roughnessMap']
+function release(group,keep=new Set()) {
+  const resources=new Set()
+  group.traverse(obj=>{
+    if (obj.geometry) resources.add(obj.geometry)
+    if (!obj.material) return
+    resources.add(obj.material)
+    for(const key of texKeys) if (obj.material[key]) resources.add(obj.material[key])
+  })
+  resources.forEach(resource=>{if (!keep.has(resource)) resource.dispose()})
 }
 
-export function createView(canvas, players) {
-  const renderer = new T.WebGLRenderer({ canvas, antialias:false, powerPreference:'high-performance' })
-  renderer.toneMapping = T.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.22
-  renderer.shadowMap.type = T.PCFShadowMap
-  const scene = new T.Scene()
-  scene.background = new T.Color('#a9cddd')
-  scene.fog = new T.FogExp2('#adc8ca', .0026)
-  const sky = new T.Mesh(new T.SphereGeometry(760,28,16),new T.ShaderMaterial({
-    side:T.BackSide, depthWrite:false,
-    vertexShader:`varying vec3 ray; void main() { ray = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader:`
-      varying vec3 ray;
-      void main() {
-        vec3 dir=normalize(ray);
-        float rise=smoothstep(0.0,0.64,dir.y);
-        vec3 color=mix(vec3(0.73,0.78,0.69),vec3(0.20,0.49,0.68),rise);
-        float alignment=max(0.0,dot(dir,normalize(vec3(-0.72,0.45,0.52))));
-        color+=vec3(0.48,0.34,0.17)*(pow(alignment,19.0)+1.4*pow(alignment,200.0));
-        gl_FragColor=vec4(color,1.0);
-        #include <colorspace_fragment>
+function markers(color,geometry) {
+  const ring=(inner,outer,opacity)=>new T.Mesh(new T.RingGeometry(inner,outer,36),
+    new T.MeshBasicMaterial({color,transparent:true,opacity,side:T.DoubleSide,depthWrite:false}))
+  const ball = new T.Mesh(geometry,material('#fffdf1',{roughness:.39}))
+  const ground = ring(.112,.14,.94), air = ring(.77,1,.94), land = ring(.18,.225,.93)
+  const line=(n,opacity)=>new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(n*3),3)),
+    new T.LineBasicMaterial({color,transparent:true,opacity}))
+  const trail=line(68,.8), aim=line(45,.88)
+  air.material.depthTest=false
+  air.renderOrder=4
+  trail.frustumCulled=aim.frustumCulled=false
+  return {ball,ground,air,land,trail,aim}
+}
+
+export function createView(canvas,players) {
+  const renderer=new T.WebGLRenderer({canvas,antialias:false,powerPreference:'low-power'})
+  renderer.toneMapping=T.ACESFilmicToneMapping
+  renderer.toneMappingExposure=1.12
+  renderer.shadowMap.type=T.PCFShadowMap
+  renderer.shadowMap.autoUpdate=false
+  const scene=new T.Scene()
+  scene.fog=new T.FogExp2('#b4ccd2',.0031)
+  const sky=new T.Mesh(new T.SphereGeometry(680,26,16),new T.ShaderMaterial({
+    side:T.BackSide,depthWrite:false,
+    vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`varying vec3 ray;${skyLighting}
+      void main(){gl_FragColor=vec4(skyColor(normalize(ray)),1.0);
+      #include <colorspace_fragment>
       }`
   }))
-  sky.frustumCulled = false
-  sky.renderOrder = -1
-  scene.add(sky)
-  const camera = new T.PerspectiveCamera(49,1,.3,880)
-  const target = new T.Vector3()
-  const focus = new T.Vector3()
-  const desired = new T.Vector3()
-  const light = new T.DirectionalLight('#ffe1ad', 2.5)
-  const lightOffset = new T.Vector3(-65,62,52)
-  light.position.copy(lightOffset)
-  light.castShadow = true
-  Object.assign(light.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:1,far:200})
+  sky.frustumCulled=false
+  sky.renderOrder=-1
+  const camera=new T.PerspectiveCamera(46,1,.12,840)
+  const light=new T.DirectionalLight('#ffe2ac',2.9)
+  const offset=new T.Vector3(-44,49,40)
+  light.castShadow=true
+  Object.assign(light.shadow.camera,{left:-29,right:29,top:29,bottom:-29,near:1,far:135})
   light.shadow.mapSize.set(1024,1024)
-  light.shadow.normalBias = .11
-  light.shadow.bias = -.0003
-  light.shadow.radius = 2
-  scene.add(light,light.target,new T.HemisphereLight('#cedff9','#52634c',2))
-  const pmrem = new T.PMREMGenerator(renderer)
-  const room = new RoomEnvironment()
-  const environment = pmrem.fromScene(room,.14)
-  scene.environment = environment.texture
-  scene.environmentIntensity = .38
+  light.shadow.normalBias=.055
+  light.shadow.bias=-.00019
+  light.shadow.radius=2
+  scene.add(sky,light,light.target,new T.HemisphereLight('#cce4fa','#6b7047',1.65))
+  const pmrem=new T.PMREMGenerator(renderer), room=new RoomEnvironment()
+  const environment=pmrem.fromScene(room,.17)
+  scene.environment=environment.texture
+  scene.environmentIntensity=.29
   room.dispose()
   pmrem.dispose()
 
-  let scenery
-  let hole
-  let tier = 2
-  let frames = []
-  const pixelRatio = [.57,.78,1]
+  const surfaceMaps=makeSurfaceMaps()
+  const standingResources=new Set(Object.values(surfaceMaps).flatMap(maps=>texKeys.map(key=>maps[key])))
+  const geometry=new T.SphereGeometry(ballRadius,12,8)
+  const looks=players.map(({color},i)=>{
+    const objects=markers(color,geometry)
+    const golfer=makeGolfer(color,i)
+    scene.add(golfer.root,...Object.values(objects))
+    return {objects,golfer,swing:0,face:0}
+  })
+  const grid=new T.LineSegments(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(600),3)),
+    new T.LineBasicMaterial({color:'#d1edbd',transparent:true,opacity:.54}))
+  grid.frustumCulled=false
+  scene.add(grid)
+  const desired=new T.Vector3(), target=new T.Vector3(), focus=new T.Vector3(), shadowFocus=new T.Vector3()
+  const normal=new T.Vector3(), behind=new T.Vector3(), across=new T.Vector3()
+  let scenery, hole
+  let tier=2
+  let frames=[]
+  let frameNumber=0
+  let jump=true
+  let cameraMode=''
+  let gridKey
+  const pixelRatio=[.59,.77,1]
   function resize() {
-    const {clientWidth:w,clientHeight:h} = canvas
-    camera.aspect = Math.max(1,w)/Math.max(1,h)
+    const w=Math.max(1,canvas.clientWidth), h=Math.max(1,canvas.clientHeight)
+    camera.aspect=w/h
     camera.updateProjectionMatrix()
     renderer.setPixelRatio(pixelRatio[tier])
     renderer.setSize(w,h,false)
-    renderer.shadowMap.enabled = tier > 0
-    canvas.dataset.quality = tier
+    renderer.shadowMap.enabled=tier>0
+    renderer.shadowMap.needsUpdate=true
+    canvas.dataset.quality=tier
   }
-  const observer = new ResizeObserver(resize)
+  const observer=new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
 
-  function release(group) {
-    const resources = new Set()
-    group.traverse(obj => {
-      if (obj.geometry) resources.add(obj.geometry)
-      if (obj.material) {
-        if (obj.material.map) resources.add(obj.material.map)
-        resources.add(obj.material)
-      }
-    })
-    resources.forEach(resource => resource.dispose())
-  }
-
-  const balls = players.map(({color}) => {
-    const mesh = new T.Mesh(new T.SphereGeometry(.58,14,10),material(color,{roughness:.29,emissive:color,emissiveIntensity:.19}))
-    const marker = new T.Mesh(new T.RingGeometry(.75,1,24), new T.MeshBasicMaterial({color,side:T.DoubleSide,transparent:true,opacity:.75}))
-    marker.rotation.x = -Math.PI/2
-    const trail = new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(3*54),3)),new T.LineBasicMaterial({color,transparent:true,opacity:.7}))
-    const aim = new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(3*32),3)),new T.LineBasicMaterial({color,transparent:true,opacity:.85}))
-    trail.frustumCulled = aim.frustumCulled = false
-    scene.add(mesh, marker, trail, aim)
-    return {mesh,marker,trail,aim}
-  })
-
   function load(next) {
     if (scenery) {
-      scenery.removeFromParent()
-      release(scenery)
+      scenery.group.removeFromParent()
+      release(scenery.group,standingResources)
     }
-    hole = next
-    scenery = new T.Group()
-    scene.add(scenery)
-    const width = 290
-    const depth = hole.distance + 160
-    const geometry = new T.PlaneGeometry(width,depth,174,Math.ceil(depth / 1.62))
-    geometry.rotateX(-Math.PI/2)
-    geometry.translate(0,0,hole.distance/2)
-    const position = geometry.attributes.position
-    const uv = geometry.attributes.uv
-    const color = new Float32Array(position.count * 3)
-    const shade = new T.Color()
-    for (let i = 0; i < position.count; i++) {
-      const x = position.getX(i), z = position.getZ(i)
-      uv.setXY(i,x*.15,z*.15)
-      const surface = lie(hole,x,z)
-      position.setY(i,height(hole,x,z))
-      const turf = surface === 'fairway' || surface === 'rough'
-      const edge = T.MathUtils.smoothstep(fairwayBorder(hole,x,z),-2.7,2.7)
-      const stripe = (surface === 'green' ? 1 : edge) * Math.sin(z*.72+x*.13)*.086
-      shade.copy(palette[surface])
-      if (turf) shade.copy(palette.rough).lerp(palette.fairway,edge)
-      shade.multiplyScalar(.99 + stripe + illumination(x,z)*.064 + Math.sin(x*.21+z*.33)*.051)
-      if (surface === 'rough') {
-        const distance = Math.abs(x-center(hole,z))
-        shade.multiplyScalar(1 - Math.min(.17,Math.max(0,distance-14)*.003))
-      }
-      shade.toArray(color,i*3)
-    }
-    geometry.setAttribute('color',new T.BufferAttribute(color,3))
-    geometry.computeVertexNormals()
-    const terrain = new T.Mesh(geometry,material('#ffffff',{vertexColors:true,map:turfTexture()}))
-    terrain.receiveShadow = true
-    scenery.add(terrain)
-
-    for (const [x,z,rx,rz] of hole.water) {
-      const mesh = new T.Mesh(new T.CircleGeometry(1,48),material('#277879',{roughness:.31,metalness:.15,envMapIntensity:.48}))
-      mesh.rotation.x = -Math.PI/2
-      mesh.scale.set(rx*.87,rz*.87,1)
-      mesh.position.set(x,height(hole,x,z)+1.52,z)
-      scenery.add(mesh)
-    }
-    for (let i=0;i<11;i++) {
-      const ridge = new T.Mesh(new T.IcosahedronGeometry(1,1),material(i % 2 ? '#698b8b' : '#607e83'))
-      ridge.scale.set(49 + (i%3)*15,21 + (i%5)*9,56)
-      ridge.position.set((i-5)*57,-9,hole.distance+133+(i%3)*29)
-      scenery.add(ridge)
-    }
-
-    const locations = []
-    for (let i=0;i<510;i++) {
-      const x = (spread(i,hole.index+14)*2-1)*133
-      const z = spread(i,hole.index+53)*(hole.distance+112)-39
-      if (Math.abs(x-center(hole,z)) < 22 || lie(hole,x,z) !== 'rough') continue
-      locations.push([x,z,4.8+spread(i,7)*9.3])
-    }
-    const trunks = new T.InstancedMesh(new T.CylinderGeometry(.16,.39,1,6), material('#583d30'), locations.length)
-    const needles = new T.InstancedMesh(new T.ConeGeometry(1,1,8), material('#47704d'), locations.length*3)
-    const tree = new T.Object3D()
-    for (const [i,[x,z,h]] of locations.entries()) {
-      const ground = height(hole,x,z)
-      tree.position.set(x,ground+h*.24,z)
-      tree.scale.set(1,h*.51,1)
-      tree.updateMatrix()
-      trunks.setMatrixAt(i,tree.matrix)
-      for (let j=0;j<3;j++) {
-        const radius = h*(.24-j*.046)
-        tree.position.set(x,ground+h*(.44+j*.17),z)
-        tree.rotation.y = i+j*.45
-        tree.scale.set(radius,h*.51,radius)
-        tree.updateMatrix()
-        needles.setMatrixAt(i*3+j,tree.matrix)
-        needles.setColorAt(i*3+j,new T.Color().setHSL(.28+illumination(i,j)*.032,.29,.68+j*.047))
-      }
-    }
-    needles.castShadow = trunks.castShadow = true
-    scenery.add(trunks,needles)
-
-    const cup = new T.Group()
-    cup.position.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
-    const disk = new T.Mesh(new T.CircleGeometry(.49,24),new T.MeshBasicMaterial({color:'#182523'}))
-    disk.rotation.x = -Math.PI/2
-    disk.position.y = .055
-    const pole = new T.Mesh(new T.CylinderGeometry(.052,.062,4.8,9),material('#f8f2da'))
-    pole.position.y = 2.4
-    const pennant = new T.BufferGeometry()
-    pennant.setAttribute('position',new T.Float32BufferAttribute([0,4.8,0,2.45,4.17,.08,0,3.65,0],3))
-    pennant.computeVertexNormals()
-    const flag = new T.Mesh(pennant,material('#f46342',{side:T.DoubleSide}))
-    cup.add(disk,pole,flag)
-    scenery.add(cup)
-    target.set(0,height(hole,0,0),7)
-    camera.position.set(-10,target.y+13,-24)
+    hole=next
+    scenery=buildCourse(hole,surfaceMaps)
+    scene.add(scenery.group)
+    jump=true
+    gridKey=null
+    renderer.shadowMap.needsUpdate=true
   }
 
-  function draw(states, current, moving, dt, frameMs) {
-    const lead = states[current] ?? states[0]
-    const leadBall = lead.display
-    focus.set(leadBall.x,leadBall.y,leadBall.z)
-    if (moving) {
-      let n = 1
-      for (const state of states) {
-        if (state === lead || !state.path) continue
-        const d = Math.hypot(state.display.x-leadBall.x,state.display.z-leadBall.z)
-        if (d > 92) continue
-        focus.add(new T.Vector3(state.display.x,state.display.y,state.display.z))
-        n++
-      }
-      focus.divideScalar(n)
+  function stanceCenter(states,lead,first) {
+    const source=first ? states.filter(state=>!state.done || state.path) : [lead]
+    focus.set(0,0,0)
+    for (const state of source) {
+      const position=state.shotStart ?? state.ball
+      focus.x+=position.x
+      focus.y+=height(hole,position.x,position.z)
+      focus.z+=position.z
     }
-    const dx = hole.cupX-focus.x, dz = hole.distance-focus.z
-    const bearing = Math.atan2(dx,dz)
-    const zoom = moving ? 28 : lead.club === 3 ? 13 : 22
-    desired.set(focus.x-Math.sin(bearing)*zoom-Math.cos(bearing)*zoom*.28,focus.y+zoom*(moving ? .67 : .49),focus.z-Math.cos(bearing)*zoom+Math.sin(bearing)*zoom*.28)
-    camera.position.lerp(desired,1-Math.exp(-dt*4))
-    focus.x += Math.sin(bearing)*(moving ? 6 : zoom*.45)
-    focus.z += Math.cos(bearing)*(moving ? 6 : zoom*.45)
-    target.lerp(focus,1-Math.exp(-dt*6))
+    focus.divideScalar(Math.max(1,source.length))
+  }
+
+  function director(states,lead,context) {
+    const {phase,elapsed}=context
+    const onTee=states.every(state=>Math.abs((state.shotStart ?? state.ball).z)<.001)
+    const path=lead.path
+    const flight=phase==='flight' && elapsed>=155 && path && lead.club!==3
+    const roll=flight && lead.pathIndex>=path.landingIndex-3
+    const putting=lead.club===3
+    if (flight && !roll) {
+      focus.set(lead.display.x,lead.display.y,lead.display.z)
+      let nearby=1
+      for (const other of states) {
+        if (other===lead || !other.path || Math.hypot(other.display.x-focus.x,other.display.z-focus.z)>30) continue
+        focus.add(new T.Vector3().copy(other.display))
+        nearby++
+      }
+      focus.divideScalar(nearby)
+    } else if (roll || phase==='flight' && putting && elapsed>=310) {
+      focus.set(lead.display.x,lead.display.y,lead.display.z)
+    } else stanceCenter(states,lead,onTee && ['aim','intro','setup','flight','review'].includes(phase))
+
+    const bearing=onTee && !flight ? Math.atan2(hole.cupX,hole.distance) : lead.aim
+    behind.set(-Math.sin(bearing),0,-Math.cos(bearing))
+    across.set(-behind.z,0,behind.x)
+    let mode, back, side, up, look, lookY
+    if (flight && !roll) {
+      mode='follow'; back=10.9; side=-3.9; up=3.7; look=5; lookY=-.63
+    } else if (roll) {
+      mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
+    } else if (phase==='review') {
+      const group=onTee && states.length>1
+      mode='reaction'; back=group?5.8:2.85; side=group?-2.8:-2.13; up=group?2.8:1.86; look=-.10; lookY=.91
+    } else if (putting) {
+      mode='putt'; back=3.65; side=-1.72; up=.87; look=1.75; lookY=.42
+    } else if (onTee) {
+      const group=states.length>1
+      mode='tee'; back=group?6.84:4.34; side=group?-3.06:-2.53; up=group?3.47:1.90; look=group?1.53:1.24; lookY=group?.67:.99
+    } else {
+      mode='approach'; back=3.95; side=-2.25; up=1.64; look=.9; lookY=.74
+    }
+    desired.copy(focus).addScaledVector(behind,back).addScaledVector(across,side)
+    desired.y=Math.max(focus.y+up,height(hole,desired.x,desired.z)+.49)
+    if (mode==='landing' || mode==='putt') {
+      const ball=lead.display
+      // 카메라와 공 사이의 둔덕이 공을 가리지 않도록 높여요.
+      for (const t of [.22,.43,.64,.82]) {
+        const x=T.MathUtils.lerp(desired.x,ball.x,t)
+        const z=T.MathUtils.lerp(desired.z,ball.z,t)
+        const clearance=height(hole,x,z)+.13
+        desired.y=Math.max(desired.y,(clearance-t*(ball.y+ballRadius))/(1-t))
+      }
+    }
+    focus.addScaledVector(behind,-look)
+    focus.y+=lookY
+    return mode
+  }
+
+  function puttGrid(state) {
+    const p=state.display
+    const key=[p.x,p.z,state.aim].join(' ')
+    if (gridKey===key) return
+    gridKey=key
+    const positions=grid.geometry.attributes.position
+    let i=0
+    function line(x,z,ex,ez) {
+      positions.setXYZ(i++,x,height(hole,x,z)+.032,z)
+      positions.setXYZ(i++,ex,height(hole,ex,ez)+.032,ez)
+    }
+    const angle=state.aim, c=Math.cos(angle), s=Math.sin(angle)
+    for(let row=0;row<=6;row++) for(let col=-3;col<=3;col++) {
+      const x=p.x+c*col+s*row,z=p.z-s*col+c*row
+      if(col!==3) line(x,z,x+c,z-s)
+      if(row!==6) line(x,z,x+s,z+c)
+      if(row%2===1 && col%2===1) {
+        const [sx,sz]=slope(hole,x,z), scale=.24/Math.max(.026,Math.hypot(sx,sz))
+        line(x,z,x-sx*scale,z-sz*scale)
+      }
+    }
+    grid.geometry.setDrawRange(0,i)
+    positions.needsUpdate=true
+  }
+
+  function poseGolfer(look,state,context,dt) {
+    const {phase,elapsed,now}=context
+    const spot=state.shotStart ?? state.ball
+    const angle=state.aim-Math.PI/2
+    const x=spot.x-Math.sin(angle)*.61, z=spot.z-Math.cos(angle)*.61
+    const rig=look.golfer
+    rig.root.position.set(x,height(hole,x,z)+.014,z)
+    rig.root.rotation.y=angle
+    rig.root.visible=!state.done || !!state.path
+    const live=state.player.input?.alive ? state.player.input.values[0] ?? 0 : 0
+    let swing=phase==='aim' ? live : 0
+    if (phase==='aim' && state.lockedAt && now-state.lockedAt<380 && Math.abs(live)<.04) {
+      swing=replaySwing(now-state.lockedAt,state.shot.power,state.club===3)
+    }
+    if (phase==='flight' && state.path) swing=replaySwing(elapsed,state.shot.power,state.club===3)
+    if (phase==='review' || phase==='card') swing=-.15
+    const reaction=phase==='review' && state.path
+      ? (state.sunk ? 1 : state.path.result==='penalty' ? -.7 : .37)*Math.sin(Math.min(1,elapsed/260)*Math.PI*.5) : 0
+    look.swing+=(swing-look.swing)*(1-Math.exp(-dt*(phase==='flight'?35:24)))
+    const face=state.shot?.face ?? 0
+    rig.animate(look.swing,face,reaction,state.club===3)
+  }
+
+  function poseBall(objects,state,context) {
+    const {ball,ground,air,land,trail,aim}=objects
+    const {phase,elapsed}=context
+    const p=state.display
+    const y=markerHeight(hole,p.x,p.z)
+    const path=state.path
+    const inFlight=phase==='flight' && path && elapsed>=0
+    const airborne=inFlight && state.pathIndex<path.landingIndex
+    ball.position.set(p.x,(airborne?p.y:Math.max(p.y,y))+ballRadius,p.z)
+    ball.visible=!state.sunk
+    ground.visible=!state.sunk && !airborne
+    ground.position.set(p.x,y+.038,p.z)
+    const [sx,sz]=slope(hole,p.x,p.z)
+    ground.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),normal.set(-sx,1,-sz).normalize())
+    air.visible=!!airborne
+    air.position.copy(ball.position)
+    air.quaternion.copy(camera.quaternion)
+    air.scale.setScalar(Math.max(.10,camera.position.distanceTo(ball.position)*.008))
+    const touchdown=path?.landing
+    land.visible=!!(touchdown && path.landingIndex && (inFlight && !airborne || phase==='review'))
+    if (land.visible) {
+      land.position.set(touchdown.x,markerHeight(hole,touchdown.x,touchdown.z)+.051,touchdown.z)
+      land.rotation.x=-Math.PI/2
+    }
+    const end=state.pathIndex ?? 0
+    trail.visible=!!inFlight && end>1
+    aim.visible=phase==='aim' && !state.shot && !state.done
+    if (trail.visible) {
+      const pos=trail.geometry.attributes.position
+      const length=Math.min(pos.count,end+1)
+      for(let j=0;j<length;j++) {
+        const pt=path.points[end-length+1+j]
+        pos.setXYZ(j,pt.x,pt.y+ballRadius,pt.z)
+      }
+      pos.needsUpdate=true
+      trail.geometry.setDrawRange(0,length)
+    }
+    if (aim.visible) {
+      const pos=aim.geometry.attributes.position
+      const distance=state.club===3?.185:.46
+      for(let j=0;j<pos.count;j++) {
+        const d=j*distance
+        const x=p.x+Math.sin(state.aim)*d, z=p.z+Math.cos(state.aim)*d
+        pos.setXYZ(j,x,markerHeight(hole,x,z)+.065,z)
+      }
+      pos.needsUpdate=true
+    }
+  }
+
+  function draw(states,current,dt,frameMs,context) {
+    const lead=states[current]??states[0]
+    const mode=director(states,lead,context)
+    const changed=mode!==cameraMode
+    if (jump || changed && ['follow','landing','reaction'].includes(mode)) {
+      camera.position.copy(desired)
+      target.copy(focus)
+      jump=false
+    } else {
+      camera.position.lerp(desired,1-Math.exp(-dt*(mode==='follow'?12:6)))
+      target.lerp(focus,1-Math.exp(-dt*11))
+    }
+    cameraMode=mode
     camera.lookAt(target)
-    light.target.position.copy(target)
-    light.position.copy(target).add(lightOffset)
+    canvas.dataset.camera=mode
     sky.position.copy(camera.position)
-    states.forEach((state,index) => {
-      const {mesh,marker,trail,aim} = balls[index]
-      const p = state.display
-      const ground = height(hole,p.x,p.z)
-      mesh.visible = marker.visible = !state.sunk
-      mesh.position.set(p.x,p.y+.33,p.z)
-      mesh.scale.setScalar(state.club === 3 ? .62 : 1)
-      marker.position.set(p.x,ground+.11,p.z)
-      const path = state.path?.points
-      const end = state.pathIndex ?? 0
-      trail.visible = moving && !!path && end > 1
-      aim.visible = !moving && !state.path && !state.done
-      if (trail.visible) {
-        const pos = trail.geometry.attributes.position
-        const length = Math.min(pos.count,end+1)
-        for (let j=0;j<length;j++) {
-          const pt = path[end-length+1+j]
-          pos.setXYZ(j,pt.x,pt.y+.34,pt.z)
-        }
-        pos.needsUpdate = true
-        trail.geometry.setDrawRange(0,length)
-      }
-      if (aim.visible) {
-        const pos = aim.geometry.attributes.position
-        for (let j=0;j<pos.count;j++) {
-          const dist = j*.7
-          const x = p.x+Math.sin(state.aim)*dist, z = p.z+Math.cos(state.aim)*dist
-          pos.setXYZ(j,x,height(hole,x,z)+.34,z)
-        }
-        pos.needsUpdate = true
-      }
+    if (tier && (frameNumber++%3===0 || shadowFocus.distanceToSquared(target)>18)) {
+      shadowFocus.copy(target)
+      light.target.position.copy(target)
+      light.position.copy(target).add(offset)
+      renderer.shadowMap.needsUpdate=true
+    }
+    for (const water of scenery.water) water.material.uniforms.clock.value=context.now*.001
+    scenery.pennant.rotation.y=Math.sin(context.now*.003)*.18
+    grid.visible=mode==='putt' && context.phase==='aim'
+    if (grid.visible) puttGrid(lead)
+    states.forEach((state,i)=>{
+      poseGolfer(looks[i],state,context,dt)
+      poseBall(looks[i].objects,state,context)
     })
     renderer.render(scene,camera)
-    if (frameMs > 0 && frameMs < 250 && document.visibilityState === 'visible') frames.push(frameMs)
-    if (frames.length >= 70) {
+    if(frameMs>0 && frameMs<220 && document.visibilityState==='visible') frames.push(frameMs)
+    if(frames.length>=90) {
       frames.sort((a,b)=>a-b)
-      const median = frames[35], p95 = frames[66]
-      canvas.dataset.frameMedianMs = median.toFixed(1)
-      canvas.dataset.frameP95Ms = p95.toFixed(1)
-      canvas.dataset.measuredTier = tier
-      if (tier > 0 && (median > 19 || p95 > 31)) {
-        tier--
-        resize()
-      }
-      frames = []
+      const median=frames[45], p95=frames[85]
+      canvas.dataset.frameMedianMs=median.toFixed(1)
+      canvas.dataset.frameP95Ms=p95.toFixed(1)
+      canvas.dataset.measuredTier=tier
+      if (tier>0 && (median>17.2 || p95>21)) {tier--; resize()}
+      frames=[]
     }
   }
-  return { load, draw, dispose() {
+  return {load,draw,dispose(){
     observer.disconnect()
     release(scene)
+    standingResources.forEach(resource=>resource.dispose())
     environment.dispose()
     light.shadow.dispose()
     renderer.dispose()
-  } }
+  }}
 }
