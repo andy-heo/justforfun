@@ -84,12 +84,28 @@ export default {
 };
 ```
 
+`src/games/<id>/lobby.js` (optional) — `export function createLobby(ctx)` returns `{ dispose() }`:
+
+- The host imports it when this game's lobby opens and calls `dispose()` on leaving the lobby.
+- `ctx.root` is the host element next to the game options for the game's lobby extras.
+- `ctx.options` is the current options object. `ctx.onOptions((options, changed) => …)` fires when
+  either screen changes an option, with the changed option's ID, and returns an unsubscribe callback.
+- `ctx.audio` is the shared AudioContext or `null`. The host offers **소리 켜기** while it is
+  suspended. `ctx.players` reads the current connected roster.
+
 `src/games/<id>/host.js` — `export function createGame(ctx)` returns `{ dispose() }`:
 
 - `ctx.stage`: full-window element; the game creates its own canvas / DOM inside it.
 - `ctx.players`: `[{ id, slot, name, color, role, calibration, input, send(message), buzz(ms) }]`.
   `input` exposes the latest phone state: `state` (packet or null), `buttons`, `values`, `shakes`
   (monotonic count), `alive` (false when the phone has been silent > 0.5 s — treat as hands off).
+- `player.link` is a read-only snapshot `{ state, delayMs, rate, direct, silentMs }`, refreshed
+  during play. The phone's `ctx.player.link` includes its local connection state. States include
+  `checking`, `good`, `okay`, `poor`, `offline`, `asleep`, and `sensors`; phones also report
+  `connecting`, `no-host`, `full`, and `replaced`. `delayMs` is estimated as half the round trip,
+  `rate` is received packets per second, and `silentMs` is time since the last controller packet.
+  Metrics and `direct` can be `null` while unknown. Read `player.link` again for a fresh snapshot.
+  The platform shows the link badge and disconnect notices.
 - `ctx.options`, `ctx.audio` (`AudioContext` or `null` if unavailable),
   `ctx.onPadEvent((player, event) => …)`. The host unlocks audio on its first interaction.
   If a phone starts play before the host has interacted, the host can tap **소리 켜기**.

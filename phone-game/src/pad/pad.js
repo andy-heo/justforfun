@@ -1,4 +1,5 @@
 import { PadLink } from '../shared/link.js';
+import { linkReportMs, reportSilenceMs } from '../shared/link-health.js';
 import { encodeState, isRoomCode, isValues, normalizeRoomCode } from '../shared/protocol.js';
 import { holdSide } from '../shared/steering.js';
 import { coverFor, games, importPad } from '../platform/catalog.js';
@@ -7,6 +8,7 @@ import { mascot, pixelIcon } from '../platform/brand.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { calibrationDemo, shakePeriod } from '../platform/guide-motion.js';
 import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
+import { linkBadge, linkDetails, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
@@ -28,6 +30,21 @@ document.body.toggleAttribute('data-sim', simulated);
 const content = document.querySelector('#pad-content');
 const status = document.querySelector('#pad-status');
 const identity = document.querySelector('#pad-player');
+const linkNotice = document.querySelector('#pad-link-notice');
+const signalBadge = linkBadge();
+const roomLabel = element('span', 'pad-link-room');
+const signalDetails = element('p', 'pixel-panel pad-link-number');
+signalDetails.id = 'pad-link-number';
+signalDetails.hidden = true;
+const signalToggle = button('', () => {
+  signalDetails.hidden = !signalDetails.hidden;
+  if (!signalDetails.hidden) signalDetails.textContent = linkDetails(phoneQuality);
+  signalToggle.setAttribute('aria-expanded', String(!signalDetails.hidden));
+}, 'pad-link-toggle pixel-button');
+signalToggle.setAttribute('aria-controls', signalDetails.id);
+signalToggle.setAttribute('aria-expanded', 'false');
+signalToggle.append(signalBadge, roomLabel);
+status.append(signalToggle, signalDetails);
 let nickname = readNickname();
 const nicknameForm = element('form', 'panel nickname-form');
 const nicknameInput = element('input');
@@ -71,6 +88,12 @@ let earlyHostEvents = [];
 let calibration;
 let wake;
 let returningResult;
+let lastSensorAt = -Infinity;
+let reportAt = -Infinity;
+let report = null;
+let everConnected = false;
+let recoveredUntil = 0;
+let phoneQuality = Object.freeze({ state: 'connecting', delayMs: null, rate: null, direct: null, silentMs: null });
 
 function push(force = false) {
   const now = performance.now();
@@ -132,6 +155,7 @@ function listenSensors() {
     const orientation = triple([event.alpha ?? 0, event.beta, event.gamma]);
     if (!orientation) return;
     packet.o = orientation;
+    lastSensorAt = performance.now();
     const side = holdSide(event.beta, event.gamma);
     if (side) document.body.dataset.hold = side;
     push();
@@ -140,23 +164,87 @@ function listenSensors() {
     const motion = gravity && triple([gravity.x, gravity.y, gravity.z]);
     if (motion) {
       packet.a = motion;
+      lastSensorAt = performance.now();
       detector.update(motion, performance.now(), acceleration && triple([acceleration.x, acceleration.y, acceleration.z]));
     }
-    if (rotationRate) packet.r = triple([rotationRate.alpha, rotationRate.beta, rotationRate.gamma]);
+    if (rotationRate) {
+      packet.r = triple([rotationRate.alpha, rotationRate.beta, rotationRate.gamma]);
+      if (packet.r) lastSensorAt = performance.now();
+    }
     push();
   });
 }
 
-function showStatus(current) {
-  const { relay, direct, host, fatal } = current;
-  status.dataset.ready = String(host && (relay || direct));
-  status.textContent = fatal === 'full' ? '방이 가득 찼어요.'
-    : fatal === 'replaced' ? '다른 탭에서 같은 컨트롤러를 열었어요.'
-      : host && (relay || direct) ? `방 ${room} · 연결됐어요`
-        : relay ? '컴퓨터에서 방을 열어 주세요.' : '방에 연결하는 중이에요…';
+function sendPresence() {
+  const message = { t: 'presence', hidden: document.hidden,
+    sensors: simulated ? Boolean(packet.o || packet.a) : performance.now() - lastSensorAt < 1500 };
+  if (!link?.sendReliable(message) && link?.status.direct) link.send(JSON.stringify(message));
+}
+
+const interrupted = (state) => ['offline', 'asleep', 'no-host'].includes(state);
+
+function showStatus(current = link?.status ?? {}) {
+  const { relay, direct, host, fatal, retrying } = current;
+  const now = performance.now();
+  const fresh = now - reportAt < reportSilenceMs;
+  let state;
+  if (fatal) state = fatal;
+  else if (document.hidden && link) state = 'asleep';
+  else if ((!navigator.onLine && !direct) || (!relay && !direct && (everConnected || retrying))) state = 'offline';
+  else if (relay && !host) state = 'no-host';
+  else if (host && (relay || direct)) {
+    state = fresh ? report.state : report ? 'offline' : 'checking';
+    if (!relay && !interrupted(state)) state = 'poor';
+  } else state = 'connecting';
+
+  const previous = phoneQuality.state;
+  const connected = Boolean(host && (relay || direct) && !interrupted(state) && !fatal);
+  if (state !== previous && everConnected) {
+    if (connected && interrupted(previous)) {
+      recoveredUntil = now + 2700;
+      vibrate(35);
+    } else if (['offline', 'poor', 'no-host'].includes(state)) vibrate(state === 'poor' ? 25 : 65);
+  }
+  everConnected ||= connected;
+  phoneQuality = Object.freeze({ state, direct: host && (relay || direct) ? Boolean(direct) : null,
+    delayMs: fresh ? report.delayMs : null, rate: fresh ? report.rate : null,
+    silentMs: fresh ? report.silentMs : null });
+  status.dataset.ready = String(connected);
+  roomLabel.textContent = isRoomCode(room) ? `방 ${room} · 상세` : '연결 상세';
+  renderLinkBadge(signalBadge, phoneQuality);
+  if (!signalDetails.hidden) signalDetails.textContent = linkDetails(phoneQuality);
+
+  if (state === 'full' || state === 'replaced') {
+    showLinkNotice(linkNotice, state, state === 'full' ? '방이 가득 찼어요' : '다른 탭에서 연결했어요', {
+      detail: state === 'full' ? '자리가 나면 다시 연결해 주세요.' : '여기서 플레이하려면 이 탭을 다시 연결해 주세요.',
+      action: button('다시 연결', () => location.reload(), 'pixel-button')
+    });
+  } else if (state === 'offline') {
+    showLinkNotice(linkNotice, state, '연결이 끊겼어요 · 다시 연결하는 중…', { retrying: true });
+  } else if (state === 'no-host') {
+    showLinkNotice(linkNotice, state, everConnected ? '연결이 끊겼어요 · 컴퓨터 화면을 기다려요' : '컴퓨터 화면을 기다려요', {
+      detail: '컴퓨터에서 같은 방을 열어 주세요.', retrying: true
+    });
+  } else if (state === 'asleep') {
+    showLinkNotice(linkNotice, state, '화면이 꺼져 연결을 쉬고 있어요', { detail: '이 탭을 다시 열면 자동으로 확인해요.' });
+  } else if (now < recoveredUntil && connected) {
+    showLinkNotice(linkNotice, 'recovered', '다시 연결됐어요');
+  } else if (state === 'poor') {
+    showLinkNotice(linkNotice, state, relay ? '연결이 느려졌어요' : '중계 연결을 다시 잇고 있어요', {
+      detail: '폰과 컴퓨터의 인터넷 연결을 확인해 주세요.', retrying: !relay
+    });
+  } else if (state === 'sensors' && !simulated) {
+    showLinkNotice(linkNotice, state, '센서 값이 안 와요', { detail: '휴대폰의 동작 센서 권한을 확인해 주세요.' });
+  } else showLinkNotice(linkNotice, '', '');
 }
 
 function fromHost(message) {
+  if (message.t === 'link' && ['good', 'okay', 'poor', 'checking', 'offline', 'sensors', 'asleep'].includes(message.state)
+      && [message.delayMs, message.rate, message.silentMs].every((value) => value === null || Number.isFinite(value) && value >= 0)) {
+    report = message;
+    reportAt = performance.now();
+    showStatus();
+  }
   if (message.t === 'welcome') roomMessage = message.user ?? null;
   if (message.t === 'welcome' || message.t === 'host' && message.on) sayReady();
   if (message.t === 'room-mode' && message.mode === 'lab') {
@@ -240,8 +328,14 @@ function connect() {
     if (cached && Date.now() - cached.at < 600_000) returningResult = cached;
   } catch {}
   view('waiting', title('컴퓨터 화면을 기다려요', '방이 열리면 컨트롤러가 자동으로 연결돼요.'));
-  status.textContent = '방에 연결하는 중이에요…';
   link = new PadLink(room, { onStatus: showStatus, onMessage: fromHost });
+  showStatus();
+  setInterval(() => {
+    sendPresence();
+    showStatus();
+  }, linkReportMs);
+  addEventListener('online', () => showStatus());
+  addEventListener('offline', () => showStatus());
   if (!simulated) listenSensors();
   setInterval(() => {
     if (performance.now() - lastSent >= 70) push(true);
@@ -252,6 +346,8 @@ function connect() {
       keepAwake();
       sayReady();
     } else releaseInput();
+    sendPresence();
+    showStatus();
   });
   addEventListener('pagehide', releaseInput);
 }
@@ -583,7 +679,7 @@ async function renderPlay() {
     const callbacks = padListeners;
     mount.replaceChildren();
     padInstance = module.createPad({
-      root: mount, player: scene.player, options: scene.options, sensors,
+      root: mount, player: { ...scene.player, get link() { return phoneQuality; } }, options: scene.options, sensors,
       setButton(bit, down) {
         if (ticket !== lifecycle || !Number.isInteger(bit)) return;
         buttons = down ? buttons | bit : buttons & ~bit;
@@ -716,5 +812,8 @@ if (query.get('g') !== 'lab') {
   if (hasJoinedRoom(room)) {
     connect();
     keepAwake();
-  } else start();
+  } else {
+    showStatus();
+    start();
+  }
 }

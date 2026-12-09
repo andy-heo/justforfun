@@ -32,6 +32,7 @@ class Relay {
   #socket = null;
   #delay = 500;
   #timer = 0;
+  #closingTimer = 0;
   #stopped = false;
 
   constructor(url, handlers) {
@@ -45,7 +46,14 @@ class Relay {
   }
 
   send(text) {
-    if (!this.open) return false;
+    if (!this.open) {
+      const socket = this.#socket;
+      if (socket?.readyState === WebSocket.CLOSING && !this.#closingTimer) {
+        // 닫는 중인 연결이 응답하지 않아도 다시 붙어요.
+        this.#closingTimer = setTimeout(() => this.#closed(socket), 1500);
+      }
+      return false;
+    }
     this.#socket.send(text);
     return true;
   }
@@ -59,21 +67,25 @@ class Relay {
   #connect() {
     const socket = this.#socket = new WebSocket(this.#url);
     socket.onopen = () => {
-      this.#delay = 500;
+      if (this.#socket === socket) this.#delay = 500;
     };
     socket.onmessage = (event) => {
-      if (typeof event.data === 'string') this.#handlers.message(event.data);
+      if (this.#socket === socket && typeof event.data === 'string') this.#handlers.message(event.data);
     };
-    socket.onclose = (event) => {
-      if (this.#socket !== socket) return;
-      this.#socket = null;
-      const fatal = event.code === CLOSE_REPLACED ? 'replaced' : event.code === CLOSE_FULL ? 'full' : null;
-      this.#stopped = fatal !== null;
-      this.#handlers.close(fatal);
-      if (this.#stopped) return;
-      this.#timer = setTimeout(() => this.#connect(), this.#delay);
-      this.#delay = Math.min(this.#delay * 2, 4000);
-    };
+    socket.onclose = ({ code }) => this.#closed(socket, code);
+  }
+
+  #closed(socket, code) {
+    if (this.#socket !== socket) return;
+    clearTimeout(this.#closingTimer);
+    this.#closingTimer = 0;
+    this.#socket = null;
+    const fatal = code === CLOSE_REPLACED ? 'replaced' : code === CLOSE_FULL ? 'full' : null;
+    this.#stopped = fatal !== null;
+    this.#handlers.close(fatal);
+    if (this.#stopped) return;
+    this.#timer = setTimeout(() => this.#connect(), this.#delay);
+    this.#delay = Math.min(this.#delay * 2, 4000);
   }
 }
 
@@ -93,7 +105,7 @@ function padKey() {
 
 // 폰 쪽. onStatus({ relay, direct, id, host, fatal }), onMessage(message)
 export class PadLink {
-  status = { relay: false, direct: false, id: 0, host: false, fatal: null };
+  status = { relay: false, direct: false, id: 0, host: false, fatal: null, retrying: false };
   tabId = padKey();
   #relay;
   #handlers;
@@ -110,11 +122,12 @@ export class PadLink {
     this.#handlers = handlers;
     this.#relay = new Relay(relayUrl(room, `role=pad&k=${this.tabId}`), {
       message: (text) => this.#fromRelay(text),
-      close: (fatal) => this.#set({ relay: false, host: this.status.direct && this.status.host, fatal })
+      close: (fatal) => this.#set({ relay: false, host: this.status.direct && this.status.host, fatal, retrying: !fatal })
     });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) this.#relay.retryNow();
     });
+    addEventListener('online', () => this.#relay.retryNow());
   }
 
   // 센서 값처럼 조금 잃어도 되는 메시지를 가장 빠른 길로 보낸다.
@@ -144,7 +157,7 @@ export class PadLink {
     if (!message) return;
     if (message.t === 'welcome') {
       this.#handlers.onMessage(message);
-      this.#set({ relay: true, id: message.id, host: message.host, fatal: null });
+      this.#set({ relay: true, id: message.id, host: message.host, fatal: null, retrying: false });
       if (message.host && !this.#channel) this.#startDirect(true);
     } else if (message.t === 'host') {
       this.#set({ host: message.on });
@@ -232,7 +245,7 @@ export class PadLink {
 
 // 게임 화면 쪽.
 // handlers: status, join(id, user), leave(id), state(id, message), event(id, event),
-//           user(id, user), result(message), latency, path
+//           user(id, user), result(message), latency, path, presence
 export class HostLink {
   #relay;
   #handlers;
@@ -247,11 +260,18 @@ export class HostLink {
       close: (fatal) => this.#handlers.status({ relay: false, fatal })
     });
     setInterval(() => this.#ping(), PING_EVERY);
+    addEventListener('online', () => this.#relay.retryNow());
   }
 
   // 폰으로 보내는 메시지(진동 요청 등). 순서와 도착이 보장되는 중계 서버로 보낸다.
   send(id, message) {
     return this.#relay.send(frame(id, JSON.stringify(message)));
+  }
+
+  report(id, message) {
+    const channel = this.#peers.get(id)?.channel;
+    if (channel) trySend(channel, JSON.stringify(message));
+    else this.send(id, message);
   }
 
   #peerFor(id, user) {
@@ -302,6 +322,8 @@ export class HostLink {
     if (!message) return;
     if (message.t === 's') {
       this.#handlers.state(peer.id, message);
+    } else if (message.t === 'presence') {
+      this.#handlers.presence?.(peer.id, message);
     } else if (message.t === 'pong') {
       const sent = peer.pending.get(message.k);
       if (!sent) return;

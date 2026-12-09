@@ -7,7 +7,7 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PadInput } from '../shared/input.js';
-import { LatencyWindow } from '../shared/latency.js';
+import { LatencyWindow, linkQuality } from '../shared/latency.js';
 import { HostLink } from '../shared/link.js';
 import { deviceQuaternion } from '../shared/orientation.js';
 import { fullscreenControls } from '../platform/fullscreen.js';
@@ -224,7 +224,7 @@ function updateCards() {
     const active = pad.direct ? latency.direct : latency.relay;
     const sensor = input.alive ? input.state : null;
     const health = !sensor || !(sensor.o || sensor.a || sensor.r) ? 'missing'
-      : active.average >= 80 || (pad.rate !== null && pad.rate < 20) ? 'slow' : 'good';
+      : linkQuality(active.average, pad.rate) === 'poor' ? 'slow' : 'good';
     const verdict = { missing: '센서 값이 없어요', slow: '느려요', good: '잘 돼요' }[health];
     card.dataset.health = health;
     if (fields.verdict.textContent !== verdict) fields.verdict.textContent = verdict;

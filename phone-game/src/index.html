@@ -16,11 +16,16 @@
         <div id="players" class="players" aria-label="접속한 플레이어"></div>
         <div class="host-actions"><div id="fullscreen-slot"></div><div id="account" class="account"></div></div>
       </header>
+      <div id="host-link-notice" class="link-notice" role="status" hidden></div>
       <main id="scene-content" class="scene-content"></main>
-      <footer class="foot"><span id="connection" role="status">방을 여는 중이에요…</span><a href="/lab/">센서 시험</a></footer>
+      <footer class="foot"><span id="connection"></span><a href="/lab/">센서 시험</a></footer>
     </div>
     <main id="stage" class="game-stage" hidden></main>
     <div id="play-tools" class="play-tools" hidden></div>
+    <div id="play-link" class="play-link" hidden>
+      <div id="play-link-notice" role="status"></div>
+      <div id="play-link-strip" class="play-link-strip" aria-label="플레이어 연결 상태"></div>
+    </div>
     <script type="module" src="./arcade/main.js"></script>
   </body>
 </html>

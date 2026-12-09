@@ -71,9 +71,27 @@ export function createPad(ctx) {
 ```
 
 - Read continuous input from `player.input` in the host loop. Check `alive` before applying held buttons or axes. Use `ctx.setValues` for analog controls and reliable events for discrete actions.
+- The platform displays each player's link. Read the current read-only `player.link` on the host or `ctx.player.link` on the phone. Its `state` includes `checking`, `good`, `okay`, `poor`, `offline`, `asleep`, and `sensors`, plus local waiting and room states on the phone. `delayMs` estimates one-way delay, `rate` is received packets per second, `direct` identifies the WebRTC path, and `silentMs` measures time since the last packet. Unknown measurements are `null`. Keep using `player.input.alive` when applying live input.
 - Find calibration results by `kind` in `player.calibration`. Use the `skipped` flag to provide touch controls. For pointing controls, import `aimFromOrientation` from `../../platform/sensors.js` and pass the sensor orientation and the `aim-center` step's `zero`. Recenter by copying the current orientation into your own zero.
 - Give each leaderboard variant a stable ID. Finish by returning each player's numeric score or `null` when they have no record. Use `ctx.onEnd` to finish with the current scores when the host presses the end button.
 - Join with `/pad/?r=ROOM&sim=1` on a desktop to try the calibration and send simulated shakes. To see the SDK in a full game, start with `src/games/drive/`.
+
+## Optional host lobby extras
+
+Add `lobby.js` to the game folder when you need host-only extras such as an option preview. The arcade loads it on opening the lobby and disposes it when the lobby closes, including when calibration begins. The root stays the same for that lobby visit. `ctx.players` reads the connected roster and `ctx.audio` is the shared AudioContext or `null`. The host offers **소리 켜기** when the shared context is suspended.
+
+```js
+export function createLobby(ctx) {
+  const note = document.createElement('p');
+  ctx.root.append(note);
+  const update = (options) => { note.textContent = `선택한 곡 · ${options.song ?? '기본곡'}`; };
+  update(ctx.options);
+  const unsubscribe = ctx.onOptions((options, changed) => {
+    if (changed === 'song') update(options);
+  });
+  return { dispose() { unsubscribe(); note.remove(); } };
+}
+```
 
 ## Player choices inside a game
 

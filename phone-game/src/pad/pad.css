@@ -1,11 +1,18 @@
 .pad { --accent:var(--mint); overscroll-behavior:none; -webkit-tap-highlight-color:transparent; }
 .pad-shell { height:100dvh; display:flex; flex-direction:column; overflow:auto; padding:max(13px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); background-color:var(--qa-night); }
-.pad-bar,.pad-status,.pad-content { margin-inline:auto; width:min(100%,620px); }
+.pad-mast,.pad-content { margin-inline:auto; width:min(100%,620px); }
+.pad-mast { position:sticky; top:0; flex:none; z-index:3; background:var(--qa-night); }
 .pad-bar { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .pad-bar .brand { font-size:18px; color:var(--qa-gold); }
 .pad-bar { border-bottom:2px solid #6254a1; padding-bottom:4px; }
-.pad-status { font-size:.79rem; min-height:19px; margin-block:7px 9px; color:var(--amber); }
-.pad-status[data-ready=true] { color:var(--accent); }
+.pad-status { position:relative; padding-block:5px; }
+.pad-link-toggle { width:100%; min-height:37px; display:flex; align-items:center; gap:7px; justify-content:space-between; padding:4px 9px; text-align:left; box-shadow:none; }
+.pad-link-toggle .link-badge { font-size:.88rem; gap:6px; }
+.pad-link-room { font-size:.84rem; color:var(--qa-sky); white-space:nowrap; }
+.pad-link-number { margin:5px 0 0; padding:10px; font-size:.84rem; }
+.pad-shell:has([data-scene=play]) .pad-link-number,.pad-shell:has([data-scene=play]) #pad-link-notice { position:absolute; top:100%; left:0; right:0; z-index:1; }
+.pad-shell:has([data-scene=play]) .pad-link-number { z-index:2; }
+#pad-link-notice button { min-height:44px; flex:none; font-size:.8rem; }
 .pad-content { display:flex; flex-direction:column; gap:14px; padding-block:8px; flex:1; min-height:0; }
 .pad-content[data-scene=start],.pad-content[data-scene=waiting] { justify-content:center; text-align:center; margin-block:auto; max-width:420px; }
 .pad-intro h1 { margin:0; color:var(--qa-gold); word-break:keep-all; text-shadow:2px 2px var(--qa-shadow); font-size:clamp(24px,6vw,36px); line-height:1.14; letter-spacing:0; }

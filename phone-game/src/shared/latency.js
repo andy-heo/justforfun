@@ -29,3 +29,10 @@ export class LatencyWindow {
     return this.#samples.length ? Math.max(...this.#samples) / 2 : null;
   }
 }
+
+// 폰에서 직접 연결은 보통 10~20ms, 중계는 여기에 약 40ms가 더 걸려요.
+export function linkQuality(delayMs, rate) {
+  if (delayMs >= 80 || (rate !== null && rate < 20)) return 'poor';
+  if (delayMs === null || rate === null) return 'checking';
+  return delayMs < 35 && rate >= 40 ? 'good' : 'okay';
+}

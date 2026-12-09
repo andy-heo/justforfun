@@ -13,7 +13,7 @@ export function playerMarker(player) {
 
 export const sameNames = (players, player) => players.filter((other) => other.id !== player.id && other.name === player.name);
 
-export function rosterGrid(players, roles = [], { ownId, onSlot, afterSlot } = {}) {
+export function rosterGrid(players, roles = [], { ownId, onSlot, afterSlot, linkMarker } = {}) {
   const grid = element('div', 'choice-roster');
   for (const slot of [1, 2, 3, 4]) {
     const player = players.find((entry) => entry.slot === slot);
@@ -30,15 +30,16 @@ export function rosterGrid(players, roles = [], { ownId, onSlot, afterSlot } = {
     }
     const title = element('span', 'choice-head');
     title.append(element('strong', '', `P${slot}`), element('span', 'choice-tag', own ? '내 자리' : ''));
-    card.append(title, element('strong', 'choice-name', player ? (player.name === `P${slot}` ? '연결됐어요' : player.name) : '빈 자리'));
+    card.append(title, element('strong', 'choice-name', player ? (player.name === `P${slot}` && !linkMarker ? '연결됐어요' : player.name) : '빈 자리'));
     if (player) {
       const role = roles.find((item) => item.id === player.role);
       const info = element('span', 'choice-info');
       if (role) info.append(element('span', '', role.name));
-      const status = element('span', 'choice-state', player.active === false ? '대기 중' : player.ready ? '준비됐어요' : '준비 전');
+      const status = element('span', 'choice-state', player.disconnected ? '빈 자리' : player.active === false ? '대기 중' : player.ready ? '준비됐어요' : '준비 전');
       status.dataset.ready = String(!!player.ready);
       info.append(status);
       card.append(info);
+      if (linkMarker) card.append(linkMarker(player));
       if (sameNames(players, player).length) card.append(element('span', 'choice-duplicate', '같은 이름'));
     }
     box.append(card);

@@ -11,11 +11,14 @@
   </head>
   <body class="pad">
     <main id="pad-shell" class="pad-shell">
-      <header class="pad-bar">
-        <div class="brand"><img class="brand-mark" src="../platform/brand/quest-mark.png" width="48" height="48" alt=""> Quest Arcade</div>
-        <span id="pad-player" class="chip player-chip" hidden></span>
-      </header>
-      <p id="pad-status" role="status" class="pad-status"></p>
+      <div class="pad-mast">
+        <header class="pad-bar">
+          <div class="brand"><img class="brand-mark" src="../platform/brand/quest-mark.png" width="48" height="48" alt=""> Quest Arcade</div>
+          <span id="pad-player" class="chip player-chip" hidden></span>
+        </header>
+        <div id="pad-status" class="pad-status"></div>
+        <div id="pad-link-notice" class="link-notice" role="status" hidden></div>
+      </div>
       <section id="pad-content" class="pad-content"></section>
     </main>
     <script type="module" src="./pad.js"></script>
