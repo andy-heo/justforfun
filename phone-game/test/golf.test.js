@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import game from '../src/games/golf/game.js'
+import { holes, height, lie } from '../src/games/golf/course.js'
+import { chooseClub, headingToCup, shotPath } from '../src/games/golf/physics.js'
+import { SwingDetector } from '../src/games/golf/swing.js'
+
+const address = [8,-72,0]
+const trace = [0,0,1,4,10,17,25,29,30,28,24,17,10,3,-4,-10,-16]
+function run(detector, points, {touch=()=>true, frame=16, twist=0, putt=false}={}) {
+  return points.flatMap((pitch,i)=>{
+    const result = detector.sample([8+i*.04,address[1]+pitch,i>=12 ? twist : 0],i*frame,touch(i),putt)
+    return result ? [result] : []
+  })
+}
+
+test('only the return through address fires, and touch must be held throughout',()=>{
+  const [hit,...extra] = run(new SwingDetector(address),trace,{twist:14})
+  assert.ok(hit.live)
+  assert.ok(hit.speed > 350 && hit.speed < 500)
+  assert.ok(hit.face > 10 && hit.face < 18)
+  assert.equal(extra.length,0)
+  assert.equal(run(new SwingDetector(address),trace,{touch:()=>false})[0].live,false)
+  assert.equal(run(new SwingDetector(address),trace,{touch:i=>i!==9})[0].live,false)
+})
+
+test('walking, grip adjustment, slow tilt and stale samples cannot record a swing',()=>{
+  assert.deepEqual(run(new SwingDetector(address),Array.from({length:115},(_,i)=>6*Math.sin(i*.29))),[])
+  assert.deepEqual(run(new SwingDetector(address),[0,1,0,7,-6,2,0],{twist:24}),[])
+  const slow = trace.flatMap((offset,i)=>Array.from({length:10},(_,j)=>offset+((trace[i+1] ?? offset)-offset)*j/10))
+  assert.deepEqual(run(new SwingDetector(address),slow),[])
+  assert.deepEqual(run(new SwingDetector(address),trace,{frame:125}),[])
+})
+
+test('calibration changes power and a soft putt uses the smaller stroke window',()=>{
+  const [hit] = run(new SwingDetector(address,200),trace.map(v=>v*.42),{putt:true,frame:23})
+  assert.ok(hit.live)
+  const slower = [0,0,2,6,12,20,24,24,21,17,13,9,5,1,-3,-7]
+  const [strong] = run(new SwingDetector(address,180),slower)
+  const [soft] = run(new SwingDetector(address,360),slower)
+  assert.ok(strong.power > soft.power)
+})
+
+test('the course has nine playable greens, all par types and leaderboard variants by hole count',()=>{
+  assert.equal(holes.length,9)
+  assert.deepEqual(new Set(holes.map(h=>h.par)),new Set([3,4,5]))
+  for (const hole of holes) {
+    assert.equal(lie(hole,0,0),'fairway')
+    assert.equal(lie(hole,hole.cupX,hole.distance),'green')
+    assert.ok(Number.isFinite(height(hole,hole.cupX,hole.distance)))
+  }
+  assert.equal(game.variant({holes:'3',wind:'off'}),game.variant({holes:'3',wind:'on'}))
+  assert.notEqual(game.variant({holes:'3'}),game.variant({holes:'9'}))
+})
+
+test('stronger shots carry farther, and wind and face angle move the landing',()=>{
+  const hole=holes[0], tee={x:0,z:0}, aim=headingToCup(hole,tee)
+  const soft=shotPath(hole,tee,aim,0,.5,0)
+  const firm=shotPath(hole,tee,aim,0,.9,0)
+  assert.ok(firm.carry > soft.carry)
+  assert.ok(firm.roll > 0)
+  assert.deepEqual(firm,shotPath(hole,tee,aim,0,.9,0))
+  assert.ok(shotPath(hole,tee,aim,0,.9,10).landing.x > firm.landing.x)
+  assert.ok(shotPath(hole,tee,aim,0,.9,0,[3,0]).landing.x > firm.landing.x)
+})
+
+test('water takes a penalty and a slow putt near the pin drops',()=>{
+  const pond=holes[1], tee={x:0,z:0}
+  const wet=Array.from({length:15},(_,i)=>shotPath(pond,tee,.06,1,.35+i*.02,0)).find(path=>path.result==='penalty')
+  assert.ok(wet)
+  assert.deepEqual(wet.end,tee)
+  const hole=holes[0], ball={x:hole.cupX,z:hole.distance-.85}
+  assert.equal(chooseClub(hole,ball),3)
+  const putt=shotPath(hole,ball,headingToCup(hole,ball),3,.115,0,[3,3])
+  assert.equal(putt.carry,0)
+  assert.equal(putt.result,'cup')
+  assert.ok(putt.roll>0)
+})
