@@ -4,6 +4,7 @@ import { charged, holdGuard, makeRound, modeFor, points, stats, stepRound, swing
 import { combat, motion } from './tuning.js';
 import { setAutomaticMode } from './game.js';
 import { arena } from './arena.js';
+import { decorateResults } from './art.js';
 import '../../platform/pixel.css';
 import './duel.css';
 
@@ -107,6 +108,7 @@ export function createGame(ctx) {
     ctx.finish(entries.map(({ id, stats: record }) => ({
       playerId: id, score: points(record), detail: `${record.wins}승 · 유효타 ${record.hits}회`
     })));
+    if (!ctx.demo) decorateResults();
   }
 
   function nextRound(now) {
@@ -208,7 +210,7 @@ export function createGame(ctx) {
     flash = events[kind];
     flashUntil = performance.now() + 1000;
     tone(ctx.audio, kind);
-    display.impact(kind, attacker, defender);
+    display.impact(kind, defender);
     if (!ctx.demo) {
       attacker.entry.player?.buzz(kind === 'block' ? 80 : 27);
       defender.entry.player?.buzz(kind === 'block' ? 34 : 100);
@@ -284,6 +286,7 @@ export function createGame(ctx) {
       get('.duel-trainer b').textContent = ['↔', '↔', '↕', '↓', '✓'][current];
     }
     message.hidden = phase === 'calibration';
+    message.toggleAttribute('data-winner', phase === 'replay');
     message.textContent = phase === 'count' ? (ctx.demo ? '곧 시작해요' : `폰을 꽉 잡아요 · ${Math.ceil((due - now) / 1000)}`) :
       phase === 'replay' ? `${round.winner.entry.name} 승리! · ${round.ringout ? '물에 빠졌어요!' : '시간이 다 됐어요'}` :
       now < flashUntil ? flash : now < cheerUntil ? cheer : '';
