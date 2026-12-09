@@ -1,0 +1,141 @@
+import * as T from 'three';
+import { round } from '../logroll/round.js';
+import { Impulse } from '../logroll/impulse.js';
+import { rules, boatState, center, crews, drift, paddleSide, rocks, stroke } from './logic.js';
+import game from './game.js';
+
+export function createGame(ctx) {
+  return round(ctx, game, { water: true, duration: rules.duration, setup({ world, entries, tone, view }) {
+    const boats = crews(entries).map((crew, i) => {
+      const x = i === 0 ? -2.7 : 2.7;
+      const boat = { crew, x, state: boatState(x), hull: world?.group(world.scene) };
+      if (world) {
+        const outline = new T.Shape();
+        outline.moveTo(0, -2.05);
+        outline.bezierCurveTo(.67, -1.48, .68, 1.31, 0, 2.05);
+        outline.bezierCurveTo(-.68, 1.31, -.67, -1.48, 0, -2.05);
+        const shell = world.mesh(new T.ExtrudeGeometry(outline, { depth: .28, bevelEnabled: true, bevelThickness: .12, bevelSize: .075, bevelSegments: 2, steps: 1, curveSegments: 10 }),
+          i ? '#e88a38' : '#2d867b', boat.hull, 0, -.22, 0);
+        shell.rotation.x = Math.PI / 2;
+        const deck = world.mesh(new T.ShapeGeometry(outline), '#523c32', boat.hull, 0, -.17, 0);
+        deck.rotation.x = -Math.PI / 2;
+        deck.scale.set(.85, .89, 1);
+        for (const z of [-.85, .85]) world.box(.86, .105, .3, '#dcb57a', boat.hull, 0, -.02, z);
+      }
+      for (const [index, e] of crew.entries()) {
+        e.boat = boat;
+        e.seat = index;
+        e.zero = e.p.calibration?.find(s => s.kind === 'hold')?.orientation;
+        e.motion = new Impulse();
+        e.lastStroke = -Infinity;
+        e.packet = null;
+        e.side = index ? 1 : -1;
+        if (world) {
+          boat.hull.add(e.actor.root);
+          e.actor.root.position.set(0, .01, crew.length === 1 ? 0 : (index ? -.77 : .77));
+          e.actor.root.rotation.y = Math.PI;
+          e.paddle = world.group(e.actor.root);
+          world.cylinder(.037, .037, 1.8, '#dcba85', e.paddle, 0, 0, 0);
+          world.box(.21, .43, .072, '#d49b62', e.paddle, 0, -.86, 0);
+        }
+      }
+      return boat;
+    });
+
+    if (world) {
+      const { scene, box, mesh, cylinder } = world;
+      for (let s = -6; s <= 120; s += 3) {
+        for (const side of [-1, 1]) {
+          const bank = mesh(new T.DodecahedronGeometry(1, 0), s % 2 ? '#849365' : '#799063', scene, center(s) + side * 10.8, -.55, 54 - s);
+          bank.scale.set(4.4, 1.05, 2.8);
+          if (s % 9 === 0) {
+            const x = center(s) + side * 11;
+            cylinder(.17, .22, 2.7, '#7b5a42', scene, x, 1.1, 54 - s);
+            cylinder(0, 1.3, 2.7, '#4d7259', scene, x, 3.3, 54 - s);
+            cylinder(0, 1.15, 2.4, '#668456', scene, x, 4.1, 54 - s);
+          }
+        }
+      }
+      for (const [s, x] of rocks) {
+        const rock = mesh(new T.DodecahedronGeometry(1, 0), '#78817b', scene, center(s) + x, -.3, 54 - s);
+        rock.scale.set(1, .82, 1.14);
+      }
+      const finishX = center(rules.length);
+      for (const sign of [-1, 1]) cylinder(.13, .18, 4.2, '#e9d6a7', scene, finishX + sign * 6.7, 1.5, 54 - rules.length);
+      for (let i = 0; i < 18; i++) box(.75, .46, .13, i % 2 ? '#f1e6c6' : '#334952', scene, finishX - 6.375 + i * .75, 3.45, 54 - rules.length);
+    }
+
+    function paddle(e, side, t) {
+      if (t < 0 || t - e.lastStroke < rules.repeat || e.boat.state.score !== null) return;
+      e.side = side;
+      e.lastStroke = t;
+      if (stroke(e.boat.state, side, e.p.id, t, e.boat.crew.length === 2)) {
+        for (const mate of e.boat.crew) mate.p.buzz?.(35);
+        tone(620);
+      } else tone(235 + side * 40, .075);
+    }
+
+    return {
+      reset() {
+        for (const b of boats) b.state = boatState(b.x);
+        for (const e of entries) e.lastStroke = -Infinity;
+      },
+      event(e, event, t) {
+        if (event.type === 'paddle' && (event.side === -1 || event.side === 1)) paddle(e, event.side, t);
+      },
+      tick(t, dt, count) {
+        for (const e of entries) {
+          const packet = e.p.input?.alive ? e.p.input.state : null;
+          if (!ctx.demo && !e.fallback && packet !== e.packet) {
+            if (e.motion.sample(packet?.a, t, rules.stroke)) {
+              const side = paddleSide(packet?.o, e.zero);
+              if (side) paddle(e, side, count ? -1 : t);
+            }
+            e.packet = packet;
+          }
+          const period = e.boat === boats[0] ? 1.05 : 1.23;
+          const beat = Math.floor((t - e.seat * .19) / period);
+          if (ctx.demo && !count && e.beat !== beat) {
+            const side = (e.seat ? 1 : -1) * (beat % 2 ? 1 : -1);
+            paddle(e, side, t);
+            e.beat = beat;
+          }
+          if (e.actor) {
+            const elapsed = t - e.lastStroke;
+            const power = elapsed < .55 ? Math.sin(elapsed / .55 * Math.PI) : 0;
+            e.actor.pose('paddle', t, .25 + power);
+            e.paddle.position.set(e.side * (.52 + power * .21), .53, power * .63);
+            e.paddle.rotation.set(-.8 + power * 1.8, 0, e.side * (.12 + power * .43));
+          }
+          e.label.textContent = e.boat.state.score === null ? Math.round(e.boat.state.s / rules.length * 100) + '%' : '도착!';
+        }
+        for (const boat of boats) {
+          if (!count && drift(boat.state, t, dt)) {
+            for (const e of boat.crew) e.p.buzz?.(90);
+            tone(120, .2);
+          }
+          if (boat.hull) {
+            const b = boat.state;
+            boat.hull.position.set(center(b.s) + b.x, -.19 + .035 * Math.sin(t * 5), 54 - b.s);
+            boat.hull.rotation.set(.035 * Math.sin(t * 3.4), -b.yaw, .07 * Math.sin(t * 3 + b.x));
+          }
+        }
+        const lead = boats.reduce((a, b) => a.state.s > b.state.s ? a : b);
+        const tail = Math.min(...boats.map(b => b.state.s));
+        const s = Math.max(tail, lead.state.s - 14);
+        if (world) {
+          const x = center(s);
+          world.camera.position.set(x + 11, 11 + Math.min(7, (lead.state.s - tail) * .35), 54 - s + 13);
+          world.camera.lookAt(x, 0, 54 - s - 4);
+        }
+        const combo = boats.find(b => t - b.state.comboAt < 1.25);
+        view(lead.state.score !== null ? '도착!' : combo ? '박자가 맞아요!' : '카누를 저어요', '반대쪽으로 번갈아 저어요');
+        return boats.every(b => b.state.score !== null);
+      },
+      result(e) {
+        return { score: e.boat.state.score, detail: e.boat.state.score === null ? Math.round(e.boat.state.s) + ' m까지 왔어요' : (e.boat.crew.length === 2 ? '함께 도착했어요!' : '도착했어요!') };
+      },
+      status(e, t) { return { progress: e.boat.state.s / rules.length, pair: e.boat.crew.length === 2, arrived: e.boat.state.score !== null, combo: t - e.boat.state.comboAt < .75, side: paddleSide(e.p.input?.state?.o, e.zero) }; }
+    };
+  } });
+}
