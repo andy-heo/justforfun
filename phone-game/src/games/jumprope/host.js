@@ -37,7 +37,9 @@ export function createGame(ctx) {
     };
     reset();
 
-    const rope = [];
+    let rope;
+    const segment = new T.Object3D();
+    const wrists = [new T.Vector3(), new T.Vector3()];
     const turners = [];
     const start = new T.Vector3();
     const end = new T.Vector3();
@@ -45,7 +47,29 @@ export function createGame(ctx) {
     const direction = new T.Vector3();
     if (world) {
       const { scene, box, cylinder, person, mesh } = world;
-      box(16, .27, 11, '#547f85', scene, 0, -.39, 0);
+      box(16, .27, 11, '#547f85', scene, 0, -.39, 0).material.map = world.groundTexture;
+      for (const e of entries) e.shadow = world.effects.shadow(0, -.246, 0, .92, .82);
+      for (let i = 0; i < 4; i++) {
+        const spectator = person(['#c9905c', '#7a80af', '#728c55', '#ba716a'][i]);
+        spectator.root.position.set(-5.25 + i * 3.5, .55 + (i % 2) * .25, -7.65 - (i % 2) * .7);
+        spectator.root.scale.setScalar(.76);
+        spectator.pose(i % 2 ? 'cheer' : 'freeze', 2 + i);
+        world.effects.shadow(spectator.root.position.x, spectator.root.position.y - .12, spectator.root.position.z, .95, .84);
+      }
+      for (let i = 0; i < 23; i++) {
+        const x = (i - 11) * .65;
+        const flag = mesh(new T.ConeGeometry(.23, .37, 3), ['#d78263','#e3c578','#6d9b83','#8494bb'][i % 4], scene, x, 3.27 + x*x*.018, -6.17);
+        flag.rotation.z = Math.PI;
+        flag.castShadow = false;
+      }
+      for (const x of [-7.8, 7.8]) {
+        box(2.1, .48, 1.2, '#89624d', scene, x, -.24, 3.65);
+        for (let i = 0; i < 4; i++) {
+          const shrub = mesh(new T.IcosahedronGeometry(.42 + i*.037, 1), '#718951', scene, x + (i - 1.5) * .37, .22, 3.55);
+          shrub.scale.y = .72 + i * .14;
+        }
+        world.effects.shadow(x, -.481, 3.65, 3.4, 2.3);
+      }
       for (const z of [-4.8, 4.8]) box(15, .02, .075, '#d8d4b6', scene, 0, -.24, z);
       for (const x of [-7.5, 7.5]) box(.075, .02, 9.6, '#d8d4b6', scene, x, -.24, 0);
       const ring = mesh(new T.TorusGeometry(2.7, .038, 5, 64), '#e0d5af', scene, 0, -.24, 0);
@@ -62,11 +86,14 @@ export function createGame(ctx) {
         actor.root.position.set(side * 5.4, -.24, 0);
         actor.root.rotation.y = -side * Math.PI / 3;
         turners.push(actor);
+        world.effects.shadow(side * 5.4, -.245, 0, .85, .85);
       }
-      for (let i = 0; i < 36; i++) {
-        rope.push(mesh(new T.CylinderGeometry(.057, .057, 1, 6), '#e8b149', scene, 0, 0, 0,
-          { emissive: '#e9b246', emissiveIntensity: .28 }));
-      }
+      rope = new T.InstancedMesh(new T.CylinderGeometry(.051, .051, 1, 6),
+        new T.MeshStandardMaterial({ color: '#e8b149', emissive: '#e9b246', emissiveIntensity: .28 }), 36);
+      rope.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      rope.frustumCulled = false;
+      rope.castShadow = true;
+      scene.add(rope);
       world.camera.position.set(4.4, 6.8, 14);
       world.camera.lookAt(0, 1.9, 0);
     }
@@ -82,24 +109,33 @@ export function createGame(ctx) {
       if (!world) return;
       const phase = ropeProgress(t, beat);
       const theta = phase * Math.PI * 2;
-      const curve = (u, v) => {
-        const bend = Math.sin(u * Math.PI);
-        v.set(-4.9 + 9.8 * u, .97 - 1.18 * Math.cos(theta) * bend, -1.8 * Math.sin(theta) * bend);
-      };
-      curve(0, start);
-      rope.forEach((segment, i) => {
-        curve((i + 1) / rope.length, end);
-        direction.subVectors(end, start);
-        segment.position.copy(start).lerp(end, .5);
-        segment.scale.y = direction.length() + .015;
-        segment.quaternion.setFromUnitVectors(axis, direction.normalize());
-        start.copy(end);
-      });
       turners.forEach((actor, i) => {
         actor.pose('freeze', t);
-        actor.arms[i ? 0 : 1][0].rotation.x = 1.05 * Math.sin(theta) - .55;
-        actor.arms[i ? 0 : 1][0].rotation.z = i ? -.42 : .42;
+        const [shoulder, elbow] = actor.arms[i ? 0 : 1];
+        shoulder.rotation.x = .82 * Math.sin(theta) - .73;
+        shoulder.rotation.z = i ? .48 : -.48;
+        elbow.rotation.x = -.34;
+        elbow.localToWorld(wrists[i].set(0, -.245, .018));
       });
+      const midY = (wrists[0].y + wrists[1].y) * .5;
+      const curve = (u, v) => {
+        const bend = Math.sin(u * Math.PI);
+        v.lerpVectors(wrists[0], wrists[1], u);
+        v.y += (1.1 - 1.31 * Math.cos(theta) - midY) * bend;
+        v.z -= 1.8 * Math.sin(theta) * bend;
+      };
+      curve(0, start);
+      for (let i = 0; i < rope.count; i++) {
+        curve((i + 1) / rope.count, end);
+        direction.subVectors(end, start);
+        segment.position.copy(start).lerp(end, .5);
+        segment.scale.y = direction.length() + .012;
+        segment.quaternion.setFromUnitVectors(axis, direction.normalize());
+        segment.updateMatrix();
+        rope.setMatrixAt(i, segment.matrix);
+        start.copy(end);
+      }
+      rope.instanceMatrix.needsUpdate = true;
     }
 
     return {
@@ -151,17 +187,39 @@ export function createGame(ctx) {
         drawRope(t);
         for (const e of entries) {
           const delta = t - e.jump;
-          const y = delta >= 0 && delta < rules.airTime ? .96 * Math.sin(Math.PI * delta / rules.airTime) : 0;
+          const flight = (delta - .048) / (rules.airTime - .048);
+          const y = flight >= 0 && flight < 1 ? .96 * Math.sin(Math.PI * flight) : 0;
           const stumbling = t - e.trip < .53;
           if (e.actor) {
             e.actor.root.position.set((e.i - (entries.length - 1) / 2) * 1.43, -.24 + y, .03);
-            e.actor.pose(stumbling ? 'fall' : y > 0 ? 'jump' : 'freeze', t, stumbling ? .5 * Math.sin((t - e.trip) / .53 * Math.PI) : 1);
+            const mode = stumbling ? 'fall' : y > 0 ? 'jump' : delta >= 0 && delta < .048 ? 'brace' : delta >= rules.airTime && delta < rules.airTime + .14 ? 'land' : 'freeze';
+            e.actor.pose(mode, t, stumbling ? .55 * Math.sin((t - e.trip) / .53 * Math.PI) : mode === 'jump' ? .42 + y * .56 : .83);
+            const { x, z } = e.actor.root.position;
+            e.shadow.position.set(x, -.247, z);
+            e.shadow.material.opacity = 1 - .65 * y;
+            if ((delta >= rules.airTime && e.landed !== e.jump && Number.isFinite(e.jump)) || (stumbling && e.spilled !== e.trip)) {
+              e.landed = e.jump;
+              e.spilled = e.trip;
+              world.effects.burst(x, -.24, z, 'dust', stumbling ? 11 : 6);
+            }
           }
           e.label.textContent = '걸림 ' + e.trips + '회';
         }
         const display = t - tripAt < 1.8;
         view(state.streak + '회 연속 · 최고 ' + state.best + '회', display ? tripped.join(' / ') : rhythms[beat.kind]);
         return t >= finishedAt;
+      },
+      podiumTitle: () => '함께 최고 ' + state.best + '회!',
+      podiumHint: () => state.best ? '박자를 맞췄어요!' : '다음번에 함께 뛰어요',
+      podium(stars, age, dt) {
+        if (!world) return;
+        world.camera.position.lerp(new T.Vector3(2.15, 3.85, 9.2), 1 - Math.exp(-dt * 3));
+        world.camera.lookAt(0, 1.5, 0);
+        rope.visible = false;
+        for (const e of stars) {
+          e.actor.root.position.y = -.24 + .14 * Math.abs(Math.sin(age * 9));
+          if (!state.best) e.actor.pose('sad', age);
+        }
       },
       result(e) { return { score: state.best, detail: '함께 ' + state.best + '회 · 걸림 ' + e.trips + '회' }; },
       status(e, t) {

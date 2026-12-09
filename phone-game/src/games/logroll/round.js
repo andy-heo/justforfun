@@ -7,7 +7,7 @@ export function round(ctx, game, { duration, water, setup }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'party-canvas';
   const hud = document.createElement('section');
-  hud.className = 'party-hud pixel-ui';
+  hud.className = 'party-hud pixel-ui ' + game.id + '-hud';
   hud.innerHTML = '<div class="party-title pixel-panel"><h1></h1></div><strong class="party-clock pixel-panel"></strong><div class="party-status pixel-panel" role="status"><strong></strong><small></small></div><div class="party-roster"></div>';
   hud.querySelector('h1').textContent = game.title;
   const timer = hud.querySelector('.party-clock');
@@ -45,17 +45,32 @@ export function round(ctx, game, { duration, water, setup }) {
   let broadcast = 0;
   let frame;
   let done = false;
+  let podium = null;
   const gameRound = setup({ world, entries, tone, view, now, get begin() { return begin; } });
   function finish() {
     if (done) return;
     done = true;
     cancelAnimationFrame(frame);
-    ctx.finish(entries.map(e => ({ playerId: e.p.id, ...gameRound.result(e, Math.min(duration, Math.max(0, now() - begin))) })));
+    ctx.finish(podium?.rows ?? rowsAt(Math.min(duration, Math.max(0, now() - begin))));
+  }
+  const rowsAt = t => entries.map(e => ({ playerId: e.p.id, ...gameRound.result(e, t) }));
+  function celebrate(t, scoreAt) {
+    const rows = rowsAt(scoreAt);
+    const scores = rows.map(row => row.score).filter(Number.isFinite);
+    const best = game.score.better === 'lower' ? Math.min(...scores) : Math.max(...scores);
+    const stars = entries.filter((e, i) => rows[i].score === best);
+    podium = { at: t, rows, stars };
+    for (const e of stars) {
+      if (!e.actor) continue;
+      const point = e.actor.root.getWorldPosition(e.actor.root.position.clone());
+      world.effects.burst(point.x, point.y + .8, point.z, 'cheer', 16);
+    }
+    tone(stars.length ? 784 : 262, .28);
   }
   const stop = ctx.onEnd(finish);
   const off = ctx.onPadEvent((player, event) => {
     const entry = entries.find(e => e.p === player);
-    if (!done && entry && event) gameRound.event?.(entry, event, now() - begin);
+    if (!done && !podium && entry && event) gameRound.event?.(entry, event, now() - begin);
   });
   function tick() {
     const t = now();
@@ -64,6 +79,21 @@ export function round(ctx, game, { duration, water, setup }) {
     const elapsed = t - begin;
     const count = Math.max(0, Math.ceil(elapsed * -1));
     const seconds = Math.max(0, elapsed);
+    if (podium) {
+      const { stars, at } = podium;
+      const age = t - at;
+      const title = gameRound.podiumTitle?.(stars) ?? (stars.length ? stars.map(e => e.p.name).join(' · ') + ' 승리!' : '시간이 끝났어요!');
+      view(title, gameRound.podiumHint?.() ?? (stars.length ? '결과를 확인해요' : '이번에는 완주한 팀이 없어요'));
+      for (const e of entries) {
+        if (!e.actor) continue;
+        e.actor.pose(stars.includes(e) ? 'cheer' : 'sad', age);
+      }
+      gameRound.podium?.(stars, age, dt);
+      world?.render(dt);
+      if (age >= 2.45) return finish();
+      frame = requestAnimationFrame(tick);
+      return;
+    }
     const ended = gameRound.tick(seconds, dt, count);
     if (count) view(count, '폰을 꽉 잡아요');
     timer.textContent = Math.max(0, Math.ceil(duration - seconds)) + '초';
@@ -72,7 +102,7 @@ export function round(ctx, game, { duration, water, setup }) {
       broadcast = t + .12;
     }
     world?.render(dt);
-    if (!ctx.demo && (ended || seconds >= duration)) return finish();
+    if (!ctx.demo && (ended || seconds >= duration)) celebrate(t, Math.min(duration, seconds));
     if (ctx.demo && seconds >= duration) {
       begin = t;
       gameRound.reset?.();

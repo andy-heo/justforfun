@@ -1,5 +1,8 @@
 import { playerColors } from '../../platform/catalog.js';
 import { createWorld } from './world.js';
+import { createChant, words } from './chant.js';
+import { dressYard } from './yard.js';
+import { Vector3 } from 'three';
 import { Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
 import game from './game.js';
 import '../../platform/pixel.css';
@@ -12,9 +15,19 @@ export function createGame(ctx) {
   hud.className = 'party-hud pixel-ui';
   hud.innerHTML = '<div class="party-title pixel-panel"><h1></h1></div><strong class="party-clock pixel-panel"></strong><div class="party-status pixel-panel" role="status"><strong></strong><small></small></div><div class="party-roster"></div>';
   hud.querySelector('h1').textContent = game.title;
+  hud.classList.add('redlight-hud');
   const timer = hud.querySelector('.party-clock');
   const headline = hud.querySelector('.party-status strong');
   const hint = hud.querySelector('small');
+  const call = document.createElement('span');
+  call.className = 'redlight-chant';
+  const syllables = words.map(word => {
+    const span = document.createElement('b');
+    span.textContent = word;
+    call.append(span);
+    return span;
+  });
+  headline.after(call);
   ctx.stage.append(canvas, hud);
   let world;
   try { world = createWorld(canvas, false); } catch (error) { console.error(error); }
@@ -30,15 +43,18 @@ export function createGame(ctx) {
     hud.querySelector('.party-roster').append(panel);
     return {
       p, state: runner(), motion: new Motion(), cadence: new RunCadence(),
-      actor: world?.person(p.color), label, lane: (i - (entrants.length - 1) / 2) * 2.5
+      actor: world?.person(p.color), label, lane: (i - (entrants.length - 1) / 2) * 1.65, puffAt: 0, catchAt: -Infinity, catchZ: 0
     };
   });
-  const tagger = world?.person(human?.color ?? '#e88f58');
+  const tagger = world?.person(human?.color ?? '#ac6b46', undefined, 2);
   if (world) {
     const { scene, box, cylinder } = world;
-    box(12, .18, 46, '#b75e48', scene, 0, -.39, 0);
+    const track = box(12, .18, 46, '#c87a58', scene, 0, -.39, 0);
+    track.material.map = world.groundTexture;
+    dressYard(world);
+    for (const r of racers) r.shadow = world.effects.shadow(r.lane, -.291, 21, .9, 1.3);
     for (let i = 0; i <= entrants.length; i++) {
-      box(.055, .015, 44, '#f0d6ad', scene, (i - entrants.length / 2) * 2.5, -.29, 0);
+      box(.055, .015, 44, '#f0d6ad', scene, (i - entrants.length / 2) * 1.65, -.29, 0);
     }
     box(12, .02, .23, '#ffe9be', scene, 0, -.28, 21);
     box(12, .02, .23, '#ffe9be', scene, 0, -.28, -22);
@@ -64,10 +80,16 @@ export function createGame(ctx) {
   let done = false;
   let nextSend = 0;
   let count = 0;
-  let chantBeat = -1;
-  const chant = ['무궁화', '꽃이', '피었', '습니다'];
+  const chant = createChant(sound);
+  let chanting = false;
+  let caught = null;
+  let ending = null;
+  let endingAt = Infinity;
+  const cameraGoal = new Vector3();
+  const lookGoal = new Vector3();
+  const look = new Vector3(0, .8, 21);
+  let shot = '';
   let winner = null;
-  let winnerAt = Infinity;
 
   function sound(hz) {
     if (!ctx.audio || ctx.audio.state !== 'running') return;
@@ -85,25 +107,25 @@ export function createGame(ctx) {
     phase = phase === 'go' ? 'red' : 'go';
     changed = t;
     next = t + (phase === 'go' ? 3 + Math.random() * 3 : 1.25 + Math.random() * 1.1);
-    if (phase === 'go') chantBeat = -1;
+    if (phase === 'red') { chant.stop(); chanting = false; }
     sound(phase === 'red' ? 196 : 660);
   }
 
   const off = ctx.onPadEvent((p, event) => {
     const t = now();
-    if (done || winner || t < start) return;
+    if (done || ending || winner || t < start) return;
     if (event?.type === 'turn' && p === human && phase === 'go' && t - changed > 1.6) turn(t);
     const racer = racers.find(r => r.p === p);
     if (!racer || event?.type !== 'tag' || phase !== 'go' || racer.state.out || racer.state.distance < rules.distance) return;
     racer.state.score = t - start;
     winner = racer;
-    winnerAt = t;
     p.buzz(100);
     sound(880);
   });
   function finish() {
     if (done) return;
     done = true;
+    chant.stop();
     cancelAnimationFrame(frame);
     ctx.finish(ctx.players.map(p => {
       const s = racers.find(r => r.p === p)?.state;
@@ -125,33 +147,61 @@ export function createGame(ctx) {
       phase = 'go';
       next = t + 4;
     }
-    if (!winner && !counting && t >= next && (!human?.input.alive || phase === 'red' || t - changed >= 6)) turn(t);
+    if (!ending && !winner && !counting && t >= next && (!human?.input.alive || phase === 'red' || t - changed >= 6)) turn(t);
     timer.textContent = Math.max(0, Math.ceil(rules.duration - elapsed)) + '초';
-    const beat = Math.min(3, Math.floor((t - changed) / Math.max(.5, (next - changed) / 4)));
-    if (!counting && phase === 'go' && beat !== chantBeat) { chantBeat = beat; sound(350 + beat * 72); }
+    if (!ctx.demo && !ending && (winner || elapsed >= rules.duration || racers.every(r => r.state.out))) {
+      ending = winner ? winner.p.name + ' 도착!' : racers.every(r => r.state.out) ? '술래가 모두 잡았어요!' : '시간이 끝났어요!';
+      endingAt = t;
+      chant.stop();
+      const star = winner ?? racers.reduce((a, b) => a.state.distance >= b.state.distance ? a : b);
+      world?.effects.burst(star.lane, .8, 21 - star.state.distance, 'cheer', 25);
+      sound(winner ? 740 : 260);
+    }
+    const speaking = !ending && !counting && phase === 'go';
+    if (speaking && !chanting) { chant.begin(next - changed); chanting = true; }
+    const word = speaking ? chant.tick((t - changed) / (next - changed)) : -1;
+    call.hidden = !speaking;
+    syllables.forEach((node, i) => node.classList.toggle('lit', i === word));
+    headline.hidden = speaking;
     count = Math.max(0, Math.ceil(start - t));
-    headline.textContent = counting ? count : winner ? winner.p.name + ' 도착!' : phase === 'go' ? chant[Math.max(0, beat)] : '멈춰요!';
-    hint.textContent = counting ? '폰을 꽉 잡아요' : winner ? '술래를 터치했어요!' : phase === 'go' ? '흔들어서 달려요' : '폰을 가만히 잡아요';
+    headline.textContent = counting ? count : ending || (caught && t - caught.catchAt < .93 ? caught.p.name + ' 잡혔어요!' : '멈춰요!');
+    hint.textContent = counting ? '폰을 꽉 잡아요' : ending ? (winner ? '술래를 터치했어요!' : '달린 거리를 확인해요') : speaking ? '흔들어서 달려요' : '폰을 가만히 잡아요';
     if (world) {
       turnAngle += ((phase === 'go' ? Math.PI : 0) - turnAngle) * Math.min(1, dt * 12);
       tagger.root.rotation.y = turnAngle;
-      tagger.pose('freeze', t);
+      tagger.pose(ending && !winner ? 'cheer' : 'brace', t, .48 * Math.sin(Math.max(0, Math.min(1, (t - changed) / .38)) * Math.PI));
     }
 
     for (const [i, r] of racers.entries()) {
       const { p, state, actor } = r;
       const fallback = p.calibration?.some(s => s.skipped);
-      const energy = ctx.demo ? (phase === 'go' ? .72 + .13 * Math.sin(t * 4 + i) : i === 2 && Math.floor(changed) % 3 === 0 ? .52 : 0)
+      const energy = ctx.demo ? (phase === 'go' ? .72 + .13 * Math.sin(t * 4 + i) : i === 2 && (r.catchAt < changed - 9 || r.catchAt >= changed) ? .52 : 0)
         : r.motion.sample(p.input.alive && !fallback ? p.input.state : null, dt, counting);
       const effort = !ctx.demo && p.input.alive && p.input.buttons & 1 ? .83 : energy;
       const cadence = r.cadence.sample(!ctx.demo && p.input.alive && !fallback ? p.input.shakes : null, t);
       const moving = phase === 'go' ? Math.max(effort, cadence) : effort;
-      if (!winner && !counting && stepRunner(state, moving, phase, t - changed, dt, ctx.options.caught === 'out')) p.buzz?.(140);
+      const oldDistance = state.distance;
+      if (!ending && !counting && stepRunner(state, moving, phase, t - changed, dt, ctx.options.caught === 'out')) {
+        p.buzz?.(140);
+        if (!caught || caught.catchAt !== t) caught = r;
+        r.catchAt = t;
+        r.catchZ = 21 - oldDistance;
+        world?.effects.burst(r.lane, -.25, r.catchZ, 'dust', 15);
+      }
       r.label.textContent = state.out ? '탈락' : Math.floor(state.distance) + ' m';
       if (actor) {
-        actor.root.position.set(r.lane, -.3, 21 - state.distance);
-        actor.root.rotation.y = Math.PI;
-        actor.pose(state.flash ? 'fall' : state.speed > .06 ? 'run' : 'freeze', t, state.flash || Math.min(1, state.speed));
+        const falling = t - r.catchAt < .86;
+        const z = falling ? r.catchZ : 21 - state.distance;
+        actor.root.position.set(r.lane, -.3, z);
+        actor.root.rotation.y = ending ? Math.PI / 2 : Math.PI;
+        actor.pose(ending ? (r === winner ? 'cheer' : 'sad') : falling ? 'fall' : state.speed > .06 ? 'run' : 'freeze', t,
+          falling ? Math.sin(Math.min(1, (t - r.catchAt) / .86) * Math.PI / 2) : Math.min(1, state.speed));
+        r.shadow.position.z = z;
+        r.shadow.visible = !state.out || falling;
+        if (!ending && state.speed > .35 && t >= r.puffAt) {
+          world.effects.burst(r.lane, -.27, z + .18, 'dust', 3);
+          r.puffAt = t + .27;
+        }
         actor.root.visible = !state.out || state.flash > 0;
       }
       if (!ctx.demo && t >= nextSend) p.send({ type: 'status', count, phase, out: state.out, caught: state.flash > 0, energy: effort, ready: state.distance >= rules.distance });
@@ -159,15 +209,42 @@ export function createGame(ctx) {
     if (!ctx.demo && human && t >= nextSend) human.send({ type: 'status', count, phase, turn: t - changed > 1.6 });
     if (t >= nextSend) nextSend = t + .12;
     if (world) {
-      const lead = Math.max(0, ...racers.map(r => r.state.distance));
-      const focus = 15 - lead * .85;
-      world.camera.position.set(23, 16, focus + 13);
-      world.camera.lookAt(0, 0, focus - 6);
+      const active = racers.filter(r => !r.state.out);
+      const pack = active.length ? active : racers;
+      const leader = pack.reduce((a, b) => a.state.distance >= b.state.distance ? a : b);
+      const distance = pack.map(r => r.state.distance);
+      const spread = Math.max(...distance) - Math.min(...distance);
+      const packZ = 21 - distance.reduce((sum, d) => sum + d, 0) / distance.length;
+      let nextShot = 'pack';
+      if (ending) {
+        const star = (winner ?? (active.length ? leader : null))?.actor ?? tagger;
+        const { x, z } = star.root.position;
+        cameraGoal.set(x + 3.7, 2.1, z + 4.1);
+        lookGoal.set(x, .95, z);
+        nextShot = 'finish';
+      } else if (caught && t - caught.catchAt < .93) {
+        cameraGoal.set(caught.lane + 3.2, 1.8, caught.catchZ - 3.1);
+        lookGoal.set(caught.lane, .75, caught.catchZ);
+        nextShot = 'caught';
+      } else if (phase === 'red' && t - changed < .47) {
+        cameraGoal.set(3.4, 2.34, -19.8);
+        lookGoal.set(0, 1.34, -23.5);
+        nextShot = 'tagger';
+      } else {
+        const zoom = Math.min(7, spread * .39);
+        cameraGoal.set(7.4 + zoom, 3.7 + zoom * .5, packZ - 4.3);
+        lookGoal.set(0, 1.11, packZ);
+      }
+      const mix = shot === nextShot ? 1 - Math.exp(-dt * 5) : 1;
+      world.camera.position.lerp(cameraGoal, mix);
+      look.lerp(lookGoal, mix);
+      world.camera.lookAt(look);
+      shot = nextShot;
       world.render(dt);
     }
-    if (!ctx.demo && (elapsed >= rules.duration || t - winnerAt > 1.1 || racers.every(r => r.state.out))) return finish();
+    if (t - endingAt >= 2.15) return finish();
     frame = requestAnimationFrame(tick);
   }
   tick();
-  return { dispose() { cancelAnimationFrame(frame); stop(); off(); world?.dispose(); canvas.remove(); hud.remove(); } };
+  return { dispose() { cancelAnimationFrame(frame); stop(); off(); chant.stop(); world?.dispose(); canvas.remove(); hud.remove(); } };
 }
