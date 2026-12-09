@@ -2,14 +2,14 @@ import { ACESFilmicToneMapping, MeshLambertMaterial, PCFShadowMap, PerspectiveCa
 import { clamp, wrapAngle } from './car.js';
 import { createEffects } from './effects.js';
 import { createKartModel, createWheelSet, kartMaterials } from './kart.js';
+import { viewLayout, viewportRect } from './view-layout.js';
 import { createWorld } from './world.js';
 
 const tiers = [
   { scale: .55, shadow: 0 }, { scale: .66, shadow: 0 }, { scale: .8, shadow: 512 }, { scale: 1, shadow: 1024 }
 ];
 
-export function createRenderer(stage, canvas, track, key, race) {
-  const split = race.racers.filter(racer => racer.player).length >= 3;
+export function createRenderer(stage, canvas, track, key, race, views) {
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.17;
@@ -31,7 +31,7 @@ export function createRenderer(stage, canvas, track, key, race) {
     world.scene.add(racer.look.root);
   }
 
-  let quality = split ? 2 : 3;
+  let quality = views.length >= 3 ? 2 : 3;
   const originalMaterials = new Map();
   function simplifyMaterials() {
     world.scene.traverse(mesh => {
@@ -55,8 +55,8 @@ export function createRenderer(stage, canvas, track, key, race) {
     if (quality < 2 && !originalMaterials.size) simplifyMaterials();
     canvas.dataset.quality = String(quality);
   };
-  const layout = new ResizeObserver(updateTier);
-  layout.observe(stage);
+  const resize = new ResizeObserver(updateTier);
+  resize.observe(stage);
   updateTier();
 
   function pose(racer, dt) {
@@ -84,35 +84,37 @@ export function createRenderer(stage, canvas, track, key, race) {
   }
 
   const samples = [];
-  let sharedLast = true, renderCount = 0;
-  function draw(views,time,dt,frame) {
+  let phase = race.phase, layout = viewLayout(phase,views.length), renderCount = 0;
+  function draw(time,dt,frame) {
     for (const racer of race.racers) pose(racer,dt);
     poseWheels(race.racers);
     world.animate(time,quality - 1);
     fx.draw(race,dt,quality - 1,time);
 
-    const shared = race.phase !== 'race' || race.elapsed < .72;
-    const focused = race.phase === 'podium' ? race.ordered[0] : views[0];
-    if (!focused) return;
-    if (shared !== sharedLast) {
+    if (phase !== race.phase) {
+      phase = race.phase;
+      layout = viewLayout(phase,views.length);
       samples.length = 0;
-      sharedLast = shared;
     }
+    const { shared, boxes } = layout;
+    if (!boxes.length) return;
+    const focused = shared ? race.ordered[0] : views[0];
     if (tiers[quality].shadow && renderCount++ % 2 === 0) {
       world.followSun(focused.car.x,focused.car.z);
       renderer.shadowMap.needsUpdate = true;
     }
-    const w0 = stage.clientWidth, h0 = stage.clientHeight;
+    const pixelRatio = renderer.getPixelRatio();
     renderer.info.reset();
     renderer.setScissorTest(false);
+    renderer.setClearColor(0x161438);
     renderer.clear();
     renderer.setScissorTest(true);
-    for (const racer of shared ? [focused] : views) {
-      const [x,y,w,h] = shared ? [0,0,1,1] : racer.box;
-      const rect = [Math.round(x*w0),Math.round((1-y-h)*h0),Math.round(w*w0),Math.round(h*h0)];
-      renderer.setViewport(...rect);
-      renderer.setScissor(...rect);
-      racer.camera.aspect = rect[2] / Math.max(1,rect[3]);
+    for (const [index, box] of boxes.entries()) {
+      const racer = shared ? focused : views[index];
+      const [x,y,w,h] = viewportRect(box,canvas.width,canvas.height);
+      renderer.setViewport(x / pixelRatio,y / pixelRatio,w / pixelRatio,h / pixelRatio);
+      renderer.setScissor(x / pixelRatio,y / pixelRatio,w / pixelRatio,h / pixelRatio);
+      racer.camera.aspect = w / Math.max(1,h);
       racer.camera.updateProjectionMatrix();
       renderer.render(world.scene,racer.camera);
     }
@@ -135,7 +137,7 @@ export function createRenderer(stage, canvas, track, key, race) {
 
   function dispose() {
     renderer.setAnimationLoop(null);
-    layout.disconnect();
+    resize.disconnect();
     fx.dispose();
     const resources = new Set([world.sky.map]);
     function cleanupMaterial(material) {

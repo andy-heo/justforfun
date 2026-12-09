@@ -61,7 +61,7 @@ export function createGame(ctx) {
   const remove = () => { canvas.remove(); overlay.remove(); moment.remove(); };
   let display;
   try {
-    display = createRenderer(ctx.stage,canvas,track,key,race);
+    display = createRenderer(ctx.stage,canvas,track,key,race,views);
   } catch (error) {
     console.error(error);
     moment.dataset.phase = 'podium';
@@ -149,9 +149,8 @@ export function createGame(ctx) {
   }
   const end = ctx.onEnd(finish);
   let lastMoment = '';
-  function updateOverlay(podiumTime = 0) {
-    const phase = race.phase === 'grid' ? 'grid' : race.phase === 'podium' ?
-      (podiumTime < 1.15 ? 'finish' : 'podium') : race.elapsed < .72 ? 'go' : '';
+  function updateOverlay() {
+    const phase = race.phase === 'race' ? (race.elapsed < .72 ? 'go' : '') : race.phase;
     const number = Math.max(1,Math.ceil(-race.elapsed));
     const launch = phase === 'grid' && race.elapsed >= -.64 && race.elapsed <= -.12;
     const momentKey = phase === 'grid' ? phase + number + launch : phase;
@@ -167,8 +166,6 @@ export function createGame(ctx) {
       } else if (phase === 'go') {
         card.innerHTML = '<strong>출발!</strong>';
         sound.play('go');
-      } else if (phase === 'finish') {
-        card.innerHTML = '<strong>경기 종료!</strong>';
       } else if (phase === 'podium') {
         card.innerHTML = '<span class="kart-moment-title pixel-badge">경기가 끝났어요</span><ol></ol>';
         const list = card.querySelector('ol');
@@ -185,7 +182,7 @@ export function createGame(ctx) {
         }
       }
     }
-    overlay.hidden = Boolean(phase);
+    overlay.hidden = phase === 'podium';
     hud.update();
     for (const racer of views) racer.player.send({ type: 'kart', rank: race.ordered.indexOf(racer)+1,
       item: racer.item, lap: Math.min(racer.laps+1,laps), laps, phase, number, launch, done: racer.finishedAt !== null,
@@ -207,6 +204,7 @@ export function createGame(ctx) {
   let previous = performance.now(), owed = 0, visualTime = 0, statusAt = -1, podiumAt = null;
   updateOverlay();
   display.run(now => {
+    const before = race.phase;
     const frame = now - previous;
     const dt = Math.min(.15,Math.max(0,frame / 1000));
     previous = now;
@@ -225,12 +223,12 @@ export function createGame(ctx) {
         podiumAt = null;
       }
     }
-    if (visualTime - statusAt > .18) {
-      updateOverlay(podiumAt === null ? 0 : visualTime - podiumAt);
+    if (race.phase !== before || visualTime - statusAt > .18) {
+      updateOverlay();
       statusAt = visualTime;
     }
     sound.update(views[0]?.car.speed ?? 0,race.phase === 'race');
-    display.draw(views,visualTime,dt,frame);
+    display.draw(visualTime,dt,frame);
   });
 
   return {
