@@ -5,6 +5,7 @@ import {
   createMission, endMission, pickHit, scoreFor, shoot, smoothAim, syncShakes
 } from './rules.js';
 import { createWorld } from './world.js';
+import '../../platform/pixel.css';
 import './host.css';
 
 const CENTER = { x: 0, y: 0 };
@@ -15,6 +16,7 @@ const position = (node, x, y) => {
 const clamp = (n) => Math.max(-1, Math.min(1, n));
 const pair = (v) => Array.isArray(v) && v.length >= 2 && v.slice(0, 2).every(Number.isFinite);
 const orientation = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 const SFX = {
   shot: [[168, 62, .12, 'triangle', .12, 0]],
@@ -47,19 +49,19 @@ function sound(audio, effect) {
 
 export function createGame(ctx) {
   const board = document.createElement('div');
-  board.className = 'breach-board';
+  board.className = 'breach-board pixel-ui';
   board.innerHTML = `
     <canvas aria-label="타워 브리치 작전 화면"></canvas>
     <div class="breach-vignette"></div>
     <div class="breach-targets"></div>
-    <header class="breach-brief">
-      <span class="breach-level"></span>
+    <header class="breach-brief pixel-panel">
+      <span class="breach-level pixel-badge"></span>
       <div><small>타워 브리치</small><h1></h1></div>
     </header>
-    <div class="breach-route">
-      <ol aria-label="작전 경로"></ol><span></span>
+    <div class="breach-route pixel-panel">
+      <ol aria-label="작전 경로"></ol><span class="pixel-badge"></span>
     </div>
-    <aside class="breach-banner" hidden><small></small><strong></strong><span></span></aside>
+    <aside class="breach-banner pixel-toast" role="status" hidden><small></small><strong></strong><span></span></aside>
     <div class="breach-team" aria-label="팀 상태"></div>`;
   const $ = (query) => board.querySelector(query);
   const canvas = $('canvas');
@@ -72,22 +74,32 @@ export function createGame(ctx) {
     const zero = pad.calibration?.find(({ kind }) => kind === 'aim-center')?.zero;
     const touch = !ctx.demo && (!orientation(zero) || pad.calibration?.some(({ skipped }) => skipped));
     const card = document.createElement('section');
-    card.className = 'breach-player';
-    card.style.setProperty('--slot', pad.color);
-    card.innerHTML = '<b class="breach-number"></b><div><strong class="breach-name"></strong><div class="breach-health"></div></div><div class="breach-points"><b></b><small>점</small></div>';
-    card.querySelector('.breach-number').textContent = `P${pad.slot}`;
-    card.querySelector('.breach-name').textContent = pad.name;
+    card.className = 'breach-player pixel-panel';
+    card.style.setProperty('--player-color', pad.color);
+    const slot = `P${pad.slot}`;
+    card.innerHTML = `
+      <div class="breach-identity"><b class="breach-number pixel-badge pixel-player"></b><strong class="breach-name"></strong></div>
+      <div class="breach-points"><b></b><small>점</small></div>
+      <progress class="breach-health pixel-meter" aria-label="체력"></progress>`;
+    card.querySelector('.breach-number').textContent = slot;
+    card.querySelector('.breach-name').textContent = pad.name === slot ? '' : pad.name;
+    const health = card.querySelector('progress');
+    health.max = mission.settings.hp;
+    health.setAttribute('aria-label', `${pad.name} 체력`);
     $('.breach-team').append(card);
     const sight = document.createElement('div');
     sight.className = 'breach-sight';
-    sight.style.setProperty('--slot', pad.color);
-    sight.innerHTML = '<i></i><b></b><span></span><em></em>';
-    sight.querySelector('b').textContent = `P${pad.slot}`;
+    sight.style.setProperty('--player-color', pad.color);
+    sight.innerHTML = `
+      <i aria-hidden="true"></i>
+      <div class="breach-sight-readout pixel-badge pixel-player"><b></b><span class="breach-sight-ammo"></span></div>
+      <em class="pixel-toast"></em>`;
+    sight.querySelector('b').textContent = slot;
     board.append(sight);
     return {
       pad, state: mission.players[index], aim: { ...CENTER }, aimedAt: 0, zero, touch,
-      card, sight, score: card.querySelector('.breach-points b'), health: card.querySelector('.breach-health'),
-      progress: sight.querySelector('span'), feedback: sight.querySelector('em'),
+      card, sight, score: card.querySelector('.breach-points b'), health,
+      progress: sight.querySelector('.breach-sight-ammo'), feedback: sight.querySelector('em'),
       effectAt: -Infinity, nextBot: 4.4 + index * .3, lastStatus: '', sentAt: -Infinity
     };
   });
@@ -104,11 +116,15 @@ export function createGame(ctx) {
   let previous = performance.now();
   const frameStep = 1000 / 60;
   let frameDeadline = previous + frameStep;
+  let viewportWidth;
+  let viewportHeight;
   let disposed = false;
   let reported = false;
 
   function resize() {
-    world.resize(board.clientWidth, board.clientHeight);
+    viewportWidth = board.clientWidth;
+    viewportHeight = board.clientHeight;
+    world.resize(viewportWidth, viewportHeight);
     regions = world.frame(mission);
   }
 
@@ -135,6 +151,7 @@ export function createGame(ctx) {
     sound(ctx.audio, effect);
     player.pad.send({ type: 'haptic', effect });
     player.feedback.textContent = effect === 'revive' ? '다시 합류했어요' : '장전했어요';
+    player.feedback.removeAttribute('data-tone');
     player.effectAt = mission.elapsed;
   }
 
@@ -164,6 +181,8 @@ export function createGame(ctx) {
       miss: '', weak: '약점 명중', hit: '명중', civilian: '구조 대상을 피해야 해요'
     };
     player.feedback.textContent = messages[result];
+    if (result === 'civilian') player.feedback.dataset.tone = 'warning';
+    else player.feedback.removeAttribute('data-tone');
     player.effectAt = mission.elapsed;
     player.sight.dataset.effect = result;
     sound(ctx.audio, 'shot');
@@ -208,7 +227,7 @@ export function createGame(ctx) {
         node = document.createElement('div');
         node.className = 'breach-marker';
         node.dataset.kind = target.kind;
-        node.innerHTML = '<i></i><span></span>';
+        node.innerHTML = '<i aria-hidden="true"></i><div class="breach-target-label pixel-badge"><span></span><progress class="pixel-meter" max="1" aria-hidden="true" hidden></progress></div>';
         $('.breach-targets').append(node);
         markers.set(target, node);
       }
@@ -217,13 +236,19 @@ export function createGame(ctx) {
       node.style.height = `${ry * 133}%`;
       const victim = players.find(({ pad }) => pad.id === target.victim);
       node.toggleAttribute('data-charging', Boolean(victim));
-      const label = node.querySelector('span');
+      const tag = node.querySelector('.breach-target-label');
+      const label = tag.querySelector('span');
+      const meter = tag.querySelector('progress');
+      const text = victim ? `P${victim.pad.slot} 조준 중` : target.kind === 'civilian' ? '구조 대상' : target.kind === 'core' ? '코어' : '';
+      tag.hidden = !text;
+      tag.classList.toggle('pixel-player', Boolean(victim));
+      setText(label, text);
+      meter.hidden = !victim;
       if (victim) {
-        node.style.setProperty('--victim', victim.pad.color);
+        tag.style.setProperty('--player-color', victim.pad.color);
         const t = mission.clock - mission.phaseAt;
-        node.style.setProperty('--charge', Math.max(0, Math.min(1, 1 - (target.attack - t) / mission.settings.windup)));
-        label.textContent = `P${victim.pad.slot} 조준 중`;
-      } else label.textContent = target.kind === 'civilian' ? '구조 대상' : target.kind === 'core' ? '코어' : '';
+        meter.value = Math.max(0, Math.min(1, 1 - (target.attack - t) / mission.settings.windup));
+      }
     }
     for (const [target, node] of markers) {
       if (!visible.has(target)) {
@@ -235,10 +260,11 @@ export function createGame(ctx) {
 
   function renderHud() {
     const floor = FLOORS[mission.floor];
-    $('.breach-level').textContent = floor.level;
-    $('.breach-brief h1').textContent = floor.label;
+    setText($('.breach-level'), floor.level);
+    setText($('.breach-brief h1'), floor.label);
     route.forEach((step, index) => {
-      step.toggleAttribute('aria-current', mission.floor === index);
+      if (mission.floor === index) step.setAttribute('aria-current', 'step');
+      else step.removeAttribute('aria-current');
       step.toggleAttribute('data-passed', mission.floor > index);
     });
     const banner = $('.breach-banner');
@@ -248,33 +274,52 @@ export function createGame(ctx) {
     banner.hidden = !(mission.wipe > 0 || intro || mission.phase === 'clear');
     if (!banner.hidden) {
       banner.dataset.state = mission.wipe ? 'danger' : mission.phase;
-      banner.querySelector('small').textContent = mission.wipe ? '구조 신호' : `${floor.level} / ${floor.label}`;
-      banner.querySelector('strong').textContent = mission.wipe
+      if (mission.wipe) banner.dataset.tone = 'warning';
+      else banner.removeAttribute('data-tone');
+      setText(banner.querySelector('small'), mission.wipe ? '구조 신호' : `${floor.level} / ${floor.label}`);
+      setText(banner.querySelector('strong'), mission.wipe
         ? `남은 시간 ${Math.ceil(WIPE_SECONDS - mission.wipe)}초`
-        : mission.phase === 'clear' ? (boss ? '미션 클리어' : '구역을 확보했어요') : boss ? '방어 드론' : floor.label;
-      banner.querySelector('span').textContent = mission.wipe
+        : mission.phase === 'clear' ? (boss ? '미션 클리어' : '구역을 확보했어요') : boss ? '방어 드론' : floor.label);
+      setText(banner.querySelector('span'), mission.wipe
         ? '한 명이라도 복귀하면 작전을 이어가요.'
-        : mission.phase === 'clear' ? '' : floor.briefing;
+        : mission.phase === 'clear' ? '' : floor.briefing);
     }
     for (const player of players) {
       const { state, card, sight, aim } = player;
       card.dataset.mode = state.connected ? state.mode : 'offline';
       card.toggleAttribute('data-hit', mission.elapsed - state.flashAt < .42);
-      player.health.style.setProperty('--hp', state.hp / mission.settings.hp);
-      player.score.textContent = scoreFor(mission, state).score.toLocaleString('ko-KR');
+      if (player.health.value !== state.hp) player.health.value = state.hp;
+      setText(player.score, scoreFor(mission, state).score.toLocaleString('ko-KR'));
       sight.dataset.mode = state.connected ? state.mode : 'offline';
-      // 가장자리에서는 조준점 곁의 글자만 안쪽으로 옮겨요.
-      const baseX = (aim.x + 1) * 50;
-      const baseY = (aim.y + 1) * 50;
       position(sight, aim.x, aim.y);
-      sight.style.setProperty('--label-x', baseX > 92 ? '-100%' : baseX < 8 ? '0%' : '-50%');
-      sight.style.setProperty('--label-y', baseY > 89 ? '-72px' : baseY < 7 ? '20px' : '0px');
+      placeSightLabel(player);
       sight.toggleAttribute('data-flash', mission.elapsed - state.lastShot < .13);
       player.feedback.hidden = mission.elapsed - player.effectAt > .7;
-      player.progress.textContent = !state.connected ? '연결 대기'
+      setText(player.progress, !state.connected ? '연결 대기'
         : state.mode === 'ready' ? `${state.ammo}/${MAGAZINE}`
-          : `${state.mode === 'down' ? '복귀' : '재장전'} ${state.progress}/${state.mode === 'down' ? REVIVE : RELOAD}`;
+          : `${state.mode === 'down' ? '복귀' : '재장전'} ${state.progress}/${state.mode === 'down' ? REVIVE : RELOAD}`);
     }
+  }
+
+  function placeSightLabel(player) {
+    const { aim, sight } = player;
+    const x = (aim.x + 1) * viewportWidth / 2;
+    const y = (aim.y + 1) * viewportHeight / 2;
+    const nearby = players.filter((other) =>
+      Math.abs(other.aim.x - aim.x) * viewportWidth < 260 &&
+      Math.abs(other.aim.y - aim.y) * viewportHeight < 124);
+    const index = nearby.indexOf(player);
+    const edge = x < 170 ? 1 : x > viewportWidth - 170 ? -1 : 0;
+    const crowded = nearby.length > 1;
+    const side = edge || (crowded ? (index % 2 ? 1 : -1) : 0);
+    const row = edge ? index : Math.floor(index / 2);
+    const above = y > viewportHeight - 180;
+    const below = y < 104;
+    // 조준점이 겹치면 탄창 표시는 양옆과 다음 줄에 놓아요.
+    sight.style.setProperty('--label-left', `${side * 10}px`);
+    sight.style.setProperty('--label-anchor', side < 0 ? '-100%' : side > 0 ? '0%' : '-50%');
+    sight.style.setProperty('--label-top', `${above ? -44 - 33 * row : 22 + 33 * row}px`);
+    sight.style.setProperty('--feedback-top', `${below ? 56 + 33 * row : above ? -78 - 33 * row : -42 - 33 * row}px`);
   }
 
   function bot(player, dt) {
@@ -339,6 +384,7 @@ export function createGame(ctx) {
         const victim = players.find(({ state }) => state === event.player);
         victim.pad.send({ type: 'haptic', effect: 'damage' });
         victim.feedback.textContent = '피격됐어요';
+        victim.feedback.dataset.tone = 'warning';
         victim.sight.dataset.effect = 'damage';
         victim.effectAt = mission.elapsed;
       }

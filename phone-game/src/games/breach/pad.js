@@ -1,4 +1,5 @@
 import { MAGAZINE, RELOAD, REVIVE } from './rules.js';
+import '../../platform/pixel.css';
 import './pad.css';
 
 const clamp = (value) => Math.max(-1, Math.min(1, value));
@@ -12,32 +13,44 @@ export function createPad(ctx) {
   let lastTap = -Infinity;
   let ready = false;
   const panel = document.createElement('section');
-  panel.className = 'breach-controller';
-  panel.style.setProperty('--slot', ctx.player.color);
+  panel.className = 'breach-controller pixel-ui';
+  panel.style.setProperty('--player-color', ctx.player.color);
   panel.innerHTML = `
-    <header class="bc-top">
-      <span class="bc-slot"></span>
+    <header class="bc-top pixel-panel">
+      <span class="bc-slot pixel-badge pixel-player"></span>
       <div class="bc-name"><small>타워 브리치</small><strong></strong></div>
-      <span class="bc-score">0 점</span>
+      <span class="bc-score pixel-badge">0 점</span>
     </header>
     <div class="bc-stats">
-      <div><span>체력 <b class="bc-hp"></b></span><div class="bc-vitals"></div></div>
-      <div><span>탄창 <b class="bc-ammo"></b></span><div class="bc-rounds"></div></div>
+      <div class="pixel-panel">
+        <span>체력 <b class="bc-hp"></b></span><progress class="bc-vitals pixel-meter" aria-label="체력"></progress>
+      </div>
+      <div class="pixel-panel">
+        <span>탄창 <b class="bc-ammo"></b></span><progress class="bc-rounds pixel-meter" max="${MAGAZINE}" aria-label="남은 탄창"></progress>
+      </div>
     </div>
-    <button type="button" class="bc-trigger">
-      <span class="bc-frame"></span>
-      <span class="bc-ring" aria-hidden="true"></span>
-      <span class="bc-readout"><small></small><strong></strong><span></span></span>
-    </button>
+    <div class="bc-range">
+      <button type="button" class="bc-trigger pixel-button">
+        <span class="bc-frame" aria-hidden="true"></span>
+        <span class="bc-readout"><small></small><strong></strong><span></span></span>
+      </button>
+      <progress class="bc-recovery-meter pixel-meter" hidden></progress>
+      <div class="bc-notice pixel-toast" role="status" hidden></div>
+    </div>
     <footer class="bc-tools">
-      <button type="button" class="bc-center"><i aria-hidden="true">⌾</i> 가운데 맞춤</button>
-      <button type="button" class="bc-reload">재장전</button>
+      <button type="button" class="bc-center pixel-button"><i aria-hidden="true"></i>가운데 맞춤</button>
+      <button type="button" class="bc-reload pixel-button" data-tone="warning">재장전</button>
     </footer>
   `;
   const $ = (query) => panel.querySelector(query);
-  $('.bc-slot').textContent = `P${ctx.player.slot}`;
-  $('.bc-name strong').textContent = ctx.player.name;
+  const slot = `P${ctx.player.slot}`;
+  $('.bc-slot').textContent = slot;
+  $('.bc-name strong').textContent = ctx.player.name === slot ? '' : ctx.player.name;
   const area = $('.bc-trigger');
+  const notice = $('.bc-notice');
+  const recoveryMeter = $('.bc-recovery-meter');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let noticeTimer;
   const inputEvents = new AbortController();
   const listener = { signal: inputEvents.signal };
   ctx.root.append(panel);
@@ -56,7 +69,8 @@ export function createPad(ctx) {
       if (ctx.send({ type: 'fire', aim, orientation: ctx.sensors.orientation })) {
         lastTap = now;
         ctx.vibrate(19);
-        area.animate([{ filter: 'brightness(1.32)' }, { filter: 'brightness(1)' }], { duration: 130 });
+        if (!reducedMotion.matches) area.animate([{ filter: 'brightness(1.32)' }, { filter: 'brightness(1)' }],
+          { duration: 120, easing: 'steps(3, end)' });
       }
     } else if (touch) {
       ctx.send({ type: 'progress' });
@@ -95,17 +109,11 @@ export function createPad(ctx) {
     const button = $('.bc-center');
     if (ctx.send({ type: 'recenter', orientation: ctx.sensors.orientation })) {
       ctx.vibrate(12);
-      button.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 320 });
+      if (!reducedMotion.matches) button.animate([{ opacity: .6 }, { opacity: 1 }],
+        { duration: 240, easing: 'steps(3, end)' });
     }
   }, listener);
   $('.bc-reload').addEventListener('click', () => ctx.send({ type: 'reload' }), listener);
-
-  function ticks(node, count, active) {
-    if (node.childElementCount !== count) {
-      node.replaceChildren(...Array.from({ length: count }, () => document.createElement('i')));
-    }
-    for (let i = 0; i < count; i++) node.children[i].toggleAttribute('data-lit', i < active);
-  }
 
   function render() {
     const { mode, hp, maxHp, ammo, progress, score } = state;
@@ -116,11 +124,15 @@ export function createPad(ctx) {
     $('.bc-score').textContent = `${score.toLocaleString('ko-KR')} 점`;
     $('.bc-hp').textContent = ready ? `${hp}/${maxHp}` : '—';
     $('.bc-ammo').textContent = ready ? `${ammo}/${MAGAZINE}` : '—';
-    ticks($('.bc-vitals'), maxHp, hp);
-    ticks($('.bc-rounds'), MAGAZINE, ammo);
+    $('.bc-vitals').max = maxHp || 1;
+    $('.bc-vitals').value = hp;
+    $('.bc-rounds').value = ready ? ammo : 0;
     $('.bc-reload').disabled = !ready || mode !== 'ready' || ammo === MAGAZINE;
-    area.style.setProperty('--fill', recovering ? `${100 * progress / goal}%` : '0%');
     const label = mode === 'down' ? '복귀' : '재장전';
+    recoveryMeter.hidden = !recovering;
+    recoveryMeter.max = goal;
+    recoveryMeter.value = progress;
+    recoveryMeter.setAttribute('aria-label', `${label} 진행률`);
     const readout = $('.bc-readout');
     readout.querySelector('small').textContent = recovering ? label : touch ? '터치 조준' : '조준 준비';
     readout.querySelector('strong').textContent = !ready ? '연결 중' : recovering ? `${progress}/${goal}` : touch ? '눌러요' : '발사';
@@ -137,10 +149,14 @@ export function createPad(ctx) {
       state = message;
       render();
     } else if (message.type === 'haptic') {
-      ctx.vibrate(message.effect === 'damage' ? 95 : message.effect === 'revive' ? 120 : 58);
-      if (message.effect === 'damage') {
-        panel.animate([{ boxShadow: 'inset 0 0 0 8px #ff785b' }, { boxShadow: 'none' }], { duration: 450 });
-      }
+      const { effect } = message;
+      ctx.vibrate(effect === 'damage' ? 95 : effect === 'revive' ? 120 : 58);
+      if (effect === 'damage') notice.dataset.tone = 'warning';
+      else notice.removeAttribute('data-tone');
+      notice.hidden = false;
+      notice.textContent = effect === 'damage' ? '피격됐어요' : effect === 'revive' ? '다시 합류했어요' : '장전했어요';
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => { notice.hidden = true; }, 920);
     }
   });
   render();
@@ -148,6 +164,7 @@ export function createPad(ctx) {
   return {
     dispose() {
       inputEvents.abort();
+      clearTimeout(noticeTimer);
       unsubscribe();
       ctx.setValues([]);
       panel.remove();
