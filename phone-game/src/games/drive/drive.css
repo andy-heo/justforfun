@@ -84,8 +84,17 @@
   padding:clamp(16px,2.4vw,40px) clamp(24px,4.4vw,72px);
   border-top:4px solid var(--qa-gold);
 }
-.kart-moment[data-phase=grid] { align-items:start; padding-top:7vh; }
-.kart-moment[data-phase=go] .kart-moment-card { padding:12px 48px; }
+.kart-moment[data-phase=grid],.kart-moment[data-phase=go] {
+  align-items:start;
+  padding-top:clamp(56px,10vh,108px);
+  background:none;
+}
+.kart-moment[data-phase=grid] .kart-moment-card,.kart-moment[data-phase=go] .kart-moment-card {
+  gap:6px;
+  padding:8px clamp(14px,2vw,32px);
+}
+.kart-moment[data-phase=grid] .kart-moment-title { font-size:clamp(16px,1.5vw,28px); }
+.kart-moment[data-phase=grid] strong,.kart-moment[data-phase=go] strong { font-size:clamp(32px,5vw,72px); }
 .kart-moment-title { font-size:clamp(18px,2.3vw,42px); }
 .kart-moment-card strong {
   font-size:clamp(38px,6vw,106px);

@@ -5,12 +5,38 @@ import game, { courses } from '../src/games/drive/game.js';
 import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
 import { STEP, advance, createRace, launchResult, standings, stepRace } from '../src/games/drive/race.js';
 import { createTrack, WALL_OFFSET } from '../src/games/drive/track.js';
+import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
 const track = createTrack(courses.mesa.points);
 const input = { gas: 1, brake: 0, steer: 0 };
 const silent = new Map();
 const entrant = (id, bot = true) => ({ id, bot });
 const raceWith = (...entrants) => createRace(track, entrants, { random: () => .65 });
+
+test('Each player gets a camera from the grid onward and only the podium shares a camera', () => {
+  const full = [0,0,1,1];
+  const quadrants = [[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]];
+  const byCount = [
+    [full],
+    [[0,0,.5,1],[.5,0,.5,1]],
+    quadrants.slice(0,3),
+    quadrants
+  ];
+  for (const [index,boxes] of byCount.entries()) {
+    const count = index + 1;
+    for (const phase of ['grid','race']) {
+      assert.deepEqual(viewLayout(phase,count),{ shared: false, boxes });
+    }
+    assert.deepEqual(viewLayout('podium',count),{ shared: true, boxes: [full] });
+  }
+});
+
+test('An odd-size canvas uses common edges between all four viewports', () => {
+  const { boxes } = viewLayout('race',4);
+  assert.deepEqual(boxes.map(box => viewportRect(box,1601,901)),[
+    [0,450,801,451],[801,450,800,451],[0,0,801,450],[801,0,800,450]
+  ]);
+});
 
 test('Both routes are closed and uniformly sampled, and each ruleset has its own board', () => {
   for (const { points } of Object.values(courses)) {

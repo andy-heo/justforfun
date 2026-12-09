@@ -1,16 +1,10 @@
 import { ITEMS } from './items.js';
+import { viewLayout } from './view-layout.js';
 
 export const timeText = seconds => {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${(seconds - minutes * 60).toFixed(2).padStart(5, '0')}`;
 };
-
-export function viewBoxes(count) {
-  if (count === 1) return [[0,0,1,1]];
-  if (count === 2) return [[0,0,.5,1],[.5,0,.5,1]];
-  if (count === 3) return [[0,0,.5,1],[.5,0,.5,.5],[.5,.5,.5,.5]];
-  return [[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]];
-}
 
 export function createHud(parent, views, track, race) {
   const bounds = [Math.min(...track.x),Math.min(...track.z),Math.max(...track.x),Math.max(...track.z)];
@@ -19,11 +13,10 @@ export function createHud(parent, views, track, race) {
   const coord = (x,z) => [46 + (x - bounds[0] - width / 2) * scale,46 + (z - bounds[1] - height / 2) * scale];
   const route = Array.from(track.x, (x,i) => coord(x,track.z[i]).map(n => n.toFixed(1)).join(' ')).join('L');
   const start = coord(track.x[0],track.z[0]);
-  const boxes = viewBoxes(views.length);
+  const { boxes } = viewLayout('grid',views.length);
   for (const [i, racer] of views.entries()) {
     const panel = document.createElement('section');
     const [x,y,w,h] = boxes[i];
-    racer.box = boxes[i];
     panel.className = 'kart-hud';
     if (y + h === 1 && x > 0) panel.classList.add('kart-hud-center-gauge');
     if (y + h === 1 && x + w < 1) panel.classList.add('kart-hud-center-map');
