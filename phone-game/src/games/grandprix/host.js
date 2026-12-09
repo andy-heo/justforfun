@@ -13,6 +13,7 @@ import { createTrackEffects } from './effects.js';
 import { createSound } from './sound.js';
 import { garageRoster, silhouette, updateMachineChoice } from './garage.js';
 import cover from './cover.svg?url';
+import '../../platform/pixel.css';
 import './style.css';
 
 const idle = { steer: 0, gas: 0, brake: 0 };
@@ -27,7 +28,7 @@ export function createGame(ctx) {
   const drawMap = createMinimap(track);
   const world = createWorld(track, circuit, mode.id, ctx.players.length);
   const root = document.createElement('div');
-  root.className = 'gp-host';
+  root.className = 'gp-host pixel-ui';
   const graphics = createRaceRenderer(ctx.players.length, world.sun);
   const { renderer } = graphics;
   const sky = createSky(renderer, circuit);
@@ -100,17 +101,18 @@ export function createGame(ctx) {
     entry.profile = wheelProfile(entry.player.calibration);
     const hud = document.createElement('section');
     hud.className = 'gp-hud';
+    if (w < 1 && x === 0) hud.classList.add('gp-hud-left');
     hud.style.cssText = `--slot:${entry.player.color};left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`;
     hud.innerHTML = `
-      <div class="gp-ident gp-panel"><b data-ui="slot"></b><strong data-ui="name"></strong><span data-ui="team"></span></div>
-      <div class="gp-timing gp-panel">
+      <div class="gp-ident pixel-panel"><b class="pixel-badge pixel-player" data-ui="slot"></b><strong data-ui="name"></strong><span data-ui="team"></span></div>
+      <div class="gp-timing pixel-panel">
         <div class="gp-position"><strong data-ui="position"></strong><small> / ${entries.length}</small></div>
         <div class="gp-lap">랩 <strong data-ui="lap"></strong><small data-ui="laps"> / ${laps}</small></div>
         <dl><dt>현재</dt><dd data-ui="time">—</dd><dt>최고</dt><dd data-ui="best">—</dd></dl>
       </div>
-      <div class="gp-course gp-panel"><span>${circuit.name}</span><canvas width="144" height="98" aria-label="서킷 지도"></canvas></div>
-      <div class="gp-speed gp-panel">${revBar}<div><strong data-ui="speed">0</strong><small> km/h</small><b data-ui="gear">1</b></div></div>
-      <div class="gp-notice" data-ui="notice" hidden></div>
+      <div class="gp-course pixel-panel"><span>${circuit.name}</span><canvas width="144" height="98" aria-label="서킷 지도"></canvas></div>
+      <div class="gp-speed pixel-panel">${revBar}<div><strong data-ui="speed">0</strong><small> km/h</small><b class="pixel-badge" data-ui="gear">1</b></div></div>
+      <div class="gp-notice pixel-toast" role="status" data-ui="notice" hidden></div>
     `;
     entry.ui = Object.fromEntries([...hud.querySelectorAll('[data-ui]')].map((node) => [node.dataset.ui, node]));
     entry.ui.name.textContent = entry.player.name;
@@ -123,13 +125,13 @@ export function createGame(ctx) {
   }
 
   const signals = document.createElement('div');
-  signals.className = 'gp-signals gp-panel';
+  signals.className = 'gp-signals pixel-panel';
   signals.innerHTML = '<div>' + '<i></i>'.repeat(5) + '</div><strong></strong>';
   overlay.append(signals);
   const startBoard = document.createElement('section');
-  startBoard.className = 'gp-start-board gp-panel';
+  startBoard.className = 'gp-start-board pixel-panel';
   startBoard.hidden = true;
-  startBoard.innerHTML = '<header><strong></strong><time></time></header><ol></ol>';
+  startBoard.innerHTML = '<header><strong></strong><time class="pixel-badge"></time></header><ol></ol>';
   const boardRows = entries.map(() => {
     const item = document.createElement('li');
     item.innerHTML = '<b></b><span></span><time></time>';
@@ -143,19 +145,19 @@ export function createGame(ctx) {
   let garageWaiting;
   let lastRoster = '';
   if (phase === 'garage') {
-    modal.innerHTML = `<section class="gp-garage">
-      <div class="gp-hero"><img src="${cover}" alt=""><div><small>${circuit.profile} · ${laps}바퀴 · ${mode.name}</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
-      <div class="gp-garage-list"><h2>출전 준비 <span></span></h2><p class="gp-garage-waiting"></p></div>
+    modal.innerHTML = `<section class="gp-garage pixel-panel">
+      <div class="gp-hero"><img src="${cover}" alt=""><div><small class="pixel-badge">${circuit.profile} · ${laps}바퀴 · ${mode.name}</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
+      <div class="gp-garage-list"><h2>출전 준비 <span class="pixel-badge"></span></h2><p class="gp-garage-waiting pixel-toast" role="status"></p></div>
     </section>`;
     garageTime = modal.querySelector('h2 span');
     garageWaiting = modal.querySelector('.gp-garage-waiting');
     for (const entry of humans) {
       const row = document.createElement('div');
-      row.className = 'gp-garage-row';
+      row.className = 'gp-garage-row pixel-panel';
       row.style.setProperty('--slot', entry.player.color);
       row.innerHTML = `<span class="gp-livery">${silhouette(entry.team)}</span>
-        <div><strong></strong><small></small></div>
-        <div class="gp-garage-pick"><b></b><span></span></div>`;
+        <div><strong class="pixel-player"></strong><small></small></div>
+        <div class="gp-garage-pick"><b></b><span class="pixel-badge"></span></div>`;
       row.querySelector('small').textContent = entry.team.name;
       modal.querySelector('.gp-garage-list').append(row);
       garageRows.set(entry.player.slot, row);
@@ -333,9 +335,11 @@ export function createGame(ctx) {
     if (startBoard.hidden) return;
     startBoard.querySelector('header strong').textContent = qualifying ? '퀄리파잉 · 잠정 순위' : `${mode.name} · 출발 그리드`;
     startBoard.querySelector('header time').textContent = qualifying ? `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초` : '';
+    startBoard.querySelector('header time').hidden = !qualifying;
     order.forEach((entry, i) => {
       const row = boardRows[i];
       row.style.setProperty('--driver', entry.player?.color ?? '#c5cdd8');
+      row.children[1].classList.toggle('pixel-player', Boolean(entry.player));
       row.children[0].textContent = phase === 'formation' && mode.id === 'together' && entry.player ? '1열' : i + 1;
       row.children[1].textContent = entry.name;
       row.children[2].textContent = entry.qualTime !== null ? lapText(entry.qualTime) :
@@ -360,13 +364,14 @@ export function createGame(ctx) {
   function podium() {
     transition('podium');
     const order = raceOrder(entries);
-    modal.innerHTML = `<section class="gp-classification gp-panel"><header><div><small>${circuit.name} · ${laps}바퀴</small><h1>경기 결과</h1></div><button type="button">기록 보기</button></header>
+    modal.innerHTML = `<section class="gp-classification pixel-panel"><header><div><small class="pixel-badge">${circuit.name} · ${laps}바퀴</small><h1>경기 결과</h1></div><button class="pixel-button" data-tone="primary" type="button">기록 보기</button></header>
       <div class="gp-classification-label"><span>순위</span><span>드라이버</span><span>주행</span><span>최고 랩</span></div><ol></ol></section>`;
     const list = modal.querySelector('ol');
     order.forEach((entry, i) => {
       const item = document.createElement('li');
       item.style.setProperty('--slot', entry.player?.color ?? entry.team.color);
       item.innerHTML = '<b></b><span></span><small></small><time></time>';
+      item.children[1].classList.toggle('pixel-player', Boolean(entry.player));
       item.children[0].textContent = i + 1;
       const slot = entry.player ? `P${entry.player.slot}` : '';
       const name = slot && slot !== entry.name ? `${slot} · ${entry.name}` : entry.name;
@@ -451,7 +456,8 @@ export function createGame(ctx) {
       drawMap(entry.minimap, phase === 'qualifying' ? [entry] : entries, entry);
       const notice = entry.finishPlace !== null ? `${entry.finishPlace}위로 완주했어요` :
         !ctx.demo && !entry.player.input.alive && phase === 'race' ? '폰 연결을 기다려요' : '';
-      ui.notice.textContent = notice;
+      if (ui.notice.textContent !== notice) ui.notice.textContent = notice;
+      ui.notice.dataset.tone = entry.finishPlace === null ? 'warning' : '';
       ui.notice.hidden = !notice;
       sync(entry, order);
     });
