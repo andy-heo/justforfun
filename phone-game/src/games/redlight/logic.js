@@ -1,7 +1,7 @@
 export const rules = {
   duration: 75, grace: .36, confirm: .11, distance: 44, maxSpeed: 1.5,
   accelFloor: 1.3, spinFloor: 25, accelSpan: 6, spinSpan: 115, decay: .09,
-  catchEnergy: .23
+  catchEnergy: .23, cadenceFast: .25, cadenceSlow: .68, cadenceHold: .29, cadenceFade: .36
 };
 export const clamp = (x, min = 0, max = 1) => Math.min(max, Math.max(min, x));
 export const runner = () => ({ distance: 0, caught: 0, out: false, score: null, over: 0, flash: 0, speed: 0, caughtThisTurn: false });
@@ -21,6 +21,25 @@ export class Motion {
       (spin - Math.max(rules.spinFloor, this.noiseSpin * 1.3)) / rules.spinSpan));
     this.energy += (impulse - this.energy) * (1 - Math.exp(-dt / rules.decay));
     return this.energy;
+  }
+}
+
+export class RunCadence {
+  count = null;
+  at = -Infinity;
+  effort = 0;
+
+  sample(total, time) {
+    if (!Number.isInteger(total)) return 0;
+    if (this.count !== null && total > this.count) {
+      const gap = (time - this.at) / (total - this.count);
+      const pace = clamp((rules.cadenceSlow - gap) / (rules.cadenceSlow - rules.cadenceFast));
+      this.effort = .43 + .48 * pace;
+      this.at = time;
+    }
+    this.count = total;
+    const age = time - this.at - rules.cadenceHold;
+    return this.effort * clamp(1 - age / rules.cadenceFade);
   }
 }
 

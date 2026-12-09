@@ -26,7 +26,7 @@ export function createPad(ctx) {
       : s.ready && s.phase === 'go' ? 'tag' : fallback ? 'run' : null;
     if (action !== 'run' && holding) release();
     label.textContent = s.count ? s.count + ' · 폰을 꽉 잡아요'
-      : s.out ? '탈락했어요' : s.caught ? '잡혔어요!' : s.phase === 'red' ? '멈춰요!' : action === 'tag' ? '술래를 터치해요!' : ctx.player.role === 'tagger' && s.turn !== undefined ? '뒤돌 준비를 해요' : '흔들어서 달려요';
+      : s.out ? '탈락했어요' : s.caught ? '잡혔어요!' : s.phase === 'red' ? '멈춰요!' : action === 'tag' ? '술래를 터치해요!' : ctx.player.role === 'tagger' && s.turn !== undefined ? '뒤돌 준비를 해요' : fallback ? '버튼을 눌러 달려요' : '흔들어서 달려요';
     meter.hidden = s.turn !== undefined;
     meter.value = 1 - (s.energy ?? 0);
     button.hidden = !action;

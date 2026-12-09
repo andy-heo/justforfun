@@ -1,6 +1,6 @@
 import { playerColors } from '../../platform/catalog.js';
 import { createWorld } from './world.js';
-import { Motion, rules, runner, stepRunner } from './logic.js';
+import { Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
 import game from './game.js';
 import '../../platform/pixel.css';
 import './style.css';
@@ -28,7 +28,10 @@ export function createGame(ctx) {
     const label = document.createElement('span');
     panel.append(p.name, label);
     hud.querySelector('.party-roster').append(panel);
-    return { p, state: runner(), motion: new Motion(), actor: world?.person(p.color), label, lane: (i - (entrants.length - 1) / 2) * 2.5 };
+    return {
+      p, state: runner(), motion: new Motion(), cadence: new RunCadence(),
+      actor: world?.person(p.color), label, lane: (i - (entrants.length - 1) / 2) * 2.5
+    };
   });
   const tagger = world?.person(human?.color ?? '#e88f58');
   if (world) {
@@ -141,7 +144,9 @@ export function createGame(ctx) {
       const energy = ctx.demo ? (phase === 'go' ? .72 + .13 * Math.sin(t * 4 + i) : i === 2 && Math.floor(changed) % 3 === 0 ? .52 : 0)
         : r.motion.sample(p.input.alive && !fallback ? p.input.state : null, dt, counting);
       const effort = !ctx.demo && p.input.alive && p.input.buttons & 1 ? .83 : energy;
-      if (!winner && !counting && stepRunner(state, effort, phase, t - changed, dt, ctx.options.caught === 'out')) p.buzz?.(140);
+      const cadence = r.cadence.sample(!ctx.demo && p.input.alive && !fallback ? p.input.shakes : null, t);
+      const moving = phase === 'go' ? Math.max(effort, cadence) : effort;
+      if (!winner && !counting && stepRunner(state, moving, phase, t - changed, dt, ctx.options.caught === 'out')) p.buzz?.(140);
       r.label.textContent = state.out ? '탈락' : Math.floor(state.distance) + ' m';
       if (actor) {
         actor.root.position.set(r.lane, -.3, 21 - state.distance);
