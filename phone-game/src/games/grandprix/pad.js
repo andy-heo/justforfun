@@ -4,6 +4,7 @@ import { clamp } from './physics.js';
 import { lapText } from './race.js';
 import { garageView, silhouette } from './garage.js';
 import { MACHINES, machineFor, teamFor } from './tuning.js';
+import '../../platform/pixel.css';
 import './style.css';
 
 const STATS = [
@@ -15,33 +16,33 @@ const STATS = [
 export function createPad(ctx) {
   const team = teamFor(ctx.player.role);
   const panel = document.createElement('div');
-  panel.className = 'gp-phone';
+  panel.className = 'gp-phone pixel-ui';
   panel.style.setProperty('--slot', ctx.player.color);
   panel.style.setProperty('--team', team.color);
   panel.innerHTML = `
     <section class="gp-phone-garage" hidden>
-      <header><h1>머신을 골라요</h1><span><b data-ui="mode"></b> · P${ctx.player.slot} · ${team.name}</span></header>
+      <header><h1>머신을 골라요</h1><div><b class="pixel-badge" data-ui="mode"></b><span class="pixel-badge pixel-player">P${ctx.player.slot} · ${team.name}</span></div></header>
       <div class="gp-machines"></div>
       <footer class="gp-garage-action">
-        <div><p class="gp-duplicate" role="status" hidden></p><p class="gp-garage-pending" hidden></p></div>
-        <button type="button" class="gp-confirm">이 머신으로 달려요</button>
+        <div><p class="gp-duplicate pixel-toast" data-tone="warning" role="status" hidden></p><p class="gp-garage-pending pixel-toast" role="status" hidden></p></div>
+        <button type="button" class="gp-confirm pixel-button" data-tone="primary">이 머신으로 달려요</button>
       </footer>
     </section>
     <section class="gp-wheel" hidden>
-      <button type="button" class="gp-pedal brake"><span>브레이크</span><small>왼손</small></button>
-      <div class="gp-dash">
-        <header><b>P${ctx.player.slot}</b> <span>${team.name}</span></header>
+      <button type="button" class="gp-pedal brake pixel-button" data-tone="warning"><span>브레이크</span><small>왼손</small></button>
+      <div class="gp-dash pixel-panel">
+        <header class="pixel-player"><b>P${ctx.player.slot}</b> <span>${team.name}</span></header>
         <div class="gp-dash-rank"><strong data-ui="position">—</strong><small> / <span data-ui="total">—</span></small></div>
         <p class="gp-dash-lap">랩 <b data-ui="lap">1</b> / <span data-ui="laps">—</span></p>
         ${revBar}
-        <div class="gp-dash-speed"><strong data-ui="speed">0</strong><small> km/h</small><b data-ui="gear">1</b></div>
+        <div class="gp-dash-speed"><strong data-ui="speed">0</strong><small> km/h</small><b class="pixel-badge" data-ui="gear">1</b></div>
         <p class="gp-dash-best"><span data-ui="time-label">최고</span> <time data-ui="best">—</time></p>
-        <p class="gp-dash-msg" data-ui="status" role="status"></p>
-        <button type="button" class="gp-mode" aria-pressed="false">터치 조향</button>
+        <p class="gp-dash-msg pixel-toast" data-ui="status" role="status"></p>
+        <button type="button" class="gp-mode pixel-button" aria-pressed="false">터치 조향</button>
       </div>
-      <button type="button" class="gp-pedal gas"><span>가속</span><small>오른손</small></button>
+      <button type="button" class="gp-pedal gas pixel-button" data-tone="primary"><span>가속</span><small>오른손</small></button>
     </section>
-    <p class="gp-phone-wait">출전 정보를 불러와요…</p>
+    <p class="gp-phone-wait pixel-toast" role="status">출전 정보를 불러와요…</p>
   `;
   ctx.root.append(panel);
   const garage = panel.querySelector('.gp-phone-garage');
@@ -68,17 +69,17 @@ export function createPad(ctx) {
   const pedals = new Map();
   for (const machine of MACHINES) {
     const card = document.createElement('article');
-    card.className = 'gp-machine-card';
+    card.className = 'gp-machine-card pixel-panel';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'gp-machine';
+    button.className = 'gp-machine pixel-button';
     button.dataset.machine = machine.id;
     button.title = machine.note;
     const stats = STATS.map(([label, value, ceiling]) =>
-      `<span class="gp-stat"><span>${label}</span><meter min="0" max="${ceiling}" value="${value(machine)}">${Math.round(value(machine))}</meter></span>`).join('');
+      `<span class="gp-stat"><span>${label}</span><progress class="pixel-meter" max="${ceiling}" value="${value(machine)}" aria-label="${label}"></progress></span>`).join('');
     button.innerHTML = `<span class="gp-machine-art">${silhouette(team)}</span><span class="gp-machine-copy">
       <strong>${machine.name}</strong><small>${machine.profile}</small>${stats}</span>
-      <span class="gp-own-pick" hidden></span>`;
+      <span class="gp-own-pick pixel-badge" hidden></span>`;
     const markers = document.createElement('ul');
     markers.className = 'gp-machine-drivers';
     markers.setAttribute('aria-label', `${machine.name}의 다른 드라이버`);
@@ -111,8 +112,8 @@ export function createPad(ctx) {
       const drivers = view.groups[i].map((driver) => {
         const marker = document.createElement('li');
         marker.className = 'gp-driver';
-        marker.style.setProperty('--driver', driver.color);
-        marker.innerHTML = '<b></b><strong></strong><span class="gp-driver-state"></span><span class="gp-driver-team"></span>';
+        marker.style.setProperty('--player-color', driver.color);
+        marker.innerHTML = '<b class="pixel-player"></b><strong></strong><span class="gp-driver-state"></span><span class="gp-driver-team"></span>';
         marker.children[0].textContent = `P${driver.slot}`;
         marker.children[1].textContent = driver.name === `P${driver.slot}` ? '드라이버' : driver.name;
         marker.children[2].textContent = driver.ready ? '✓ 확정' : driver.connected ? '고르는 중' : '연결 대기';

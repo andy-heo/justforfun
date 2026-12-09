@@ -8,7 +8,7 @@ export function telemetry(car, machine) {
   return { speed: Math.round(Math.abs(car.speed) * 3.6), gear: car.speed < -1 ? 'R' : gear, revs };
 }
 
-export const revBar = '<span class="gp-revs" aria-hidden="true">' + '<i></i>'.repeat(8) + '</span>';
+export const revBar = '<span class="gp-revs pixel-meter" aria-hidden="true">' + '<i></i>'.repeat(8) + '</span>';
 
 export function paintRevs(element, count) {
   if (element.dataset.count === String(count)) return;
@@ -17,6 +17,10 @@ export function paintRevs(element, count) {
 }
 
 export function createMinimap(track) {
+  const tokens = getComputedStyle(document.documentElement);
+  const color = (name) => tokens.getPropertyValue(`--qa-${name}`).trim();
+  const shadow = color('shadow');
+  const rival = color('edge');
   const minX = Math.min(...track.x), maxX = Math.max(...track.x);
   const minZ = Math.min(...track.z), maxZ = Math.max(...track.z);
   const scale = Math.min(125 / (maxX - minX), 85 / (maxZ - minZ));
@@ -34,13 +38,13 @@ export function createMinimap(track) {
   background.height = 98;
   const brush = background.getContext('2d');
   brush.lineJoin = 'round';
-  brush.strokeStyle = '#101725';
+  brush.strokeStyle = shadow;
   brush.lineWidth = 8;
   brush.stroke(outline);
-  brush.strokeStyle = '#b1bfce';
+  brush.strokeStyle = color('muted');
   brush.lineWidth = 4;
   brush.stroke(outline);
-  brush.fillStyle = '#fff5da';
+  brush.fillStyle = color('gold');
   const [lineX, lineY] = toMap(track.x[0], track.z[0]);
   brush.fillRect(lineX - 1.5, lineY - 5, 3, 10);
   return (canvas, entries, focus) => {
@@ -49,15 +53,13 @@ export function createMinimap(track) {
     context.drawImage(background, 0, 0);
     const dot = (entry, radius, color) => {
       const [x, y] = toMap(entry.car.x, entry.car.z);
-      context.beginPath();
-      context.arc(x, y, radius, 0, Math.PI * 2);
       context.fillStyle = color;
-      context.fill();
+      context.fillRect(Math.round(x - radius), Math.round(y - radius), Math.round(radius * 2), Math.round(radius * 2));
     };
     for (const entry of entries) {
-      if (entry !== focus) dot(entry, entry.player ? 3.2 : 2.25, entry.player?.color ?? '#8592a6');
+      if (entry !== focus) dot(entry, entry.player ? 3.2 : 2.25, entry.player?.color ?? rival);
     }
-    dot(focus, 5.2, '#172032');
+    dot(focus, 5.2, shadow);
     dot(focus, 3.7, focus.player.color);
   };
 }
