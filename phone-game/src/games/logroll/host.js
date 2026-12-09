@@ -3,6 +3,7 @@ import { round } from './round.js';
 import game from './game.js';
 import { rules, tilt, rollAt, stepBalance, balancer, clamp } from './logic.js';
 import { Impulse } from './impulse.js';
+import { dressLake } from './lake.js';
 
 export function createGame(ctx) {
   return round(ctx, game, { water: true, duration: rules.duration, setup({ world, entries, tone, view }) {
@@ -12,6 +13,8 @@ export function createGame(ctx) {
     const foam = [];
     if (world) {
       const { scene, cylinder, group, mesh, ball } = world;
+      dressLake(world);
+      world.effects.shadow(0, -.489, 0, 12, 3.2);
       log = group(scene, 0, -.21, 0);
       const wood = cylinder(.96, .96, 10.8, '#895137', log, 0, 0, 0);
       wood.rotation.z = Math.PI / 2;
@@ -44,6 +47,7 @@ export function createGame(ctx) {
     let checked = false;
     let wave = 0;
     let endAt = Infinity;
+    const splashPending = new Set();
     const hop = (e, t) => {
       if (t < 0 || e.state.score !== null || t - e.state.hopAt < .68) return;
       e.state.hopAt = t;
@@ -69,6 +73,7 @@ export function createGame(ctx) {
         if (!checked && until <= 0) {
           checked = true;
           wave = .48;
+          world?.effects.burst(0, -.36, 1.1, 'water', 20);
           tone(95, .4);
           for (const e of entries) if (t - e.state.hopAt > .47 && e.state.score === null) e.state.risk = clamp(e.state.risk + .38, 0, 1);
         }
@@ -90,14 +95,27 @@ export function createGame(ctx) {
           if (!count && endAt === Infinity && stepBalance(e.state, compensation, roll, dt, t)) {
             e.p.buzz?.(145);
             tone(115, .35);
+            splashPending.add(e);
           }
           e.label.textContent = e.state.score === null ? Math.round((1 - e.state.risk) * 100) + '%' : '풍덩';
           if (e.actor) {
             const elapsed = t - e.state.hopAt;
-            const jump = elapsed < rules.hopTime ? Math.sin(Math.PI * Math.max(0, elapsed) / rules.hopTime) * .92 : 0;
-            const fall = e.state.score === null ? 0 : clamp((t - e.state.score) * 1.6, 0, 1);
+            const leap = (elapsed - .09) / (rules.hopTime - .09);
+            const jump = leap > 0 && leap < 1 ? Math.sin(Math.PI * leap) * .92 : 0;
+            const fallAge = e.state.score === null ? -1 : t - e.state.score;
+            const fall = clamp((fallAge - .24) * 2.35, 0, 1);
             e.actor.root.position.set((e.i - (entries.length - 1) / 2) * 2.15, .74 + jump - fall * 1.85, e.state.lean * .65 + fall * 1.9);
-            e.actor.pose(fall ? 'fall' : jump ? 'jump' : 'balance', t, fall || e.state.lean);
+            const mode = fall ? 'fall' : fallAge >= 0 ? 'flail' : jump ? 'jump' : elapsed < .09 ? 'brace' : elapsed < .68 ? 'land' : Math.abs(e.state.lean) > .57 ? 'flail' : 'balance';
+            e.actor.pose(mode, t, fall || (mode === 'balance' ? e.state.lean : mode === 'jump' ? .5 + jump * .54 : 1));
+            if (fall > .62 && splashPending.delete(e)) {
+              const { x, z } = e.actor.root.position;
+              world.effects.burst(x, -.41, z, 'water', 25);
+            }
+            if (e.landed !== e.state.hopAt && elapsed >= rules.hopTime && Number.isFinite(e.state.hopAt)) {
+              e.landed = e.state.hopAt;
+              const { x, z } = e.actor.root.position;
+              world.effects.burst(x, .73, z, 'dust', 5);
+            }
           }
         }
         if (log) {
@@ -109,6 +127,21 @@ export function createGame(ctx) {
           }
         }
         return t >= endAt;
+      },
+      podiumTitle(stars) {
+        if (stars.length > 1) return stars.map(e => e.p.name).join(' · ') + ' 공동 1위!';
+        return stars.length ? stars[0].p.name + ' 승리!' : '시간이 끝났어요!';
+      },
+      podium(stars, age, dt) {
+        if (!world || !stars.length) return;
+        const x = stars.reduce((sum, e) => sum + e.actor.root.position.x, 0) / stars.length;
+        world.camera.position.lerp(new T.Vector3(x + 4, 3.6, 6.4), Math.min(1, dt * 3));
+        world.camera.lookAt(x * Math.min(1, age * 3), 1.7, 0);
+        for (const e of stars) {
+          e.actor.root.position.y = .74 + .11 * Math.abs(Math.sin(age * 10));
+          e.actor.root.position.z = 0;
+          e.label.textContent = '1위';
+        }
       },
       result(e, t) { return { score: e.state.score ?? t, detail: e.state.score === null ? '통나무에 남았어요' : '물에 빠졌어요' }; },
       status(e, t) { return { risk: e.state.risk, out: e.state.score !== null, bump: bump - t, stomp: Math.max(0, rules.stompCooldown + e.state.stompAt - t) }; }
