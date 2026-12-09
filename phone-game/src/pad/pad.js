@@ -11,6 +11,7 @@ import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames
 import { linkBadge, linkDetails, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
+import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
 import { guestRecordNotice, recordsButton, resultBoard, saveGuestRecord } from '../platform/records.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
@@ -103,7 +104,7 @@ function push(force = false) {
 }
 
 function send(type, data = {}) {
-  return link?.sendReliable({ t: 'event', event: { type, run: scene?.run, phase: scene?.phase, ...data } });
+  return link?.sendReliable({ t: 'event', event: { type, run: scene?.run, phase: scene?.phase, ...data, epoch } });
 }
 
 function sayReady() {
@@ -381,7 +382,7 @@ function setScene(next, resume = false) {
   if (returningResult && next.phase === 'results' && next.game === returningResult.game && next.run === returningResult.run) {
     returningResult = null;
   }
-  const nextPose = !returningResult && next.active && ['play', 'calibrate'].includes(next.phase) ? game.pose : 'upright';
+  const nextPose = !returningResult && next.active && ['play', 'calibrate', 'countdown'].includes(next.phase) ? game.pose : 'upright';
   if (document.body.dataset.pose !== nextPose) {
     document.body.dataset.pose = nextPose;
     lockScreen();
@@ -407,6 +408,7 @@ function setScene(next, resume = false) {
     backButton('시연 닫기')
   );
   if (next.phase === 'calibrate' && (!unchanged || next.step !== previous.step)) renderCalibration();
+  if (next.phase === 'countdown' && (!unchanged || next.countdown !== previous.countdown)) renderCountdown();
   if (next.phase === 'play' && !unchanged) renderPlay();
   if (next.phase === 'results' && (!unchanged || next.posting !== previous.posting || next.unavailable !== previous.unavailable
       || JSON.stringify(next.result) !== JSON.stringify(previous.result))) renderResults();
@@ -550,6 +552,10 @@ function renderCalibration() {
     return;
   }
   if (!step) {
+    if (scene.rematchBy) {
+      view('countdown', title('준비됐어요', '친구가 자세를 맞출 때까지 기다려요.'), rematchRequest(), backButton('대기실로'));
+      return;
+    }
     const art = guide(game.pose, { kind: 'hold' }, 1, guideOptions);
     updateGuide(art, 1, 'done');
     view('calibrate', title('준비됐어요', '친구가 준비될 때까지 기다려요.'), art, backButton('대기실로 돌아가기'));
@@ -618,7 +624,9 @@ function renderCalibration() {
     }, 'simulate-step'));
   }
   panel.append(skip);
-  view('calibrate', title(stepText(step), poseText[effectivePose]), panel, backButton('대기실로 돌아가기'));
+  const parts = [title(stepText(step), poseText[effectivePose])];
+  if (scene.rematchBy) parts.push(rematchRequest());
+  view('calibrate', ...parts, panel, backButton('대기실로 돌아가기'));
   calibration = {
     tick() {
       if (complete) return;
@@ -652,6 +660,19 @@ function renderCalibration() {
       }
     }
   };
+}
+
+function rematchRequest() {
+  return element('p', 'panel rematch-request', rematchRequestText(scene.rematchBy));
+}
+
+function renderCountdown() {
+  const { active, countdown } = scene;
+  const summary = !countdown ? `폰이 ${game.players[0]}대 이상 연결되면 시작해요.`
+    : active ? '곧 새 게임을 시작해요.' : '이번 게임이 끝날 때까지 잠깐 기다려요.';
+  const parts = [title(game.title, summary), rematchRequest()];
+  if (countdown) parts.push(element('strong', 'panel rematch-number', String(countdown)));
+  view('countdown', ...parts, backButton('대기실로'));
 }
 
 async function renderPlay() {
@@ -799,7 +820,7 @@ function renderResults() {
     returningResult = null;
     if (scene) setScene(scene, true);
   }, 'primary'));
-  else actions.append(button('홈으로', () => send('home')), button('한 번 더', () => send('replay'), 'primary'));
+  else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
   const heading = title('내 기록을 확인해요', entry.title);
   heading.classList.add('pad-result-title');
   heading.prepend(pixelIcon('trophy'));

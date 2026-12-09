@@ -3,6 +3,7 @@ import { PadInput } from '../shared/input.js';
 import { linkReportMs, PadLinkHealth } from '../shared/link-health.js';
 import { hostRoom, roomQr } from '../shared/room.js';
 import { coverFor, defaultOptions, games, importGame, lobbyLoader, previewFor } from '../platform/catalog.js';
+import { rematchRequestText, rememberCalibration, reuseCalibration } from '../platform/rematch.js';
 import { poseText, stepText } from '../platform/calibration.js';
 import { mascot, pixelIcon } from '../platform/brand.js';
 import { fullscreenControls } from '../platform/fullscreen.js';
@@ -49,6 +50,7 @@ const players = new Map();
 const tabs = new Map();
 const routes = new Map();
 const qualities = new WeakMap();
+const savedCalibration = new WeakMap();
 const measuring = Object.freeze({ state: 'checking', delayMs: null, rate: null, direct: null, silentMs: null });
 let playerCount = 0;
 const choices = new Map(games.map((game) => [game.id, defaultOptions(game)]));
@@ -76,6 +78,9 @@ let lobbyActivity = null;
 let gamePicker = null;
 let relayStatus = null;
 let lobby;
+let rematch = null;
+let countdownTimer = 0;
+let endTimer = 0;
 
 const options = () => choices.get(game.id);
 const connected = () => [...players.values()].filter((player) => player.connected).sort((a, b) => a.slot - b.slot);
@@ -157,6 +162,10 @@ function snapshot(player) {
   if (phase === 'home') scene.gamePicker = gamePicker;
   if (inLobby) Object.assign(scene, { activity: lobbyActivity, swap: player.swap, optionAuthors: optionAuthors.get(game.id) });
   if (phase === 'calibrate' && active) scene.step = player.step;
+  if (rematch && (phase === 'calibrate' || phase === 'countdown')) {
+    scene.rematchBy = rematch.by;
+    if (phase === 'countdown') scene.countdown = rematch.count;
+  }
   if (phase === 'results') {
     scene.result = resultRows.find((row) => row.playerId === player.id) ?? null;
     scene.posting = posting;
@@ -169,9 +178,8 @@ function broadcast() {
   connected().forEach(snapshot);
 }
 
-function fillRoles() {
+function fillRoles(active = selected()) {
   if (!game.roles?.length) return;
-  const active = selected();
   const filled = new Map();
   for (const player of active) {
     const role = game.roles.find(({ id }) => id === player.role);
@@ -310,7 +318,10 @@ const link = new HostLink(room, {
   },
   state(id, message) {
     const player = routes.get(id)?.player;
-    if (player?.input.accept(message) != null) qualities.get(player)?.health.receive();
+    if (player?.input.accept(message) != null) {
+      qualities.get(player)?.health.receive();
+      updateEpoch(player, message.e);
+    }
   },
   latency(id, path, rtt) {
     qualities.get(routes.get(id)?.player)?.health.latency(path, rtt);
@@ -329,6 +340,7 @@ const link = new HostLink(room, {
       const wasConnected = known?.connected;
       const player = bindPlayer(id, event.tab);
       if (!player) return;
+      updateEpoch(player, event.epoch);
       if (typeof event.nickname === 'string') player.nickname = cleanNickname(event.nickname);
       if (phase === 'lobby') fillRoles();
       refresh();
@@ -359,12 +371,14 @@ const link = new HostLink(room, {
       if (event.type === 'back') backToLobby();
       else if (racers.includes(player)) calibrationAction(player, event);
     }
+    if (phase === 'countdown' && event.type === 'back') backToLobby();
     if (phase === 'play' && event.type === 'game' && racers.includes(player)) {
       if (!gameInstance && !gameListeners.size && earlyPadEvents.length < 64) earlyPadEvents.push([player, event.event]);
       for (const callback of gameListeners) callback(player, event.event);
     }
     if (phase === 'results' && event.type === 'home') goHome();
-    if (phase === 'results' && event.type === 'replay') openLobby();
+    if (phase === 'results' && event.type === 'lobby') openLobby();
+    if (phase === 'results' && event.type === 'replay') replay(player);
   }
 });
 connection.append(element('span', 'muted', `방 ${room}`), relaySignal());
@@ -414,6 +428,8 @@ function changeScene(next) {
   if (phase !== next) records.close({ focus: false });
   if (next !== 'lobby') closeGameLobby();
   if (next !== 'play') endDialog.close();
+  if (next !== 'countdown') clearTimeout(countdownTimer);
+  if (next !== 'countdown' && next !== 'calibrate') rematch = null;
   phase = next;
   shell.hidden = next === 'play';
   stage.hidden = next !== 'play';
@@ -573,7 +589,10 @@ function openLobby() {
   if (phase !== 'home' && phase !== 'results') return;
   run++;
   lobbyActivity = null;
-  for (const player of players.values()) Object.assign(player, { role: null, ready: false, swap: null });
+  for (const player of players.values()) {
+    if (phase === 'home' || !racers.includes(player)) player.role = null;
+    Object.assign(player, { ready: false, swap: null });
+  }
   racers = [];
   fillRoles();
   changeScene('lobby');
@@ -745,20 +764,107 @@ function renderLobby(changed = []) {
 function beginCalibration() {
   if (phase !== 'lobby' || selected().length < game.players[0]) return;
   racers = selected();
-  for (const player of racers) {
-    player.calibration = [];
-    player.step = 0;
-    player.progress = 0;
-    player.readyAt = performance.now();
-  }
+  for (const player of racers) prepareCalibration(player);
   changeScene('calibrate');
   renderCalibration();
   broadcast();
   maybeStart();
 }
 
+function prepareCalibration(player, steps = []) {
+  Object.assign(player, { calibration: steps, step: steps.length, progress: 0, feedback: '', readyAt: performance.now() });
+  if (steps.length < game.calibration.length) savedCalibration.delete(player);
+}
+
+function updateEpoch(player, epoch) {
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || epoch <= (player.epoch ?? -1)) return;
+  player.epoch = epoch;
+  if (rematch) maybeStart();
+  else if (phase === 'calibrate' && racers.includes(player)) {
+    prepareCalibration(player);
+    drawingCalibration?.(player);
+    snapshot(player);
+  }
+}
+
+function replay(by) {
+  if (phase !== 'results') return;
+  run++;
+  rematch = { by: playerMark(by), prepared: new Map(), known: new Set(racers), count: 0 };
+  advanceRematch();
+}
+
+function advanceRematch() {
+  const staying = racers.filter((player) => player.connected);
+  const next = [...staying, ...connected().filter((player) => !staying.includes(player))].slice(0, game.players[1]);
+  let changed = next.length !== racers.length;
+  const used = new Set(staying.map(({ slot }) => slot));
+  for (const player of next) {
+    if (!staying.includes(player)) {
+      player.slot = slots.assign(player.tab, player.slot, used);
+      slots.remember(player.tab, player.slot);
+      used.add(player.slot);
+      if (!rematch.known.has(player)) player.role = null;
+      rematch.known.add(player);
+      changed = true;
+    }
+    if (!rematch.prepared.has(player) || rematch.prepared.get(player) !== player.epoch) {
+      prepareCalibration(player, reuseCalibration(savedCalibration.get(player), game, player.epoch) ?? []);
+      rematch.prepared.set(player, player.epoch);
+      changed = true;
+    }
+  }
+  fillRoles(next);
+  racers = next.sort((a, b) => a.slot - b.slot);
+  if (racers.length < game.players[0]) {
+    if (phase === 'countdown' && !rematch.count && !changed) return;
+    clearTimeout(countdownTimer);
+    if (phase !== 'countdown') changeScene('countdown');
+    renderCountdown(0);
+  } else if (racers.some((player) => player.step < game.calibration.length)) {
+    if (phase === 'calibrate' && !changed) return;
+    if (phase !== 'calibrate') changeScene('calibrate');
+    renderCalibration();
+    broadcast();
+  } else if (phase !== 'countdown' || changed || !rematch.count) {
+    startCountdown();
+  }
+}
+
+function rematchRequest() {
+  return element('p', 'panel rematch-request', rematchRequestText(rematch.by));
+}
+
+function renderCountdown(count) {
+  rematch.count = count;
+  const summary = count ? '곧 새 게임을 시작해요.' : `폰이 ${game.players[0]}대 이상 연결되면 시작해요.`;
+  const panel = element('section', 'panel rematch-countdown');
+  panel.append(heading(game.title, summary), rematchRequest());
+  if (count) panel.append(element('strong', 'rematch-number', String(count)));
+  panel.append(button('대기실로', backToLobby, 'back-button'));
+  content.replaceChildren(panel);
+  broadcast();
+}
+
+function startCountdown() {
+  clearTimeout(countdownTimer);
+  if (phase !== 'countdown') changeScene('countdown');
+  const deadline = performance.now() + 3000;
+  const tick = () => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      startPlay();
+      return;
+    }
+    const count = Math.ceil(remaining / 1000);
+    renderCountdown(count);
+    countdownTimer = setTimeout(tick, Math.ceil(remaining - (count - 1) * 1000));
+  };
+  tick();
+}
+
 function backToLobby() {
-  if (phase !== 'calibrate') return;
+  if (phase !== 'calibrate' && phase !== 'countdown') return;
   run++;
   racers = [];
   fillRoles();
@@ -769,7 +875,7 @@ function backToLobby() {
 
 function calibrationAction(player, event) {
   const step = game.calibration[player.step];
-  if (!step || event.step !== player.step) return;
+  if (!step || event.step !== player.step || (event.epoch !== undefined && event.epoch !== player.epoch)) return;
   if (event.type === 'progress' && Number.isFinite(event.progress)) {
     player.progress = Math.max(0, Math.min(1, event.progress));
     player.feedback = event.feedback === 'done' || event.feedback === 'skipped' ? event.feedback : '';
@@ -787,6 +893,10 @@ function calibrationAction(player, event) {
   }
   player.calibration.push(result);
   player.step++;
+  if (player.step === game.calibration.length) {
+    const saved = rememberCalibration(game, player.epoch, player.calibration);
+    if (saved) savedCalibration.set(player, saved);
+  }
   player.progress = 0;
   player.feedback = '';
   player.readyAt = performance.now();
@@ -796,6 +906,10 @@ function calibrationAction(player, event) {
 }
 
 function maybeStart() {
+  if (rematch) {
+    advanceRematch();
+    return;
+  }
   if (phase !== 'calibrate') return;
   const here = racers.filter((player) => player.connected);
   if (here.length >= game.players[0] && here.every((player) => player.step >= game.calibration.length)) startPlay();
@@ -814,7 +928,12 @@ function renderCalibration() {
     if (!entry) return;
     const step = game.calibration[player.step];
     const complete = !step;
-    if (entry.step !== player.step || entry.connected !== player.connected) {
+    if (entry.step !== player.step || entry.connected !== player.connected || entry.epoch !== player.epoch) {
+      if (complete && rematch) {
+        entry.card.replaceChildren(linkedPlayer(player), element('h2', '', '준비됐어요'));
+        Object.assign(entry, { step: player.step, connected: player.connected, epoch: player.epoch, art: null });
+        return;
+      }
       const previous = player.calibration.at(-1);
       const status = complete ? (previous?.skipped ? 'skipped' : 'done') : '';
       const art = guide(pose(), step ?? { kind: 'hold' }, complete ? 1 : player.progress, {
@@ -826,19 +945,18 @@ function renderCalibration() {
         linkedPlayer(player), art, element('h2', '', line),
         element('p', 'muted', complete ? (previous?.skipped ? '건너뛰었어요' : '자세를 맞췄어요') : `${player.step + 1} / ${game.calibration.length}`)
       );
-      Object.assign(entry, { step: player.step, connected: player.connected, art, status });
+      Object.assign(entry, { step: player.step, connected: player.connected, epoch: player.epoch, art, status });
     }
-    updateGuide(entry.art, complete ? 1 : player.progress, entry.status || player.feedback);
+    if (entry.art) updateGuide(entry.art, complete ? 1 : player.progress, entry.status || player.feedback);
   };
   racers.forEach(drawingCalibration);
-  content.replaceChildren(
-    heading('자세를 맞춰요', game.calibration[0]?.kind === 'aim-center' ? poseText.gun : poseText[pose()]),
-    grid, button('대기실로 돌아가기', backToLobby, 'back-button')
-  );
+  const parts = [heading('자세를 맞춰요', game.calibration[0]?.kind === 'aim-center' ? poseText.gun : poseText[pose()])];
+  if (rematch) parts.push(rematchRequest());
+  content.replaceChildren(...parts, grid, button('대기실로 돌아가기', backToLobby, 'back-button'));
 }
 
 async function startPlay(preview = false) {
-  if (!preview && phase !== 'calibrate' || preview && phase !== 'home') return;
+  if (preview ? phase !== 'home' : phase !== 'calibrate' && phase !== 'countdown') return;
   demo = preview;
   if (demo) {
     run++;
@@ -888,6 +1006,7 @@ async function startPlay(preview = false) {
         if (phase !== 'play') break;
         for (const callback of events) callback(...args);
       }
+      if (endTimer) requestEndCallbacks();
     }
   } catch (error) {
     console.error(error);
@@ -898,6 +1017,8 @@ async function startPlay(preview = false) {
 }
 
 function disposeGame() {
+  clearTimeout(endTimer);
+  endTimer = 0;
   gameInstance?.dispose();
   gameInstance = null;
   gameListeners = new Set();
@@ -911,15 +1032,27 @@ function stopPlay() {
     goHome();
     return;
   }
+  if (phase !== 'play' || endTimer) return;
+  const endingRun = run;
+  endTimer = setTimeout(() => {
+    if (phase === 'play' && run === endingRun) showResults([]);
+  }, 1500);
+  const endButton = playTools.firstElementChild;
+  endButton.textContent = '결과를 기다려요…';
+  endButton.disabled = true;
+  requestEndCallbacks();
+}
+
+function requestEndCallbacks() {
   for (const callback of [...endListeners]) {
     if (phase !== 'play') break;
-    callback();
+    try { Promise.resolve(callback()).catch(console.error); }
+    catch (error) { console.error(error); }
   }
-  if (phase === 'play') showResults([]);
 }
 
 function askToEnd() {
-  if (phase !== 'play' || demo || endDialog.open) return;
+  if (phase !== 'play' || demo || endTimer || endDialog.open) return;
   const title = element('h2', '', '게임을 끝낼까요?');
   title.id = 'end-title';
   const actions = element('div', 'actions');
@@ -1011,7 +1144,7 @@ function renderResults() {
     list.append(item);
   }
   const actions = element('div', 'actions');
-  actions.append(button('한 번 더', openLobby, 'primary'), button('홈으로', goHome));
+  actions.append(button('한 번 더', () => replay(), 'primary'), button('대기실로', openLobby), button('홈으로', goHome));
   const summary = resultsUnavailable ? serverWaiting : `${game.title} · ${game.score.label}`;
   const title = heading('결과를 확인해요', summary);
   title.classList.add('results-intro');
@@ -1034,7 +1167,7 @@ document.addEventListener('keydown', (event) => {
     if (endDialog.open) return;
     event.preventDefault();
     if (phase === 'play' && !demo) askToEnd();
-    else if (phase === 'calibrate') backToLobby();
+    else if (phase === 'calibrate' || phase === 'countdown') backToLobby();
     else if (phase !== 'home') goHome();
     return;
   }
