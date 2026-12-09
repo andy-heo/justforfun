@@ -35,7 +35,7 @@ export function createGame(ctx) {
         foam.push(spray);
       }
       world.camera.position.set(8, 6, 10.5);
-      world.camera.lookAt(0, .75, 0);
+      world.camera.lookAt(0, 2.1, 0);
     }
     let bump = 9.6;
     let jolted = -100;
