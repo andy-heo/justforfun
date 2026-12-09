@@ -1,0 +1,15 @@
+.party-canvas,.party-hud{position:absolute;inset:0;width:100%;height:100%}
+.party-hud{pointer-events:none;padding:20px;display:grid;grid-template-columns:1fr auto;align-content:start;gap:12px}
+.party-hud h1,.party-hud p,.party-pad p,.party-pad h2{margin:0}
+.party-title,.party-clock,.party-status{padding:12px 16px;width:fit-content}
+.party-title h1{font-size:clamp(16px,2.5vw,30px)}
+.party-clock{font-size:clamp(20px,4vw,42px)}
+.party-status{position:absolute;left:50%;top:17%;transform:translateX(-50%);text-align:center;font-size:clamp(20px,4vw,54px);white-space:nowrap}
+.party-status small{display:block;font-size:clamp(12px,1.7vw,20px)}
+.party-roster{position:absolute;bottom:16px;left:16px;right:16px;display:flex;gap:10px;flex-wrap:wrap}
+.party-roster>div{padding:8px 12px;display:flex;gap:10px;align-items:center}
+.party-pad{width:min(560px,94%);margin:auto;display:grid;gap:12px;text-align:center;padding:16px}
+.party-pad .pixel-meter{width:100%}
+.party-pad .pixel-button{min-height:62px;touch-action:none;font-size:clamp(16px,5vw,25px)}
+.party-buttons{display:flex;gap:12px}
+.party-buttons>*{flex:1}
