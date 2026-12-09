@@ -195,3 +195,18 @@
 @media (max-height:740px) {
   .gp-classification li { padding-block:3px; }
 }
+
+.gp-track-preview {
+  display: grid;
+  grid-template-columns: clamp(76px, 17vw, 144px) 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  color: #fff;
+  background: linear-gradient(95deg, #172448d9 3%, #121a31e8 48%, #121a31cc),
+    var(--gp-venue-preview) center 28% / cover;
+}
+.gp-track-preview canvas { display: block; width: 100%; height: auto; }
+.gp-track-preview strong { display: block; font-size: 1.1rem; }
+.gp-track-preview small { display: block; margin-top: 3px; color: #fce58a; }
+.gp-track-preview p { margin: 6px 0 0; font-size: .86rem; line-height: 1.5; }

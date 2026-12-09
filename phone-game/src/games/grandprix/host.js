@@ -1,6 +1,6 @@
 import { PerspectiveCamera } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
-import { angle, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
+import { angle, carGrade, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
 import { aiControls, aiCount, gridModeFor, gridPosition, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from './race.js';
 import { createTrack, LapTimer } from './track.js';
 import { circuitFor, machineFor, MACHINES, teamFor, TEAMS, TUNE } from './tuning.js';
@@ -31,10 +31,7 @@ export function createGame(ctx) {
   root.className = 'gp-host pixel-ui';
   const graphics = createRaceRenderer(ctx.players.length, world.sun);
   const { renderer } = graphics;
-  const sky = createSky(renderer, circuit);
-  world.scene.background = sky.sky;
-  world.scene.environment = sky.env.texture;
-  world.scene.environmentIntensity = .86;
+  const sky = createSky(renderer, circuit, world.scene);
   const finish = createCarMaterials();
   const effects = createTrackEffects(world.scene);
   renderer.domElement.setAttribute('aria-label', '포뮬러 그랑프리 주행 화면');
@@ -77,7 +74,7 @@ export function createGame(ctx) {
     const look = createCarModel(team, player?.slot ?? grid + 10, finish);
     world.scene.add(look.model);
     const entry = {
-      player, grid, team, machine, car, look, index, lateral, gridLateral: lateral,
+      player, grid, team, machine, car, look, index, progress: index, lateral, gridLateral: lateral,
       name: player?.name ?? AI_NAMES[grid - ctx.players.length], controls: { ...idle },
       timer: new LapTimer(track.size, index), qualTime: null, finishPlace: null, ready: false, scorable: !!player,
       lastInput: 0, both: 0, surface: 'road', nextBuzz: 0, view: car.heading,
@@ -233,7 +230,7 @@ export function createGame(ctx) {
         buzz(entry, 66);
         continue;
       }
-      stepCar(car, controls, entry.machine, entry.surface, dt);
+      stepCar(car, controls, entry.machine, entry.surface, dt, carGrade(track, entry.index, car.heading));
       const here = track.locate(car.x, car.z, entry.index);
       const impact = hitWall(car, track, here, dt);
       if (impact > 2.5) {
@@ -252,6 +249,7 @@ export function createGame(ctx) {
       if (ground === 'kerb' && entry.surface !== ground && car.speed > 8) buzz(entry, 24);
       entry.surface = ground;
       entry.index = here.index;
+      entry.progress = here.progress;
       entry.lateral = here.lateral;
       if (entry.finishPlace !== null || (qualifying && entry.qualTime !== null)) continue;
       const lap = entry.timer.update(here.progress, raceTime);
@@ -292,6 +290,7 @@ export function createGame(ctx) {
   function place(entry, index, lateral) {
     entry.car = createCar(track, index, lateral);
     entry.index = index;
+    entry.progress = index;
     entry.lateral = lateral;
     entry.gridLateral = lateral;
     entry.aiLane = lateral;
@@ -476,8 +475,8 @@ export function createGame(ctx) {
     });
     for (const entry of entries) {
       const { look, car, controls } = entry;
-      look.model.position.set(car.x, .017, car.z);
-      look.model.rotation.y = car.heading;
+      look.model.position.set(car.x, track.heightAt(entry.progress) + .018, car.z);
+      look.model.rotation.set(-Math.atan(carGrade(track, entry.index, car.heading)), car.heading, 0, 'YXZ');
       look.body.rotation.x = car.pitch;
       look.body.rotation.z = car.roll;
       for (const pivot of look.steering) pivot.rotation.y = -car.steer * .35;
@@ -494,19 +493,21 @@ export function createGame(ctx) {
     world.setDetail(graphics.simplerScenery);
     graphics.begin(humans, phase === 'qualifying');
     for (const entry of humans) {
-      const { camera, car, box: { x, y, w, h } } = entry;
+      const { camera, car, look, box: { x, y, w, h } } = entry;
       entry.view += angle(car.heading - entry.view) * (1 - Math.exp(-5.3 * dt));
       const speed = clamp(car.speed / entry.machine.speed, 0, 1);
       const forming = phase === 'formation';
       const distance = forming ? 6.7 : 7.2 + speed * 1.5;
       const offset = forming ? 4.25 : .17;
       const shake = (entry.shake ?? 0) * Math.sin(clock * 78);
+      const elevation = look.model.position.y;
+      const grade = carGrade(track, entry.index, car.heading);
       entry.shake = (entry.shake ?? 0) * Math.exp(-10 * dt);
       camera.position.set(car.x - Math.sin(entry.view) * distance + Math.cos(entry.view) * (offset + shake),
-        (forming ? 4.9 : 3.52) + speed * .42 + shake * .37,
+        elevation - grade * distance + (forming ? 4.9 : 3.52) + speed * .42 + shake * .37,
         car.z - Math.cos(entry.view) * distance - Math.sin(entry.view) * (offset + shake));
       const ahead = forming ? 2.5 : 4;
-      camera.lookAt(car.x + Math.sin(car.heading) * ahead, .88, car.z + Math.cos(car.heading) * ahead);
+      camera.lookAt(car.x + Math.sin(car.heading) * ahead, elevation + .88 + grade * ahead, car.z + Math.cos(car.heading) * ahead);
       camera.fov = 58 + speed * 12;
       camera.aspect = w * width / (h * height);
       camera.updateProjectionMatrix();
@@ -580,7 +581,7 @@ export function createGame(ctx) {
       world.scene.traverse(({ geometry, material }) => {
         if (geometry) resources.add(geometry);
         if (material) resources.add(material);
-        for (const key of ['map', 'normalMap', 'roughnessMap']) if (material?.[key]) resources.add(material[key]);
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (material?.[key]) resources.add(material[key]);
       });
       for (const resource of resources) resource.dispose();
       sky.dispose();

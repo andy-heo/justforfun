@@ -59,7 +59,9 @@ export function createMinimap(track) {
     for (const entry of entries) {
       if (entry !== focus) dot(entry, entry.player ? 3.2 : 2.25, entry.player?.color ?? rival);
     }
-    dot(focus, 5.2, shadow);
-    dot(focus, 3.7, focus.player.color);
+    if (focus) {
+      dot(focus, 5.2, shadow);
+      dot(focus, 3.7, focus.player.color);
+    }
   };
 }
