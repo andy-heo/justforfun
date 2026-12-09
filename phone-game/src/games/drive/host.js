@@ -7,6 +7,7 @@ import { STEP, createRace, stepRace, standings } from './race.js';
 import { createRenderer } from './renderer.js';
 import { raceSound } from './sound.js';
 import { createTrack } from './track.js';
+import '../../platform/pixel.css';
 import './drive.css';
 
 const botNames = ['소라', '모루', '누룽', '보미', '깜빡', '연두'];
@@ -50,11 +51,11 @@ export function createGame(ctx) {
   canvas.className = 'kart-canvas';
   canvas.setAttribute('aria-label','스파크 카트 경기 화면');
   const overlay = document.createElement('div');
-  overlay.className = 'kart-overlay';
+  overlay.className = 'kart-overlay pixel-ui';
   const moment = document.createElement('div');
-  moment.className = 'kart-moment';
+  moment.className = 'kart-moment pixel-ui';
   const card = document.createElement('div');
-  card.className = 'kart-moment-card';
+  card.className = 'kart-moment-card pixel-panel';
   moment.append(card);
   ctx.stage.append(canvas,overlay,moment);
   const remove = () => { canvas.remove(); overlay.remove(); moment.remove(); };
@@ -120,6 +121,7 @@ export function createGame(ctx) {
   function emit(racer, action) {
     if (labels[action]) {
       racer.note = labels[action];
+      racer.noteTone = ['stall','hit','haze'].includes(action) ? 'warning' : '';
       racer.noteUntil = race.elapsed + 1.35;
     }
     if (action === 'hit' || action === 'bump') {
@@ -156,9 +158,10 @@ export function createGame(ctx) {
     if (momentKey !== lastMoment) {
       lastMoment = momentKey;
       moment.dataset.phase = phase;
+      moment.dataset.launch = String(launch);
       moment.hidden = !phase;
       if (phase === 'grid') {
-        card.innerHTML = `<span class="kart-moment-title">${course.name}</span><strong>${launch ? '지금!' : number}</strong>
+        card.innerHTML = `<span class="kart-moment-title pixel-badge">${course.name}</span><strong>${launch ? '지금!' : number}</strong>
           <small>${launch ? '가속해서 부스트를 받아요' : '출발 직전에 가속하면 부스트가 나와요'}</small>`;
         sound.play('tick');
       } else if (phase === 'go') {
@@ -167,12 +170,13 @@ export function createGame(ctx) {
       } else if (phase === 'finish') {
         card.innerHTML = '<strong>경기 종료!</strong>';
       } else if (phase === 'podium') {
-        card.innerHTML = '<span class="kart-moment-title">경기가 끝났어요</span><ol></ol>';
+        card.innerHTML = '<span class="kart-moment-title pixel-badge">경기가 끝났어요</span><ol></ol>';
         const list = card.querySelector('ol');
         for (const racer of race.ordered) {
           const row = document.createElement('li');
-          row.style.setProperty('--slot',racer.color);
+          row.style.setProperty('--player-color',racer.color);
           const name = document.createElement('b');
+          name.className = 'kart-podium-name pixel-player';
           name.textContent = racer.name;
           const time = document.createElement('span');
           time.textContent = racer.finishedAt === null ? '미완주' : timeText(racer.finishedAt);
@@ -184,7 +188,8 @@ export function createGame(ctx) {
     overlay.hidden = Boolean(phase);
     hud.update();
     for (const racer of views) racer.player.send({ type: 'kart', rank: race.ordered.indexOf(racer)+1,
-      item: racer.item, lap: Math.min(racer.laps+1,laps), laps, phase, number, launch, done: racer.finishedAt !== null });
+      item: racer.item, lap: Math.min(racer.laps+1,laps), laps, phase, number, launch, done: racer.finishedAt !== null,
+      progress: clamp(racer.progress / (track.size * laps),0,1) });
   }
 
   function rewindDemo() {

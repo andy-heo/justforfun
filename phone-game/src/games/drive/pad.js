@@ -1,28 +1,32 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { ITEMS } from './items.js';
+import '../../platform/pixel.css';
 import './pedals.css';
 
 export function createPad(ctx) {
   const panel = document.createElement('section');
-  panel.className = 'drive-controls';
-  panel.style.setProperty('--slot', ctx.player.color);
-  panel.innerHTML = `<header class="drive-status"><strong class="drive-slot"></strong>
-    <span class="drive-position">출발을 기다려요</span><span class="drive-lap"></span></header>
+  panel.className = 'drive-controls pixel-ui';
+  panel.style.setProperty('--player-color', ctx.player.color);
+  panel.innerHTML = `<header class="drive-status pixel-panel"><strong class="drive-slot pixel-badge pixel-player"></strong>
+    <span class="drive-position">출발을 기다려요</span><span class="drive-progress">
+      <span class="drive-lap"></span><progress class="pixel-meter" max="1" value="0" aria-label="경주 진행률"></progress>
+    </span></header>
     <div class="drive-buttons">
-      <div class="drive-pedal-side"><button type="button" class="drift">드리프트</button>
-        <button type="button" class="brake">브레이크</button></div>
+      <div class="drive-pedal-side"><button type="button" class="drift pixel-button" data-tone="warning">드리프트</button>
+        <button type="button" class="brake pixel-button">브레이크</button></div>
       <div class="drive-loadout">
-        <button type="button" class="drive-item" disabled><b>◇</b><span>아이템 없음</span></button>
-        <div class="drive-aim" aria-label="아이템 방향"><button type="button" data-rear="false" aria-pressed="true">↑ 앞</button>
-          <button type="button" data-rear="true" aria-pressed="false">↓ 뒤</button></div>
+        <button type="button" class="drive-item pixel-button" disabled><b aria-hidden="true">◇</b><span>아이템 없음</span></button>
+        <div class="drive-aim" role="group" aria-label="아이템 방향"><button type="button" class="pixel-button" data-rear="false" aria-pressed="true">↑ 앞</button>
+          <button type="button" class="pixel-button" data-rear="true" aria-pressed="false">↓ 뒤</button></div>
       </div>
-      <div class="drive-pedal-side drive-throttle"><button type="button" class="gas">가속</button></div>
+      <div class="drive-pedal-side drive-throttle"><button type="button" class="gas pixel-button" data-tone="primary">가속</button></div>
     </div>
-    <div class="drive-touch" hidden><button type="button" aria-label="왼쪽으로 조향">◀</button>
-      <button type="button" aria-label="오른쪽으로 조향">▶</button></div>
+    <div class="drive-touch" hidden><button type="button" class="pixel-button" aria-label="왼쪽으로 조향">◀</button>
+      <button type="button" class="pixel-button" aria-label="오른쪽으로 조향">▶</button></div>
     <p class="drive-hint">두 페달을 함께 누르고 있으면 코스로 돌아와요.</p>`;
   const $ = selector => panel.querySelector(selector);
   const status = $('.drive-position'), lap = $('.drive-lap'), itemButton = $('.drive-item'), touch = $('.drive-touch');
+  const progress = $('.pixel-meter'), itemGlyph = $('.drive-item b'), itemLabel = $('.drive-item span');
   const aims = [...panel.querySelectorAll('[data-rear]')];
   const abort = new AbortController();
   const events = { signal: abort.signal };
@@ -107,13 +111,15 @@ export function createPad(ctx) {
       if (!aimChosen) aim(message.item === 'foam');
     }
     itemButton.disabled = !item || Boolean(message.phase) || message.done;
-    itemButton.querySelector('b').textContent = item?.icon ?? '◇';
-    itemButton.querySelector('span').textContent = item?.name ?? '아이템 없음';
-    itemButton.style.setProperty('--item',item?.color ?? '#b9c3d1');
+    itemButton.dataset.ready = String(!itemButton.disabled);
+    itemGlyph.textContent = item?.icon ?? '◇';
+    itemLabel.textContent = item?.name ?? '아이템 없음';
+    itemButton.style.setProperty('--item',item?.color ?? 'var(--qa-edge)');
     const position = `${message.rank}위`;
     status.textContent = message.phase === 'grid' ? (message.launch ? '지금 가속해요!' : `${message.number}초 뒤 출발해요`) :
       message.phase === 'go' ? '출발!' : message.done ? `${position}로 완주했어요` : position;
     lap.textContent = `${message.lap} / ${message.laps} 바퀴`;
+    progress.value = message.progress ?? 0;
   });
 
   ctx.root.append(panel);
