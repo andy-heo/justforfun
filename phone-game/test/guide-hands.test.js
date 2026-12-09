@@ -62,9 +62,12 @@ for (const pose of Object.keys(poses)) {
       const demo = calibrationDemo(pose, step);
       const target = demonstration(0x526b99, pose, step.kind, models);
       const meshes = target.getObjectsByProperty('isSkinnedMesh', true);
-      assert.equal(meshes.length, step.kind !== 'hold' || pose === 'wheel' ? 2 : 1);
+      const thumbGesture = pose === 'wheel' || pose === 'gun';
+      assert.equal(meshes.length, pose === 'wheel' || (!thumbGesture && step.kind !== 'hold') ? 2 : 1);
       assert.ok(meshes.every((mesh) => mesh.skeleton.bones.length === 25));
-      const times = step.kind === 'hold' ? [0] : step.kind === 'tap' ? [250, 390, 490, 630] : [250, 490, 650, 849, 940];
+      const fingers = meshes.at(-1).skeleton.bones.filter((bone) => !bone.name.startsWith('thumb-'));
+      const restingFingers = fingers.map((bone) => bone.quaternion.clone());
+      const times = step.kind === 'hold' ? [0] : [250, 390, 490, 541, 573, 616, 650, 727, 802, 849, 940];
       for (const time of times) {
         const { touch } = demo.sample(time);
         for (const mirrored of pose === 'wheel' ? [false, true] : [false]) {
@@ -78,8 +81,17 @@ for (const pose of Object.keys(poses)) {
             if (pose !== 'flat') assert.ok(fitted.every(({ clearance }) => clearance < .007), label);
           }
           if (touch?.contact === 1) assert.ok(fitted.at(-1).clearance < .002, label);
-          if (touch?.contact === 0) assert.ok(fitted.at(-1).clearance > .1, label);
+          if (touch?.contact === 0) assert.ok(fitted.at(-1).clearance > (thumbGesture ? .045 : .1), label);
+          if (thumbGesture) assert.ok(fingers.every((bone, i) => bone.quaternion.equals(restingFingers[i])), label);
         }
+      }
+      if (thumbGesture && step.kind === 'swipe') {
+        const start = target.moveHands(demo.sample(520).touch, false).position.clone();
+        const delta = target.moveHands(demo.sample(849).touch, false).position.clone().sub(start);
+        const [right, up] = pose === 'wheel' ? [-delta.y, delta.x] : [delta.x, delta.y];
+        const cross = ['left', 'right'].includes(step.direction) ? up : right;
+        const travel = { left: -right, right, down: -up, up }[step.direction];
+        assert.ok(travel > Math.max(.05, Math.abs(cross)), `${pose} swipe ${step.direction}`);
       }
       target.dispose();
     }

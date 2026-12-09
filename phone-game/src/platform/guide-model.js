@@ -3,6 +3,7 @@ import {
   PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, Vector3
 } from 'three';
 import { rigHand } from './guide-hands.js';
+import { thumbFrame } from './guide-thumb.js';
 
 const finish = (color, roughness = .45, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness });
 const glass = finish(0x141f35, .13, .35);
@@ -89,8 +90,8 @@ const gripPoses = {
     flex: [18.86, 72, 46.68], thumb: [43.98, 20.04, 0, 0], thumbContact: [.227, -.608]
   },
   upright: {
-    side: 'right', center: [.55, -.534, -.268], forward: [-.765, .424, -.4848], normal: [-.1282, -.2903, .9483],
-    flex: [1.68, 65, 44.56], thumb: [50.13, 6.93, 0, 0], thumbContact: [.255, -.377]
+    side: 'right', center: [.332, -.763, -.256], forward: [.0433, .9114, -.4093], normal: [-.3842, -.0163, .9231],
+    flex: [24.8, 12.78, 50.02], thumb: [53.64, 4.725, 0, 0], thumbContact: [.287, -.469]
   },
   gun: {
     side: 'right', center: [.324, -.742, -.278], forward: [.0632, .8792, -.4723], normal: [-.3624, -.0105, .932],
@@ -123,20 +124,32 @@ function addGrip(target, models, { side, center, forward, normal, flex, thumb, t
   fingerNames.forEach((name, i) => hand.curl(name, [base + 2 * i, middle + 2 * i, end + i]));
   hand.thumb(...thumb);
   target.add(hand.root);
-  if (thumbContact) attachContactShadow(target, ...thumbContact);
-  return hand;
+  const shadow = thumbContact && attachContactShadow(target, ...thumbContact);
+  return { hand, shadow };
 }
 
-function addTouchHand(target, template, pose) {
+function moveGripThumb({ hand, shadow }, pose, touch, frame) {
+  const { angles, point } = thumbFrame(pose, touch);
+  hand.thumb(...angles);
+  const pad = touch.contact === 1 ? hand.contactPoint('thumb', frame) : null;
+  if (pad) {
+    // 보간 사이의 접촉 높이는 엄지 밑동에서 조금 보정해요.
+    const correction = (glassHeight + .0011 - pad.z) / .012;
+    angles[1] += Math.max(-.7, Math.min(.7, correction));
+    hand.thumb(...angles);
+  }
+  shadow.position.set(pad?.x ?? point[0], pad?.y ?? point[1], glassHeight + .002);
+  shadow.visible = touch.contact > .65;
+  return shadow;
+}
+
+function addTouchHand(target, template) {
   const hand = rigHand(template);
-  const wheel = pose === 'wheel';
-  const forward = wheel ? [.5924, .6359, -.4947] : [.6359, .5924, -.4947];
-  const palm = wheel ? [.0927, -.0805, -.9924] : [-.0805, .0927, -.9924];
-  hand.orient([0, 0, 0], forward, palm);
+  hand.orient([0, 0, 0], [.6359, .5924, -.4947], [-.0805, .0927, -.9924]);
   hand.curl('middle', [43, 73, 39]);
   hand.curl('ring', [50, 76, 42]);
   hand.curl('pinky', [56, 79, 46]);
-  hand.thumb(wheel ? 40 : -40, 19, 39.9, 38.1);
+  hand.thumb(-40, 19, 39.9, 38.1);
   const pointIndex = (contact) => hand.curl('index', [8.25, 2 + 6 * contact, 1 + contact]);
   pointIndex(0);
   const raised = hand.contactPoint();
@@ -147,8 +160,8 @@ function addTouchHand(target, template, pose) {
 
   const shadow = attachContactShadow(target, 0, 0);
   return (touch) => {
-    const x = wheel ? .075 - touch.dy * .005 : touch.dx * .005 - (pose === 'gun' ? .075 : 0);
-    const y = wheel ? -.42 - touch.dx * .0045 : touch.dy * -.009 + (pose === 'gun' ? -.045 : -.105);
+    const x = touch.dx * .005;
+    const y = touch.dy * -.009 - .105;
     const lift = (1 - touch.contact) * .16;
     pointIndex(touch.contact);
     pad.lerpVectors(raised, pressed, touch.contact);
@@ -156,6 +169,7 @@ function addTouchHand(target, template, pose) {
     shadow.position.set(x, y, glassHeight + .002);
     shadow.scale.setScalar(1 + lift * 4);
     shadow.visible = lift < .08;
+    return shadow;
   };
 }
 
@@ -164,18 +178,14 @@ export function demonstration(color, pose, step, models) {
   const hands = new Group();
   root.add(hands);
   const gesture = step === 'tap' || step === 'swipe';
-  let moveTouch;
-  if (pose === 'wheel') {
-    addGrip(hands, models, gripPoses.wheelLeft);
-    if (gesture) moveTouch = addTouchHand(hands, models.right, pose);
-    else addGrip(hands, models, gripPoses.wheelRight);
-  } else {
-    addGrip(hands, models, gripPoses[pose]);
-    if (gesture) moveTouch = addTouchHand(hands, models.left, pose);
-  }
+  if (pose === 'wheel') addGrip(hands, models, gripPoses.wheelLeft);
+  const grip = addGrip(hands, models, gripPoses[pose === 'wheel' ? 'wheelRight' : pose]);
+  const thumbGesture = pose === 'wheel' || pose === 'gun';
+  const moveTouch = gesture && !thumbGesture ? addTouchHand(hands, models.left) : null;
   root.moveHands = (touch, mirrored) => {
     hands.rotation.z = mirrored ? Math.PI : 0;
-    if (touch) moveTouch?.(touch);
+    if (touch && thumbGesture) return moveGripThumb(grip, pose, touch, hands);
+    if (touch) return moveTouch?.(touch);
   };
   root.dispose = root.disposeMaterial;
   return root;

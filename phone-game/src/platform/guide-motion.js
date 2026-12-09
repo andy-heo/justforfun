@@ -57,7 +57,7 @@ export function calibrationDemo(pose, step) {
       const [dx, dy] = directions[direction] ?? [0, 0];
       const travel = stroke * ramp(time, 525, end - 525 || 1);
       const contact = ramp(time, 300, 190) - ramp(time, end, 180);
-      touch = { dx: dx * travel, dy: dy * travel, contact, released: time >= end };
+      touch = { dx: dx * travel, dy: dy * travel, contact, direction, released: time >= end };
     }
     const linear = deviceRight(orientation).map((axis) => axis * force);
     const acceleration = upVector(orientation[1], orientation[2]).map((axis, i) => axis * 9.8 + linear[i]);

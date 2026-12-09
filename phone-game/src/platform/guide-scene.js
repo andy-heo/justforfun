@@ -77,7 +77,7 @@ function panel(pose, model, wide) {
   const horizontal = pose === 'gun' || pose === 'flat';
   const shadow = new Mesh(shadowPlane, shadowMaterial);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = horizontal ? -.55 : -1.005;
+  shadow.position.y = horizontal ? -.55 : pose === 'upright' && wide ? -1.54 : -1.005;
   shadow.scale.set(wide ? 3.1 : 2.35, horizontal ? 2.85 : 1.68, 1);
   scene.add(model, shadow, new HemisphereLight(0xf3f9ff, 0x455172, 2.15));
   const light = new DirectionalLight(0xffe5c9, 2.6);
@@ -127,6 +127,8 @@ export async function attachGuide(node, pose, step, read, color) {
   const demo = calibrationDemo(pose, step);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const stationary = step.kind === 'hold' || step.kind === 'aim-center';
+  const ripple = step.kind === 'tap' ? node.querySelector('.guide-touch') : null;
+  const projected = new Vector3();
   const steady = poses[pose];
   let heading;
   let width, height;
@@ -164,7 +166,7 @@ export async function attachGuide(node, pose, step, read, color) {
       const shown = inverseWheel ? mirrorWheel(desired.orientation) : desired.orientation;
       setOrientation(target, shown);
       setOrientation(twin, actual);
-      target.moveHands(desired.touch, inverseWheel);
+      const touch = target.moveHands(desired.touch, inverseWheel);
       target.position.x = desired.x * 10;
       left.shadow.position.x = target.position.x * .82;
       const measured = step.kind === 'shake' && sensor?.a
@@ -179,6 +181,14 @@ export async function attachGuide(node, pose, step, read, color) {
       const split = Math.round(width * .56);
       render(left, 0, split);
       render(right, split, width - split);
+      if (ripple && touch) {
+        touch.getWorldPosition(projected).project(left.camera);
+        const scale = Math.min(split / 174, height / 144);
+        const x = (87 + projected.x * split / (2 * scale)).toFixed(1);
+        const y = (72 - projected.y * height / (2 * scale)).toFixed(1);
+        if (ripple.getAttribute('cx') !== x) ripple.setAttribute('cx', x);
+        if (ripple.getAttribute('cy') !== y) ripple.setAttribute('cy', y);
+      }
     },
     dispose() {
       if (!views.delete(view)) return;

@@ -8,15 +8,32 @@ const fingers = ['index', 'middle', 'ring', 'pinky'];
 const segments = ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal'];
 const scale = 8.8;
 const radians = Math.PI / 180;
+const wristStart = -.094, wristEnd = -.054;
 const skin = new MeshPhysicalMaterial({
   color: 0xffffff, vertexColors: true, roughness: .6, metalness: 0,
   sheen: .22, sheenColor: 0xb98175, sheenRoughness: .8
 });
-skin.onBeforeCompile = (shader) => {
+const wristSkin = skin.clone();
+wristSkin.transparent = true;
+
+function tintSkin(shader) {
   shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
     #include <roughnessmap_fragment>
     roughnessFactor = mix(.72, .49, clamp((vColor.r - .21) * 7., 0., 1.));
   `);
+}
+skin.onBeforeCompile = tintSkin;
+wristSkin.onBeforeCompile = (shader) => {
+  tintSkin(shader);
+  shader.vertexShader = `attribute float wristCoordinate;
+    varying float handWrist;
+    ${shader.vertexShader.replace('#include <begin_vertex>', 'handWrist = wristCoordinate;\n#include <begin_vertex>')}`;
+  shader.fragmentShader = `varying float handWrist;
+    ${shader.fragmentShader.replace('#include <alphatest_fragment>', `
+      diffuseColor.a *= smoothstep(${wristStart}, ${wristEnd}, handWrist);
+      if (diffuseColor.a <= 0.0) discard;
+      #include <alphatest_fragment>
+    `)}`;
 };
 
 let loaded;
@@ -79,31 +96,50 @@ export function prepareHand(scene, side) {
   const vertices = mesh.geometry.attributes.position;
   const joints = mesh.geometry.attributes.skinIndex;
   const weights = mesh.geometry.attributes.skinWeight;
-  const indexTip = mesh.skeleton.bones.findIndex(({ name }) => name === 'index-finger-tip');
-  const indexDistal = mesh.skeleton.bones.findIndex(({ name }) => name === 'index-finger-phalanx-distal');
-  const fingertips = [];
+  const pads = { index: [], thumb: [] };
+  const padJoint = mesh.skeleton.bones.map(({ name }) => {
+    if (name.endsWith('-tip') || name.endsWith('-distal')) return name.split('-')[0];
+    return '';
+  });
   const values = [];
+  const wristCoordinates = [];
   const point = new Vector3();
   const base = new Color(0x947267), blush = new Color(0xb98379), warm = new Color(0xae8f83);
   const color = new Color();
   for (let i = 0; i < vertices.count; i++) {
     point.fromBufferAttribute(vertices, i).sub(center).applyQuaternion(toPalm);
+    wristCoordinates.push(point.y);
     const blend = Math.max(0, Math.min(1, (point.y + .055) * 7.5));
     const undertone = Math.max(0, Math.min(.27, (point.z + .005) * 6));
     color.copy(base).lerp(blush, blend * .6).lerp(warm, undertone);
     color.multiplyScalar(.965 + .055 * Math.cos(point.x * 130 + point.y * 95));
     values.push(color.r, color.g, color.b);
-    let tipWeight = 0;
+    let indexWeight = 0, thumbWeight = 0;
     for (let k = 0; k < 4; k++) {
-      const joint = joints.getComponent(i, k);
-      if (joint === indexTip || joint === indexDistal) tipWeight += weights.getComponent(i, k);
+      const digit = padJoint[joints.getComponent(i, k)];
+      if (digit === 'index') indexWeight += weights.getComponent(i, k);
+      if (digit === 'thumb') thumbWeight += weights.getComponent(i, k);
     }
-    if (tipWeight > .73) fingertips.push(i);
+    if (indexWeight > .73) pads.index.push(i);
+    if (thumbWeight > .62) pads.thumb.push(i);
   }
   mesh.geometry.setAttribute('color', new Float32BufferAttribute(values, 3));
-  mesh.material = skin;
+  mesh.geometry.setAttribute('wristCoordinate', new Float32BufferAttribute(wristCoordinates, 1));
+  // 손 전체를 투명하게 그리지 않고 흐려지는 손목 삼각형만 나눠요.
+  const opaque = [], fading = [];
+  const triangles = mesh.geometry.index.array;
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+    const group = Math.min(wristCoordinates[a], wristCoordinates[b], wristCoordinates[c]) < wristEnd ? fading : opaque;
+    group.push(a, b, c);
+  }
+  mesh.geometry.setIndex(opaque.concat(fading));
+  mesh.geometry.clearGroups();
+  mesh.geometry.addGroup(0, opaque.length, 0);
+  mesh.geometry.addGroup(opaque.length, fading.length, 1);
+  mesh.material = [skin, wristSkin];
   mesh.frustumCulled = false;
-  return { scene, center, toPalm, axes, fingertips };
+  return { scene, center, toPalm, axes, pads };
 }
 
 export function rigHand(template) {
@@ -141,11 +177,16 @@ export function rigHand(template) {
   }
 
   const tipVertex = new Vector3();
-  function contactPoint() {
+  const toPhone = new Matrix4();
+  function contactPoint(digit = 'index', frame) {
+    frame?.updateWorldMatrix(true, false);
     root.updateMatrixWorld(true);
+    if (frame) toPhone.copy(frame.matrixWorld).invert().multiply(mesh.matrixWorld);
+    else toPhone.copy(mesh.matrixWorld);
     let closest = null;
-    for (const i of template.fingertips) {
-      mesh.getVertexPosition(i, tipVertex).applyMatrix4(mesh.matrixWorld);
+    for (const i of template.pads[digit]) {
+      mesh.getVertexPosition(i, tipVertex).applyMatrix4(toPhone);
+      if (frame && (Math.abs(tipVertex.x) > .34 || Math.abs(tipVertex.y) > .73)) continue;
       if (!closest || tipVertex.z < closest.z) closest = tipVertex.clone();
     }
     return closest;
