@@ -153,23 +153,38 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
   Room → host: `{t:'welcome', pads:[ids], users:{[id]:{name,picture}}}`, `{t:'join', id, user}`,
   `{t:'user', id, user}` (a phone logged in later), `{t:'leave', id}`. Room → pad: `welcome` adds `user`.
 - `POST /api/rooms/<room>/results` body `{ game, variant, better: 'higher' | 'lower', results: [{ pad, score }] }` →
-  `{ results: [{ pad, status: 'saved' | 'pending' | 'ignored', best }] }`. Logged-in phones are
-  saved at once; others stay pending for 10 minutes and are saved if that phone logs in. The room
-  tells each phone `{t:'result', game, variant, score, status}`.
+  `{ results: [{ pad, status: 'saved' | 'pending' | 'ignored', best, attempt?, claimUntil? }] }`.
+  Logged-in phones are saved at once. Guest phones with a valid per-tab key get a pending attempt
+  ID and a 10-minute claim deadline (epoch milliseconds). The room tells each phone
+  `{t:'result', game, variant, score, status, attempt?, claimUntil?}`.
+- `POST /api/rooms/<room>/results/guest` body `{ key, attempt, nickname }` →
+  `{ status: 'guest-saved', best, nickname, expiresAt }`. A connected guest can opt in using its
+  own per-tab key and a fresh attempt; the server uses the recorded score. The ranking service
+  receives a nickname only on a guest save. It cleans the name (8 characters, no line breaks or control characters),
+  refuses defaults or blocklisted names with 422, and limits new saves to 24 per room and 6 per
+  phone per minute. The room sends the guest result to the phone and host with the expiry.
+  Per board, each tab has one best guest score per game and variant. A new save renews its 24-hour
+  expiry even if the best is unchanged. A retry of the same attempt cannot renew expiry. Board
+  reads and Durable Object alarms delete expired guest rows. A login in the same tab and room within
+  the claim window saves the pending score under the Torch account, transfers the best of a matching
+  guest row, and deletes that guest row. Account records have no 24-hour expiry.
 - `GET /api/leaderboard?game=&variant=&room=` →
-  `{ academy: { name } | null, viewer: 'member' | 'guest', entries: [{ rank, name, picture, score, at, me }] }`.
-    One board per academy, best score per user per game + variant. Returns the top 20 and
-    includes the signed-in member's own entry with its rank when it is outside the top 20.
+  `{ academy: { name } | null, viewer: 'member' | 'guest', entries: [{ rank, name, picture, score, at, me, guest?, expiresAt? }] }`.
+    Account and guest entries rank together. `guest: true` and `expiresAt` (epoch milliseconds)
+    mark a guest entry. Returns the top 20 and includes a signed-in member's own entry with its rank
+    when it is outside the top 20.
   - `GET /api/leaderboards?game=&room=` →
     `{ academy: { name } | null, viewer: 'member' | 'guest', boards: [{ game, variant, count, at }] }`.
     Both parameters are optional. Lists nonempty boards, optionally filtered by game. The count
-    is the number of ranked accounts and `at` is the most recent best-score timestamp. Ordered by
-    count descending, then by timestamp descending. Invalid game or room values return 400.
-    Both reads use the signed-in viewer's academy. For a guest they resolve an academy through
-    the signed-in phones in the given room, or return an empty response if none are present.
+    includes accounts and guests, and `at` is the most recent best-score timestamp. Ordered by count
+    descending, then by timestamp descending. Invalid game or room values return 400.
+    Both reads use a signed-in viewer's own academy. Guest reads use the room's signed-in host's
+    academy, otherwise resolve one from signed-in phones. Guest saves use that same room order.
+    If no academy resolves, the public board holds only guest records and returns `academy: null`.
 - Privacy (most users are minors): full names and pictures only for a logged-in viewer of the same
-  academy; everyone else gets masked names (`김*훈`) and no pictures. Store only sub, name, picture,
-  academy id / name.
+  academy; everyone else gets masked account names (`김*훈`) and no account pictures. Guests use
+  self-chosen nicknames visible to all viewers of their board with a distinct `비로그인` mark.
+  Account identity storage remains limited to sub, name, picture, and academy id / name.
 
 ## Content rules
 

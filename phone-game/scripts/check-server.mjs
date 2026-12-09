@@ -2,6 +2,8 @@
 //   node scripts/check-server.mjs http://127.0.0.1:8790            (.dev.vars 에 DEV_LOGIN=1 이 있을 때)
 //   node scripts/check-server.mjs http://127.0.0.1:8790 --prod-like (DEV_LOGIN 이 없을 때: 개발 로그인이 404인지)
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { openSocket } from './check-socket.mjs';
 
 const origin = (process.argv[2] ?? '').replace(/\/$/, '');
@@ -163,7 +165,7 @@ board = await (await get(`/api/leaderboard?game=rudolph&variant=default&room=${r
 assert.equal(board.viewer, 'guest');
 assert.equal(board.academy.name, academy);
 assert.deepEqual(board.entries.map((e) => [e.name, e.picture, e.me]), [['김*수', null, false]]);
-board = await (await get('/api/leaderboard?game=rudolph&variant=default')).json();
+board = await (await get(`/api/leaderboard?game=rudolph&variant=check-${run}`)).json();
 assert.deepEqual(board, { academy: null, viewer: 'guest', entries: [] });
 
 const lee = await devLogin('이서', `s2-${run}`);
@@ -197,7 +199,7 @@ assert.ok(ownBoards.boards.every((entry) => Object.keys(entry).sort().join(',') 
   && Number.isSafeInteger(entry.at)));
 const guestBoards = await (await get(`${boardsUrl}?game=race&room=${room.toLowerCase()}`)).json();
 assert.deepEqual(guestBoards, { academy: ownBoards.academy, viewer: 'guest', boards: [ownBoards.boards[1]] });
-assert.deepEqual(await (await get(boardsUrl)).json(), { academy: null, viewer: 'guest', boards: [] });
+assert.deepEqual(await (await get(`${boardsUrl}?game=check-${run}`)).json(), { academy: null, viewer: 'guest', boards: [] });
 assert.equal((await get(`${boardsUrl}?game=BAD`)).status, 400);
 assert.equal((await get(`${boardsUrl}?game=`)).status, 400);
 assert.equal((await get(`${boardsUrl}?room=BAD-CODE`)).status, 400);
@@ -228,22 +230,112 @@ assert.deepEqual(raceBoards.boards.map(({ variant }) => variant), ['lap'], 'empt
 const guestsOnly = 'D' + room.slice(1);
 const signedInHost = await open('role=host', kim.cookie, {}, guestsOnly);
 await signedInHost.expect({ t: 'welcome', pads: [] });
-const unsignedPad = await open('role=pad&k=guest-only', undefined, {}, guestsOnly);
+const guestKey = crypto.randomUUID().replaceAll('-', '');
+const unsignedPad = await open('role=pad&k=' + guestKey, undefined, {}, guestsOnly);
 await Promise.all([
   unsignedPad.expect({ t: 'welcome', id: 1, host: true }),
   signedInHost.expect({ t: 'join', id: 1 })
 ]);
-response = await post(`/api/rooms/${guestsOnly}/results`, {
-  game: 'race', variant: 'lap', better: 'lower', results: [{ pad: 1, score: 3 }]
-}, kim.cookie);
-assert.deepEqual((await response.json()).results, [{ pad: 1, status: 'pending', best: null }]);
-await unsignedPad.expect({ t: 'result', game: 'race', variant: 'lap', score: 3, status: 'pending' });
-assert.deepEqual(await (await get(`${boardsUrl}?room=${guestsOnly}`)).json(), {
-  academy: null, viewer: 'guest', boards: []
-}, 'a signed-in host does not identify a guest room or own its phones’ scores');
+const visitorPhone = await open('role=pad&k=visitor', other.cookie, {}, guestsOnly);
+await signedInHost.expect({ t: 'join', id: 2, user: { name: '박지훈', picture: null } });
+assert.equal((await (await get(`${boardsUrl}?room=${guestsOnly}`)).json()).academy.name, academy,
+  'the host academy takes precedence over the visiting phone');
+
+async function pendingResult(code, socket, score, variant) {
+  const response = await post(`/api/rooms/${code}/results`, {
+    game: 'race', variant, better: 'lower', results: [{ pad: 1, score }]
+  });
+  assert.equal(response.status, 200);
+  const { pad, status, best, attempt, claimUntil } = (await response.json()).results[0];
+  assert.deepEqual({ pad, status, best }, { pad: 1, status: 'pending', best: null });
+  assert.match(attempt, /^[a-f0-9-]{36}$/);
+  assert.ok(claimUntil > Date.now());
+  await socket.expect({ t: 'result', game: 'race', variant, score, status, attempt, claimUntil });
+  return { attempt, claimUntil };
+}
+
+const savePath = (code) => `/api/rooms/${code}/results/guest`;
+const first = await pendingResult(guestsOnly, unsignedPad, 3, 'lap');
+const request = { key: guestKey, attempt: first.attempt, nickname: ' Ｆ.Ｕ.Ｃ.Ｋ ' };
+response = await post(savePath(guestsOnly), request);
+assert.equal(response.status, 422);
+assert.deepEqual(await response.json(), { error: 'nickname-blocked' });
+assert.equal((await post(savePath(guestsOnly), { ...request, nickname: 'P1' })).status, 422);
+assert.equal((await post(savePath(guestsOnly), { ...request, attempt: crypto.randomUUID(), nickname: '밤하늘' })).status, 404);
+const saveFrom = Date.now();
+response = await post(savePath(guestsOnly), { ...request, nickname: ' 밤하늘\n ' });
+assert.equal(response.status, 200);
+const saved = await response.json();
+assert.deepEqual({ ...saved, expiresAt: 0 }, { status: 'guest-saved', best: 3, nickname: '밤하늘', expiresAt: 0 });
+assert.ok(saved.expiresAt >= saveFrom + 86_400_000 && saved.expiresAt <= Date.now() + 86_400_000);
+const posted = { t: 'result', game: 'race', variant: 'lap', score: 3, ...first, ...saved };
+await Promise.all([unsignedPad.expect(posted), signedInHost.expect({ ...posted, pad: 1 })]);
+board = await (await get(`/api/leaderboard?game=race&variant=lap&room=${guestsOnly}`)).json();
+assert.deepEqual(board.entries.map(({ name, guest, score }) => [name, guest ?? false, score]), [['밤하늘', true, 3], ['김*수', false, 20.25]]);
+assert.ok(board.entries.every(({ picture, me }) => picture === null && !me));
+
+const second = await pendingResult(guestsOnly, unsignedPad, 8, 'lap');
+const refreshed = await (await post(savePath(guestsOnly), { key: guestKey, attempt: second.attempt, nickname: '밤하늘' })).json();
+assert.equal(refreshed.best, 3);
+assert.ok(refreshed.expiresAt >= saved.expiresAt);
+assert.equal((await post(savePath(guestsOnly), { ...request, nickname: '밤하늘' })).status, 409, 'old attempts cannot refresh expiry');
+const nextPost = { t: 'result', game: 'race', variant: 'lap', score: 8, ...second, ...refreshed };
+await Promise.all([unsignedPad.expect(nextPost), signedInHost.expect({ ...nextPost, pad: 1 })]);
+
+const publicRoom = 'G' + room.slice(1);
+const publicHost = await open('role=host', undefined, {}, publicRoom);
+await publicHost.expect({ t: 'welcome', pads: [] });
+const publicPhone = await open('role=pad&k=' + guestKey, undefined, {}, publicRoom);
+await publicPhone.expect({ t: 'welcome', id: 1, host: true });
+const publicVariant = 'guest-' + run;
+const publicResult = await pendingResult(publicRoom, publicPhone, 45, publicVariant);
+const publicAttempts = [{ ...publicResult, score: 45 }];
+const publicPosted = await (await post(savePath(publicRoom), { key: guestKey, attempt: publicResult.attempt, nickname: '초록별' })).json();
+assert.equal(publicPosted.status, 'guest-saved');
+await publicPhone.expect({ t: 'result', game: 'race', variant: publicVariant, score: 45, ...publicResult, ...publicPosted });
+const publicPath = `/api/leaderboard?game=race&variant=${publicVariant}`;
+board = await (await get(publicPath)).json();
+assert.equal(board.academy, null);
+assert.deepEqual(board.entries.map(({ name, guest }) => [name, guest]), [['초록별', true]]);
+assert.ok((await (await get(`${boardsUrl}?game=race`)).json()).boards.some(({ variant }) => variant === publicVariant));
+assert.deepEqual((await (await get(publicPath, kim.cookie)).json()).entries, []);
+
+// 학원 방에서 두 번, 공개 방에서 네 번 올리면 다음 시도는 같은 폰의 한도에 걸려요.
+for (let i = 0; i < 4; i++) {
+  const score = 50 + i;
+  const item = await pendingResult(publicRoom, publicPhone, score, publicVariant);
+  publicAttempts.push({ ...item, score });
+  const response = await post(savePath(publicRoom), { key: guestKey, attempt: item.attempt, nickname: '초록별' });
+  if (i === 3) assert.equal(response.status, 429);
+  else {
+    assert.equal(response.status, 200);
+    const details = await response.json();
+    assert.equal(details.best, 45);
+    await publicPhone.expect({ t: 'result', game: 'race', variant: publicVariant, score, ...item, ...details });
+  }
+}
+
+const claimer = await devLogin('정하늘', `s4-${run}`);
+const loggedPhone = await open('role=pad&k=' + guestKey, claimer.cookie, {}, guestsOnly);
+await loggedPhone.expect(
+  { t: 'welcome', id: 1, host: true, user: { name: '정하늘', picture: null } },
+  { t: 'result', game: 'race', variant: 'lap', score: 3, status: 'saved', attempt: first.attempt },
+  { t: 'result', game: 'race', variant: 'lap', score: 8, status: 'saved', attempt: second.attempt }
+);
 board = await (await get('/api/leaderboard?game=race&variant=lap', kim.cookie)).json();
-assert.equal(board.entries[0].score, 20.25);
-unsignedPad.close();
+assert.deepEqual(board.entries.map(({ name, score, guest }) => [name, score, guest ?? false]), [['정하늘', 3, false], ['김민수', 20.25, false]]);
+const publicClaim = await open('role=pad&k=' + guestKey, claimer.cookie, {}, publicRoom);
+await publicClaim.expect({ t: 'welcome', id: 1, host: true, user: { name: '정하늘', picture: null } },
+  ...publicAttempts.map(({ score, attempt }) => ({ t: 'result', game: 'race', variant: publicVariant, score, status: 'saved', attempt })));
+// The board alarm and reads use the same SQLite store with an injected clock.
+execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../test/server-guest.test.js', import.meta.url))], { stdio: 'inherit' });
+const claimedPublic = await (await get(publicPath, claimer.cookie)).json();
+assert.equal(claimedPublic.entries[0].score, 45);
+assert.deepEqual((await (await get(publicPath)).json()).entries, []);
+publicClaim.close();
+publicHost.close();
+visitorPhone.close();
+loggedPhone.close();
 signedInHost.close();
 
 // 7) 로그아웃

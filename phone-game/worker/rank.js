@@ -36,15 +36,16 @@ export function rankRows(rows, better) {
 export function boardEntries(rows, better, { member, viewerSub = null, limit = 20 }) {
   const ranked = rankRows(rows, better);
   let shown = ranked.slice(0, limit);
-  const mine = viewerSub ? ranked.find((row) => row.sub === viewerSub) : undefined;
+  const mine = viewerSub ? ranked.find((row) => row.expiresAt == null && row.sub === viewerSub) : undefined;
   if (mine && !shown.includes(mine)) shown = [...shown, mine];
   return shown.map((row) => ({
     rank: row.rank,
-    name: member ? row.name : maskName(row.name),
-    picture: member ? row.picture : null,
+    name: member || row.expiresAt != null ? row.name : maskName(row.name),
+    picture: member && row.expiresAt == null ? row.picture : null,
     score: row.score,
     at: row.at,
-    me: member && row.sub === viewerSub
+    me: member && row === mine,
+    ...(row.expiresAt == null ? {} : { guest: true, expiresAt: row.expiresAt })
   }));
 }
 

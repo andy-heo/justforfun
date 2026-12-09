@@ -10,7 +10,7 @@ import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { recordsButton, resultBoard } from '../platform/records.js';
+import { guestRecordNotice, recordsButton, resultBoard, saveGuestRecord } from '../platform/records.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
@@ -89,13 +89,16 @@ function sayReady() {
 
 nicknameForm.onsubmit = (event) => {
   event.preventDefault();
-  const cleaned = cleanNickname(nicknameInput.value);
-  nicknameInput.value = cleaned;
-  if (cleaned === nickname) return;
-  nickname = cleaned;
+  rename(cleanNickname(nicknameInput.value));
+};
+
+function rename(value) {
+  nicknameInput.value = value;
+  if (value === nickname) return;
+  nickname = value;
   saveNickname(nickname);
   send('nickname', { nickname });
-};
+}
 
 function vibrate(ms) {
   if (Number.isFinite(ms)) navigator.vibrate?.(Math.max(0, Math.min(200, ms)));
@@ -168,7 +171,8 @@ function fromHost(message) {
   }
   if (message.t === 'result') {
     resultUpdates.set(resultKey(message.game, message.variant, message.score), message);
-    if (resultUpdates.size > 24) resultUpdates.delete(resultUpdates.keys().next().value);
+    if (message.attempt) resultUpdates.set(message.attempt, message);
+    while (resultUpdates.size > 24) resultUpdates.delete(resultUpdates.keys().next().value);
     if (scene?.phase === 'results' || returningResult) renderResults();
   }
 }
@@ -308,7 +312,8 @@ function setScene(next, resume = false) {
   );
   if (next.phase === 'calibrate' && (!unchanged || next.step !== previous.step)) renderCalibration();
   if (next.phase === 'play' && !unchanged) renderPlay();
-  if (next.phase === 'results') renderResults();
+  if (next.phase === 'results' && (!unchanged || next.posting !== previous.posting || next.unavailable !== previous.unavailable
+      || JSON.stringify(next.result) !== JSON.stringify(previous.result))) renderResults();
 }
 
 function renderHome() {
@@ -607,14 +612,64 @@ async function renderPlay() {
 
 const resultKey = (gameId, variant, score) => JSON.stringify([gameId, variant, score]);
 
+function guestForm(data, attempt) {
+  const form = element('form', 'guest-score-form');
+  const label = element('label', 'entry-label', '순위에 쓸 별명');
+  const input = element('input', 'guest-score-name');
+  Object.assign(input, { type: 'text', value: nickname, maxLength: 96, placeholder: `${nicknameLimit}자까지 입력해요`, autocomplete: 'off' });
+  label.append(input);
+  const submit = element('button', 'primary', '비로그인으로 기록 올리기');
+  submit.type = 'submit';
+  const feedback = element('p', 'guest-score-feedback');
+  feedback.setAttribute('role', 'status');
+  form.append(label, submit, feedback);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const name = cleanNickname(input.value);
+    input.value = name;
+    if (!name || /^p[1-4]$/i.test(name.normalize('NFKC'))) {
+      feedback.textContent = '순위에 쓸 별명을 먼저 지어 주세요.';
+      input.focus();
+      return;
+    }
+    submit.disabled = true;
+    feedback.textContent = '기록을 올리고 있어요…';
+    const saved = await saveGuestRecord(room, { key: link.tabId, attempt, nickname: name });
+    const current = returningResult ?? scene;
+    if (current?.game !== data.game || current.run !== data.run || current.result?.score !== data.result?.score) return;
+    if (saved?.status === 'guest-saved') {
+      rename(saved.nickname);
+      resultUpdates.set(attempt, { ...resultUpdates.get(attempt), ...saved });
+      renderResults();
+      return;
+    }
+    feedback.textContent = {
+      'nickname-required': '순위에 쓸 별명을 먼저 지어 주세요.',
+      'nickname-blocked': '이 별명은 순위에 올릴 수 없어요. 다른 별명을 써 주세요.',
+      'rate-limited': '잠깐 쉬었다가 다시 올려 주세요.',
+      'result-expired': '이 기록을 올릴 시간이 지났어요. 한 번 더 해 봐요.',
+      'signed-in': '이미 로그인했어요. 앱을 다시 열어 기록을 확인해요.',
+      'already-saved': '이 기록은 이미 올렸어요.'
+    }[saved?.error] ?? '기록을 올리지 못했어요. 다시 시도해 주세요.';
+    submit.disabled = false;
+  };
+  return form;
+}
+
 function renderResults() {
   const data = returningResult ?? scene;
   const entry = games.find(({ id }) => id === data.game);
   if (!entry) return;
   const row = data.result;
-  const update = resultUpdates.get(resultKey(entry.id, data.variant, row?.score));
+  const update = resultUpdates.get(row?.attempt ?? resultKey(entry.id, data.variant, row?.score));
   const saved = row?.status === 'saved' || update?.status === 'saved';
+  const guestSaved = !saved && (row?.status === 'guest-saved' || update?.status === 'guest-saved');
   const pending = !saved && (row?.status === 'pending' || update?.status === 'pending');
+  const attempt = row?.attempt ?? update?.attempt;
+  const claimUntil = row?.claimUntil ?? update?.claimUntil;
+  const expiresAt = row?.expiresAt ?? update?.expiresAt;
+  const canClaim = !roomMessage && (pending || guestSaved) && (!claimUntil || claimUntil > Date.now());
   const card = element('div', 'panel pad-score');
   card.append(
     element('span', 'chip', row?.rank ? `${row.rank}위` : entry.score.label),
@@ -622,11 +677,17 @@ function renderResults() {
   );
   if (row?.detail) card.append(element('p', 'muted', row.detail));
   if (Number.isFinite(row?.score)) {
-    const feedback = saved ? '기록을 저장했어요.' : data.unavailable ? serverWaiting
-      : pending ? '로그인하면 이 기록을 남길 수 있어요.'
-        : data.posting ? '기록을 확인하는 중이에요…' : '기록을 저장하지 못했어요.';
+    let feedback = '기록을 저장하지 못했어요.';
+    if (saved) feedback = 'Torch 기록을 저장했어요.';
+    else if (guestSaved) feedback = expiresAt <= Date.now() ? '비로그인 기록이 만료됐어요.' : '비로그인 기록을 올렸어요.';
+    else if (data.unavailable) feedback = serverWaiting;
+    else if (canClaim && pending) feedback = attempt ? '별명으로 기록을 올릴 수 있어요.' : '로그인하면 이 기록을 남길 수 있어요.';
+    else if (data.posting || (pending && roomMessage)) feedback = '기록을 확인하는 중이에요…';
+    else if (pending) feedback = '기록을 올릴 시간이 지났어요.';
     card.append(element('p', 'muted', feedback));
-    if (pending) {
+    if (guestSaved || pending) card.append(element('p', 'muted guest-record-notice', guestRecordNotice));
+    if (canClaim && !guestSaved && attempt) card.append(guestForm(data, attempt));
+    if (canClaim) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
         const { game, variant, run, result, unavailable } = data;
@@ -647,7 +708,7 @@ function renderResults() {
   heading.classList.add('pad-result-title');
   heading.prepend(pixelIcon('trophy'));
   view('results', heading, card, actions,
-    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, showLogin: !pending, openRecords: records.show }));
+    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, showLogin: !canClaim, openRecords: records.show }));
   records.resume(room);
 }
 

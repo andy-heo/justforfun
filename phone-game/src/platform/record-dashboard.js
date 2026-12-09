@@ -1,5 +1,5 @@
 import { games } from './catalog.js';
-import { boardPicker, getBoard, listBoards, recordHeading, renderBoard } from './records.js';
+import { boardPicker, getBoard, guestRecordNotice, listBoards, recordHeading, renderBoard } from './records.js';
 import { button, element } from './ui.js';
 
 export function recordsDashboard(nav, dashboard, room, { remember, loginPath } = {}) {
@@ -16,7 +16,7 @@ export function recordsDashboard(nav, dashboard, room, { remember, loginPath } =
     const title = recordHeading(game.title);
     const body = element('div', 'record-body', '기록을 불러오는 중이에요…');
     body.setAttribute('aria-live', 'polite');
-    dashboard.replaceChildren(title, body);
+    dashboard.replaceChildren(title, element('p', 'muted guest-record-notice', guestRecordNotice), body);
     const data = await listBoards(game, room);
     if (request !== version) return;
     if (!data?.boards.length) {
@@ -57,7 +57,7 @@ export function recordsPopup({ host = false } = {}) {
   const nav = element('nav', 'record-game-list');
   nav.setAttribute('aria-label', '게임 고르기');
   const panel = element('section', 'pixel-panel record-dashboard');
-  panel.setAttribute('aria-label', '학원 순위');
+  panel.setAttribute('aria-label', '게임 순위');
   surface.append(bar, nav, panel);
   dialog.append(surface);
   document.body.append(dialog);

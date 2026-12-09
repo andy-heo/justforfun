@@ -6,6 +6,7 @@ import { handleAuth, handleMe, jsonResponse, sessionOf } from './auth.js';
 import { Board } from './board.js';
 import { cleanGame, cleanVariant, parseResultsBody } from './rank.js';
 import { makeUser, relayUser } from './session.js';
+import { consumeGuestSave, guestId, guestRateKey, guestRateWindow, parseGuestSave } from './guest.js';
 
 export { Board };
 
@@ -20,7 +21,7 @@ const MAX_BODY = 4096;
 const notFound = () => new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
 
 function boardOf(env, academyId) {
-  return env.BOARDS.get(env.BOARDS.idFromName(`academy:${academyId}`));
+  return env.BOARDS.get(env.BOARDS.idFromName(academyId == null ? 'public:guests' : `academy:${academyId}`));
 }
 
 // 폰의 웹소켓 요청에서 로그인 정보를 읽어 방에 넘긴다. 바깥에서 온 같은 이름의 헤더는 믿지 않고 지운다.
@@ -51,6 +52,19 @@ async function postResults(request, env, room) {
   return out.error ? jsonResponse({ error: out.error }, out.status) : jsonResponse({ results: out.results });
 }
 
+async function postGuestResult(request, env, room) {
+  const text = await request.text();
+  if (text.length > 512) return jsonResponse({ error: 'too-large' }, 413);
+  let input;
+  try { input = parseGuestSave(JSON.parse(text)); } catch {}
+  if (!input) return jsonResponse({ error: 'bad-request' }, 400);
+  if (input.error) return jsonResponse({ error: input.error }, 422);
+  if (await sessionOf(request, env)) return jsonResponse({ error: 'signed-in' }, 409);
+  const result = await env.ROOMS.get(env.ROOMS.idFromName(room)).saveGuest(input);
+  if (result.error) return jsonResponse({ error: result.error }, result.status);
+  return jsonResponse(result);
+}
+
 async function leaderboardAudience(request, env, params) {
   const viewer = await sessionOf(request, env);
   if (viewer) return { viewer, academy: { id: viewer.aid, name: viewer.an } };
@@ -63,14 +77,15 @@ async function getLeaderboard(request, env) {
   const params = new URL(request.url).searchParams;
   const game = cleanGame(params.get('game'));
   const variant = cleanVariant(params.get('variant'));
-  if (!game || variant === null) return jsonResponse({ error: 'bad-request' }, 400);
+  if (!game || variant === null || (params.has('room') && !isRoomCode(normalizeRoomCode(params.get('room'))))) {
+    return jsonResponse({ error: 'bad-request' }, 400);
+  }
   const { viewer, academy } = await leaderboardAudience(request, env, params);
-  if (!academy) return jsonResponse({ academy: null, viewer: 'guest', entries: [] });
 
   const member = Boolean(viewer);
-  const board = await boardOf(env, academy.id).read({ game, variant, member, viewerSub: viewer?.sub ?? null });
+  const board = await boardOf(env, academy?.id).read({ game, variant, member, viewerSub: viewer?.sub ?? null });
   return jsonResponse({
-    academy: { name: board.academyName ?? academy.name },
+    academy: academy ? { name: board.academyName ?? academy.name } : null,
     viewer: member ? 'member' : 'guest',
     entries: board.entries
   });
@@ -83,9 +98,8 @@ async function listLeaderboards(request, env) {
     return jsonResponse({ error: 'bad-request' }, 400);
   }
   const { viewer, academy } = await leaderboardAudience(request, env, params);
-  if (!academy) return jsonResponse({ academy: null, viewer: 'guest', boards: [] });
-  const { academyName, boards } = await boardOf(env, academy.id).list(game);
-  return jsonResponse({ academy: { name: academyName ?? academy.name }, viewer: viewer ? 'member' : 'guest', boards });
+  const { academyName, boards } = await boardOf(env, academy?.id).list(game);
+  return jsonResponse({ academy: academy ? { name: academyName ?? academy.name } : null, viewer: viewer ? 'member' : 'guest', boards });
 }
 
 async function handleApi(request, env, path) {
@@ -104,11 +118,12 @@ async function handleApi(request, env, path) {
   }
   if (path === '/api/leaderboard') return only('GET', () => getLeaderboard(request, env));
   if (path === '/api/leaderboards') return only('GET', () => listLeaderboards(request, env));
-  const room = path.match(/^\/api\/rooms\/([^/]+)\/results$/)?.[1];
-  if (room !== undefined) {
+  const results = path.match(/^\/api\/rooms\/([^/]+)\/results(\/guest)?$/);
+  if (results) {
+    const [, room, guest] = results;
     const code = normalizeRoomCode(room);
     if (!isRoomCode(code)) return jsonResponse({ error: 'bad-room' }, 404);
-    return only('POST', () => postResults(request, env, code));
+    return only('POST', () => guest ? postGuestResult(request, env, code) : postResults(request, env, code));
   }
   return notFound();
 }
@@ -134,7 +149,10 @@ export class Room extends DurableObject {
   async fetch(request) {
     const query = new URL(request.url).searchParams;
     const [client, server] = Object.values(new WebSocketPair());
-    if (query.get('role') === 'host') this.#acceptHost(server);
+    if (query.get('role') === 'host') {
+      const user = await sessionOf(request, this.env);
+      this.#acceptHost(server, user ? { id: user.aid, name: user.an } : null);
+    }
     else await this.#acceptPad(server, (query.get('k') ?? '').slice(0, 64), this.#userOf(request));
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -151,8 +169,10 @@ export class Room extends DurableObject {
     }
   }
 
-  // 같은 방의 로그인한 폰이 속한 학원(순위표를 고를 때 쓴다).
+  // 컴퓨터가 로그인했다면 그 학원을 먼저 쓰고, 아니면 폰을 확인해요.
   academy() {
+    const host = this.#open('host')[0]?.deserializeAttachment().academy;
+    if (host) return host;
     const counts = new Map();
     for (const socket of this.#open('pad')) {
       const user = socket.deserializeAttachment().u;
@@ -169,6 +189,7 @@ export class Room extends DurableObject {
     if (this.recent.length >= 30) return { error: 'rate-limited', status: 429 };
     this.recent.push(now);
 
+    const academy = this.academy();
     const out = [];
     for (const { pad, score } of results) {
       const socket = this.#open(`pad:${pad}`)[0];
@@ -179,15 +200,17 @@ export class Room extends DurableObject {
       const { u: user, key } = socket.deserializeAttachment();
       let status = 'ignored';
       let best = null;
+      let guest;
       if (user) {
         best = (await boardOf(this.env, user.aid).submit({ game, variant, better, user, score })).best;
         status = 'saved';
       } else if (key) {
-        this.#addPending(key, { game, variant, better, score, at: now });
+        if (/^[a-f0-9]{32}$/.test(key)) guest = { attempt: crypto.randomUUID(), claimUntil: now + PENDING_MS };
+        this.#addPending(key, { game, variant, better, score, at: now, academy, attempt: guest?.attempt });
         status = 'pending';
       }
-      out.push({ pad, status, best });
-      if (status !== 'ignored') send(socket, JSON.stringify({ t: 'result', game, variant, score, status }));
+      out.push({ pad, status, best, ...guest });
+      if (status !== 'ignored') send(socket, JSON.stringify({ t: 'result', game, variant, score, status, ...guest }));
     }
     return { results: out };
   }
@@ -198,17 +221,88 @@ export class Room extends DurableObject {
     this.ctx.storage.kv.put(`pending:${key}`, [...old, item].slice(-MAX_PENDING));
   }
 
-  // 로그인하지 않았던 폰이 같은 키로 로그인해서 돌아오면, 10분 안의 보류 결과를 저장한다.
-  async #claimPending(socket, key, user) {
-    const items = this.ctx.storage.kv.get(`pending:${key}`);
-    if (!items) return;
-    this.ctx.storage.kv.delete(`pending:${key}`);
+  #withGuest(key, run) {
+    this.guestSaves ??= new Map();
+    const next = (this.guestSaves.get(key) ?? Promise.resolve()).catch(() => {}).then(run);
+    this.guestSaves.set(key, next);
+    return next.finally(() => {
+      if (this.guestSaves.get(key) === next) this.guestSaves.delete(key);
+    });
+  }
+
+  saveGuest({ key, attempt, name }) {
+    return this.#withGuest(key, async () => {
+      const socket = this.#open('pad').find((pad) => {
+        const session = pad.deserializeAttachment();
+        return session.key === key && !session.u;
+      });
+      const kv = this.ctx.storage.kv;
+      const now = Date.now();
+      const storageKey = `pending:${key}`;
+      const item = (kv.get(storageKey) ?? []).find((row) => row.attempt === attempt && now - row.at < PENDING_MS);
+      if (!socket || !item) return { error: 'result-expired', status: 404 };
+      const { game, variant, better, score, academy } = item;
+      const board = boardOf(this.env, academy?.id);
+      const ref = { game, variant, attempt, guest: await guestId(key) };
+      let saved;
+      if (item.posted) {
+        saved = await board.guestRecord(ref);
+        if (!saved) return { error: 'already-saved', status: 409 };
+      } else {
+        const phoneRate = this.env.ROOMS.get(this.env.ROOMS.idFromName(`guest-rate:${ref.guest}`));
+        if (!consumeGuestSave(kv, 24, now) || !await phoneRate.allowGuestPhone()) {
+          return { error: 'rate-limited', status: 429 };
+        }
+        saved = await board.submitGuest({ ...ref, better, score, name, academyName: academy?.name });
+        const items = (kv.get(storageKey) ?? []).map((row) => row.attempt === attempt ? { ...row, posted: true } : row);
+        kv.put(storageKey, items);
+      }
+      const result = { status: 'guest-saved', ...saved };
+      const message = { t: 'result', game, variant, score, attempt, claimUntil: item.at + PENDING_MS, ...result };
+      send(socket, JSON.stringify(message));
+      this.#broadcast('host', JSON.stringify({ ...message, pad: socket.deserializeAttachment().id }));
+      return result;
+    });
+  }
+
+  // 폰 한 대의 한도는 다른 방에 가도 같아요. 이 저장소에는 요청 시각만 넣어요.
+  async allowGuestPhone() {
     const now = Date.now();
-    for (const { game, variant, better, score, at } of items) {
-      if (now - at >= PENDING_MS) continue;
-      await boardOf(this.env, user.aid).submit({ game, variant, better, user, score });
-      send(socket, JSON.stringify({ t: 'result', game, variant, score, status: 'saved' }));
-    }
+    if (!consumeGuestSave(this.ctx.storage.kv, 6, now)) return false;
+    await this.ctx.storage.setAlarm(now + guestRateWindow);
+    return true;
+  }
+
+  async alarm() {
+    const kv = this.ctx.storage.kv;
+    const last = kv.get(guestRateKey)?.at(-1);
+    if (last === undefined || Date.now() - last >= guestRateWindow) kv.delete(guestRateKey);
+    else await this.ctx.storage.setAlarm(last + guestRateWindow);
+  }
+
+  // 로그인하지 않았던 폰이 같은 키로 로그인해서 돌아오면, 10분 안의 보류 결과를 저장한다.
+  #claimPending(socket, key, user) {
+    return this.#withGuest(key, async () => {
+      const kv = this.ctx.storage.kv;
+      const storageKey = `pending:${key}`;
+      const items = kv.get(storageKey);
+      if (!items) return;
+      const now = Date.now();
+      const account = boardOf(this.env, user.aid);
+      const guest = await guestId(key);
+      for (const { game, variant, better, score, at, academy, attempt } of items) {
+        if (now - at >= PENDING_MS) continue;
+        const source = attempt ? boardOf(this.env, academy?.id) : null;
+        const ref = { game, variant, guest, attempt };
+        const posted = source ? await source.guestRecord(ref) : null;
+        await account.submit({ game, variant, better, user, score: posted?.best ?? score });
+        if (posted) await source.removeGuest(ref);
+        const message = { t: 'result', game, variant, score, status: 'saved', attempt };
+        send(socket, JSON.stringify(message));
+        this.#broadcast('host', JSON.stringify({ ...message, pad: socket.deserializeAttachment().id }));
+      }
+      kv.delete(storageKey);
+    });
   }
 
   // 로그인해서 다시 붙는 폰이 예전 번호를 되찾도록, 키별 번호를 10분 동안 기억한다.
@@ -236,10 +330,10 @@ export class Room extends DurableObject {
   }
 
   // 게임 화면은 방에 하나만 둔다. 새로 들어오면 이전 화면을 내보낸다.
-  #acceptHost(server) {
+  #acceptHost(server, academy) {
     for (const old of this.#open('host')) old.close(CLOSE_REPLACED, 'replaced');
     this.ctx.acceptWebSocket(server, ['host']);
-    server.serializeAttachment({ role: 'host' });
+    server.serializeAttachment({ role: 'host', academy });
     const pads = this.#open('pad').map((socket) => socket.deserializeAttachment());
     const welcome = { t: 'welcome', pads: [...new Set(pads.map((pad) => pad.id))] };
     const users = {};

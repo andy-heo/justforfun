@@ -10,7 +10,7 @@ import { activityCard, optionGrid, roleGrid, rosterGrid } from '../platform/lobb
 import { cleanNickname, playerName } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { boardPicker, getBoard, listBoards, recordHeading, recordsButton, renderBoard, resultBoard } from '../platform/records.js';
+import { boardPicker, getBoard, guestRecordNotice, listBoards, recordHeading, recordsButton, renderBoard, resultBoard } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
 import { isPadTab, roomSlots } from '../platform/room-slots.js';
 import { button, element, json, loginLink, playerColors, serverWaiting } from '../platform/ui.js';
@@ -215,8 +215,8 @@ const link = new HostLink(room, {
     if (phase !== 'results' || game.id !== message.game || variant() !== message.variant) return;
     const player = routes.get(Number(message.pad ?? message.id))?.player;
     const row = resultRows.find((row) => row.playerId === player?.id && row.score === message.score);
-    if (row) {
-      row.status = message.status;
+    if (row && (!message.attempt || !row.attempt || row.attempt === message.attempt)) {
+      applyRecordStatus(row, message);
       renderResults();
       broadcast();
     }
@@ -383,7 +383,7 @@ async function updateBoard() {
   body.setAttribute('aria-live', 'polite');
   let selectedVariant;
   const more = recordsButton((opener) => records.show(entry, room, selectedVariant, opener));
-  board.replaceChildren(recordHeading('학원 순위'), body, more);
+  board.replaceChildren(recordHeading('순위'), body, more);
   const data = await listBoards(entry, room);
   if (!current(version)) return;
   if (!data?.boards.length) {
@@ -818,10 +818,14 @@ async function showResults(rows) {
   for (const entry of resultsUnavailable ? [] : response.results) {
     const playerId = scores.find(({ pad }) => pad === Number(entry.pad))?.playerId;
     const row = resultRows.find((item) => item.playerId === playerId);
-    if (row && row.status !== 'saved') row.status = entry.status;
+    if (row && row.status !== 'saved' && row.status !== 'guest-saved') applyRecordStatus(row, entry);
   }
   renderResults();
   broadcast();
+}
+
+function applyRecordStatus(row, { status, attempt, claimUntil, expiresAt, nickname }) {
+  Object.assign(row, { status, attempt, claimUntil, expiresAt, nickname });
 }
 
 function renderResults() {
@@ -831,13 +835,14 @@ function renderResults() {
     const item = element('li', 'panel result-row');
     const detail = element('span', 'muted', row.detail);
     let status;
-    if (row.status === 'saved') status = '저장 완료';
-    else if (row.status === 'pending' && !player.user) status = '폰에서 로그인하면 저장돼요';
+    if (row.status === 'saved') status = 'Torch 기록을 저장했어요';
+    else if (row.status === 'guest-saved') status = '비로그인 기록을 저장했어요';
+    else if (row.status === 'pending' && !player.user) status = '폰에서 기록을 올릴 수 있어요';
     else if (posting && row.score !== null) status = '저장하는 중이에요…';
     if (status) detail.append(element('span', 'result-save', status));
     item.append(
       element('span', 'rank', row.rank ? `${row.rank}위` : '—'),
-      chip(player),
+      chip(player, row.nickname || player.name),
       detail,
       element('strong', 'score', scoreText(row.score, game.score))
     );
@@ -849,7 +854,8 @@ function renderResults() {
   const title = heading('결과를 확인해요', summary);
   title.classList.add('results-intro');
   title.querySelector('h1').prepend(pixelIcon('trophy'));
-  content.replaceChildren(title, list, actions, resultBoard(game, variant(), room, { posting, openRecords: records.show }));
+  content.replaceChildren(title, list, element('p', 'muted guest-record-notice', guestRecordNotice),
+    actions, resultBoard(game, variant(), room, { posting, openRecords: records.show }));
 }
 
 document.addEventListener('keydown', (event) => {

@@ -11,6 +11,12 @@
 .board-list .me { color:var(--qa-mint); background:var(--qa-recessed); }
 .board-rank { color:var(--qa-gold); font-variant-numeric:tabular-nums; }
 .board-name { overflow-wrap:anywhere; }
+.board-player { min-width:0; display:grid; gap:4px; }
+.board-profile { display:flex; flex-wrap:wrap; align-items:center; gap:5px 8px; color:var(--qa-muted); font-size:.8rem; }
+.board-mark { align-self:start; color:var(--qa-mint); border:1px solid currentColor; padding:1px 4px; }
+.board-mark.guest-mark { color:var(--qa-gold); }
+.guest-record-notice { line-height:1.55; margin:0; word-break:keep-all; overflow-wrap:anywhere; }
+.record-dashboard > .guest-record-notice { border-top:2px dashed var(--qa-edge); padding-top:10px; }
 .board-list strong { font-variant-numeric:tabular-nums; }
 .record-picker { display:grid; gap:6px; color:var(--qa-muted); min-width:0; }
 .record-select { width:100%; min-height:42px; max-width:100%; padding:6px 9px; }

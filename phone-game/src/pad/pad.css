@@ -49,6 +49,11 @@
 .pad-score { text-align:center; justify-items:center; }
 .pad-score-value { color:var(--accent); font-size:clamp(31px,12vw,58px); line-height:1.1; }
 .pad-score p { margin:0; }
+.guest-score-form { display:grid; gap:10px; width:100%; text-align:left; }
+.guest-score-name { width:100%; min-height:47px; padding:8px 10px; font:inherit; color:var(--ink); background:var(--qa-recessed); border:1px solid var(--stroke); }
+.guest-score-name::placeholder { color:var(--qa-muted); opacity:1; }
+.guest-score-feedback { color:var(--qa-gold); }
+.guest-score-feedback:empty { display:none; }
 .pad-content[data-scene=results] .actions > * { flex:1; }
 .game-pad { display:flex; flex:1; min-height:0; font-family:system-ui,sans-serif; line-height:1.25; }
 .sim-controls { display:flex; align-items:center; gap:9px; color:var(--soft); }
