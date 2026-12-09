@@ -34,6 +34,7 @@ export function shotPath(hole, start, angle, index, power, face, wind = [0,0]) {
   const points = [{x,y,z}]
   let carry = 0
   let landing = { x, z }
+  let landingIndex = 0
   let result = 'stop'
   const dt = 1/72
   if (!putting) {
@@ -48,6 +49,7 @@ export function shotPath(hole, start, angle, index, power, face, wind = [0,0]) {
       if (y > ground && t < 6) continue
       carry = Math.hypot(x-start.x,z-start.z)
       landing = { x, z }
+      landingIndex = points.length-1
       vx = (vx + Math.cos(heading)*2*curve/t + wind[0]*t*.58) * .19
       vz = (vz - Math.sin(heading)*2*curve/t + wind[1]*t*.58) * .19
       break
@@ -78,5 +80,5 @@ export function shotPath(hole, start, angle, index, power, face, wind = [0,0]) {
     roll += Math.hypot(vx,vz)*dt
     points.push({x,y:height(hole,x,z),z})
   }
-  return { points, carry, roll, landing, result, end: result === 'penalty' ? { ...start } : {x,z} }
+  return { points, carry, roll, landing, landingIndex, result, end: result === 'penalty' ? { ...start } : {x,z} }
 }

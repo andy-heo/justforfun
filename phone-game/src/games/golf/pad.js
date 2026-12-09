@@ -59,6 +59,8 @@ export function createPad(ctx) {
   let flashUntil = 0
   let waiting = false
   let readySent = false
+  let lastPoseAt = -Infinity
+  let lastPose = ''
 
   function send(type,values={}) {
     return ctx.send({type,round:state?.round,...values})
@@ -179,6 +181,15 @@ export function createPad(ctx) {
         render()
       } else if (result) move(result.power,result.face,result.live)
     }
+    if (now-lastPoseAt >= 33) {
+      const motion = !touch && state?.phase === 'aim' ? Math.round((detector?.motion ?? 0)*100)/100 : 0
+      const pose = motion+' '+Number(held)
+      if (pose !== lastPose) {
+        lastPose = pose
+        ctx.setValues([motion,Number(held)])
+      }
+      lastPoseAt = now
+    }
     if (flashUntil && now >= flashUntil) { flashUntil=0; render() }
     frame = requestAnimationFrame(tick)
   }
@@ -187,6 +198,7 @@ export function createPad(ctx) {
     cancelAnimationFrame(frame)
     abort.abort()
     off()
+    ctx.setValues([])
     panel.remove()
   } }
 }
