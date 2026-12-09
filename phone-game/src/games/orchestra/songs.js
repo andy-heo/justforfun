@@ -1,10 +1,12 @@
 // 합주할 캐럴. 모두 저작권이 끝난 전래 캐럴이고, 악보는 이 게임을 위해 직접 적은 편곡이에요.
 // melody: 한 번 연주하는 가락(박 단위), chords: 마디마다 코드, repeat/lift: 반복과 반복마다 올리는 반음 수.
+// highlight: 총보에 적힌 마디 번호(1부터)와 이어서 들려줄 마디 수.
 
 export const SONGS = [
   {
     id: 'jingle-bells',
     title: '징글벨',
+    highlight: { startBar: 9, bars: 5 }, // 종소리 후렴
     bpm: 120,
     beats: 4,
     melody: [
@@ -26,6 +28,7 @@ export const SONGS = [
   {
     id: 'joy-to-the-world',
     title: '기쁘다 구주 오셨네',
+    highlight: { startBar: 15, bars: 5 }, // 마지막에 반복되는 가락
     bpm: 116,
     beats: 4,
     melody: [
@@ -47,6 +50,7 @@ export const SONGS = [
   {
     id: 'deck-the-halls',
     title: '크리스마스 장식을 달아요',
+    highlight: { startBar: 13, bars: 4 }, // 끝의 파라라 후렴
     bpm: 116,
     beats: 4,
     melody: (() => {
@@ -67,6 +71,7 @@ export const SONGS = [
   {
     id: 'we-wish-you',
     title: '우리 모두 메리 크리스마스',
+    highlight: { startBar: 20, bars: 8 }, // 조가 올라간 뒤의 후렴
     bpm: 126,
     beats: 3,
     melody: [
