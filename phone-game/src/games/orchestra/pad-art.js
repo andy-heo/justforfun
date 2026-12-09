@@ -1,6 +1,6 @@
 import { buildNotation, scorePages } from './engraving.js';
 import { drumSet, ellipse, guitar, handbell, pianoKeys } from './instruments.js';
-import { box, gradient, lettering, line, paper, staff, strumMark } from './score-ink.js';
+import { box, gradient, line, paper, staff, strumMark } from './score-ink.js';
 
 const LANES = ['#b1d8ae', '#a3c9ff', '#ffce88', '#ffa7a5'];
 const DRUM = [
@@ -17,12 +17,35 @@ function noteShape(g, x, y, size, fill) {
 }
 
 export function createPadArt(chart, instrument) {
+  const css = getComputedStyle(document.documentElement);
+  const token = (name) => css.getPropertyValue('--qa-' + name).trim();
+  const font = token('font');
+  const edge = token('edge');
+  const recessed = token('recessed');
+  const ink = token('ink');
+  const shadow = token('shadow');
+  const gold = token('gold');
+  const sky = token('sky');
   const notation = buildNotation(chart, instrument);
   const pages = scorePages(notation, 2);
   const notes = chart.parts[instrument];
 
+  function label(g, text, x, y, width, height, size, fill, background = recessed, border = edge) {
+    g.fillStyle = shadow;
+    g.fillRect(x - width / 2 + 2, y - height / 2 + 3, width, height);
+    g.fillStyle = border;
+    g.fillRect(x - width / 2, y - height / 2, width, height);
+    g.fillStyle = background;
+    g.fillRect(x - width / 2 + 2, y - height / 2 + 2, width - 4, height - 4);
+    g.font = '700 ' + size + 'px ' + font;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = fill;
+    g.fillText(text, x, y + 1, width - 8);
+  }
+
   return (g, view) => {
-    const { w, h, hud, t, time, judge, flashes, ripple, holds, pointers, swing, color, mode, bellSwing } = view;
+    const { w, h, hud, t, time, judge, flashes, ripple, holds, pointers, swing, color, bellSwing } = view;
     const beat = clamp(t / chart.spb, 0, chart.bars * chart.beatsPerBar - .001);
     const page = pages.findLast((measures) => measures[0].index * chart.beatsPerBar <= beat);
     const compact = Math.min(1, (h - hud) / 515, w / 360);
@@ -111,14 +134,13 @@ export function createPadArt(chart, instrument) {
       g.restore();
       centers.forEach(({ x, y, ry }, i) => {
         const labelY = y + ry * .78 + 3;
-        box(g, x - 31, labelY - 9, 62, 22, 10, '#241722ee');
-        lettering(g, DRUM[i].name, x, labelY + 2, 13, DRUM[i].color, 'center');
+        label(g, DRUM[i].name, x, labelY + 2, 62, 22, 12, ink);
       });
     } else if (instrument === 'guitar') {
       const wobble = swing ? clamp(1 - (time - swing.at) / .46) : 0;
       const { cy, radius } = guitar(g, w * .5, bodyTop, h - 21, Math.min(w * .95, (h - top) * .67), time, wobble);
-      lettering(g, page.findLast((bar) => beat >= bar.index * chart.beatsPerBar).chord.replace('#', '♯'),
-        w * .115, bodyTop + 42 * compact, 35 * compact, '#ffe1a5', 'center');
+      label(g, page.findLast((bar) => beat >= bar.index * chart.beatsPerBar).chord.replace('#', '♯'),
+        w * .115, bodyTop + 32 * compact, 54 * compact, 38 * compact, 22 * compact, gold);
       const cueX = w * .82;
       line(g, cueX, bodyTop + 9, cueX, cy, '#ead8b061', 1);
       line(g, w / 2 + radius * .36, cy, cueX + 24, cy, wobble ? color : '#f9deb8', 2);
@@ -128,14 +150,12 @@ export function createPadArt(chart, instrument) {
         const cue = visible(note, chart.difficulty.look);
         if (!cue) continue;
         const y = cy - cue.f * (cy - bodyTop);
-        const paint = note.dir === 'D' ? '#ffd78c' : '#b6dfed';
+        const paint = note.dir === 'D' ? gold : sky;
         g.globalAlpha = cue.missed ? .32 : 1;
-        box(g, cueX - 33, y - 15, 66, 30, 14, paint);
-        strumMark(g, note.dir, cueX - 15, y, 9, '#271b26');
-        lettering(g, note.dir === 'D' ? '아래' : '위', cueX + 11, y, 14, '#271b26', 'center');
+        label(g, note.dir === 'D' ? '아래' : '위', cueX, y, 66, 30, 13, shadow, paint, ink);
+        strumMark(g, note.dir, cueX - 23, y, 7, shadow);
       }
       g.restore();
-      lettering(g, '화면을 위아래로 쓸어요', w * .5, h - 11, 14, '#f6e4c8', 'center');
     } else {
       const cx = w / 2;
       const size = Math.min(w * .65, (h - top) * .63);
@@ -161,8 +181,6 @@ export function createPadArt(chart, instrument) {
         g.beginPath(); g.ellipse(cx, cueY, r, r * (.27 + .13 * f), 0, 0, Math.PI * 2); g.stroke();
       }
       g.restore();
-      lettering(g, mode === 'shake' ? '박자에 맞춰 흔들어요' : '고리가 종에 닿을 때 눌러요',
-        cx, h - 22, 15, '#ffdfac', 'center');
     }
   };
 }

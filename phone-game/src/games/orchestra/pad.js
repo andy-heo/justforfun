@@ -5,12 +5,10 @@ import { buildChart } from './chart.js';
 import { ClockEstimator, estimateLatency } from './clock.js';
 import { PartJudge, Score, windowsFor } from './judge.js';
 import { difficultyById } from './songs.js';
-import { drawIcon } from './stage.js';
 import { createPadArt } from './pad-art.js';
+import { createPadHud } from './pad-ui.js';
 import { StrumDetector } from './strum.js';
-import './orchestra.css';
 
-const FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif";
 const GUIDE = {
   piano: ['떨어지는 음표가 선에 닿을 때', '그 줄을 톡 눌러요', '긴 음표는 끝까지 꾹 눌러요'],
   drum: ['고리가 악기에 닿을 때 눌러요', '하이햇, 스네어, 킥, 탐을 연주해요'],
@@ -20,11 +18,6 @@ const GUIDE = {
 const NAMES = { piano: '피아노', drum: '드럼', guitar: '기타', bell: '종' };
 const now = () => performance.now() / 1000;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
-const rgba = (hex, alpha) => {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${alpha})`;
-};
-
 // 이벤트가 만들어진 시각(초). 어떤 브라우저는 에포크 시각을 줘서 걸러내요.
 function eventTime(event) {
   const stamp = event?.timeStamp;
@@ -42,6 +35,7 @@ export function createPad(ctx) {
   canvas.className = 'orch-canvas';
   wrap.append(canvas);
   ctx.root.append(wrap);
+  const drawHud = createPadHud(wrap, inst, color, NAMES[inst], GUIDE[inst]);
   const g = canvas.getContext('2d');
   let W = 0;
   let H = 0;
@@ -352,14 +346,6 @@ export function createPad(ctx) {
   const hudHeight = () => 62;
   let frame = 0;
 
-  function text(value, x, y, size, fill, weight = 800, align = 'center') {
-    g.font = `${weight} ${size}px ${FONT}`;
-    g.textAlign = align;
-    g.textBaseline = 'middle';
-    g.fillStyle = fill;
-    g.fillText(value, x, y);
-  }
-
   function background() {
     const sky = g.createRadialGradient(W * .43, H * .4, 0, W * .43, H * .4, H * .69);
     sky.addColorStop(0, '#583643');
@@ -369,110 +355,31 @@ export function createPad(ctx) {
     g.fillRect(0, 0, W, H);
   }
 
-  function hud() {
-    g.fillStyle = 'rgba(255,255,255,.06)';
-    g.fillRect(0, 0, W, hudHeight());
-    // 합주 게이지
-    g.fillStyle = 'rgba(255,255,255,.1)';
-    g.fillRect(0, hudHeight() - 4, W, 4);
-    g.fillStyle = meter > .75 ? '#7cf5c4' : meter > .45 ? '#ffd166' : '#ff8a6b';
-    g.fillRect(0, hudHeight() - 4, W * clamp(meter), 4);
-    text(score.total(difficulty).toLocaleString('ko-KR'), 14, 22, 24, '#f7f9ff', 800, 'left');
-    text(`정확도 ${Math.round(score.accuracy * 100)}%`, 14, 46, 14, '#aab6d6', 600, 'left');
-    const combo = score.combo;
-    if (combo >= 2) {
-      text(`${combo}`, W / 2, 24, 28, combo >= 10 ? '#ffe08a' : '#f7f9ff', 900);
-      text('콤보', W / 2, 47, 13, '#aab6d6', 600);
-    }
-    text(grade, W - 40, 26, 30, color, 900);
-    text('합주', W - 40, 49, 12, '#aab6d6', 600);
-    if (sub) text('폰이 멈춰서 컴퓨터가 대신 쳐요', W / 2, hudHeight() + 22, 14, '#ffb454', 700);
-    if (pop && now() - pop.at < .6) {
-      const k = (now() - pop.at) / .6;
-      g.globalAlpha = 1 - k * k;
-      const label = pop.grade === 'perfect' ? '완벽!' : pop.grade === 'good' ? '좋아요' : '아쉬워요';
-      text(label, W / 2, H * .38 - k * 26, 34 - k * 6, pop.grade === 'perfect' ? '#ffe08a' : pop.grade === 'good' ? '#7cf5c4' : '#ff7b7b', 900);
-      g.globalAlpha = 1;
-    }
-  }
-
-  function drawGuide() {
-    text(NAMES[inst], W / 2, H * .22, 34, color, 900);
-    drawIcon(g, inst, W / 2, H * .38, Math.min(W * .45, 170), color);
-    (GUIDE[inst] ?? []).forEach((line, i) => text(line, W / 2, H * .56 + i * 30, 19, i ? '#aab6d6' : '#f7f9ff', i ? 600 : 800));
-  }
-
-  function drawTune() {
-    const t = now() + estimate();
-    const p = tune ? (t - tune.start) / tune.interval : -1;
-    const active = tune && !tune.done && p >= 0 && p < tune.count;
-    const pulse = active ? (1 - (p % 1)) ** 2 : .15;
-    text('박자 맞추기', W / 2, H * .15, 30, '#f7f9ff', 900);
-    const lines = inst === 'bell'
-      ? ['딱딱 소리에 맞춰 폰을 흔들어요', '흔들기가 안 되면 종을 눌러요']
-      : inst === 'guitar' ? ['딱딱 소리에 맞춰 화면을 쓸어요'] : ['딱딱 소리에 맞춰 화면을 눌러요'];
-    lines.forEach((line, i) => text(line, W / 2, H * .22 + i * 24, 16, i ? '#aab6d6' : '#dfe6fb', 700));
-    const cx = W / 2;
-    const cy = H * .52;
-    const r = Math.min(W, H) * .2;
-    g.strokeStyle = rgba(color, .25 + .65 * pulse);
-    g.lineWidth = 8;
-    g.beginPath(); g.arc(cx, cy, r + 38 * (1 - pulse), 0, 7); g.stroke();
-    g.fillStyle = rgba(color, .2 + .3 * pulse);
-    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
-    drawIcon(g, inst, cx, cy, r * 1.1, color);
-    const count = tune ? (inst === 'bell' ? tune.shakes.length + tune.pressed.length : tune.taps.length) : 0;
-    text(tuneText || (tune ? `${count}번 쳤어요` : '컴퓨터를 기다려요'), cx, H * .8, 22, tuneText.startsWith('맞췄') ? '#7cf5c4' : '#f7f9ff', 800);
-  }
-
-  function drawFinal() {
-    text('합주 끝!', W / 2, H * .2, 32, '#ffe08a', 900);
-    text(final?.ensemble ?? grade, W / 2, H * .4, Math.min(160, W * .4), '#f7f9ff', 900);
-    text('합주 등급', W / 2, H * .55, 17, '#aab6d6', 700);
-    text(Math.round(final?.score ?? score.total(difficulty)).toLocaleString('ko-KR'), W / 2, H * .66, 44, color, 900);
-    text(`정확도 ${Math.round((final?.accuracy ?? score.accuracy) * 100)}% · 최대 콤보 ${final?.maxCombo ?? score.maxCombo}`, W / 2, H * .75, 17, '#dfe6fb', 700);
-  }
-
-  function drawCount(t) {
-    const x = -t / chart.spb;
-    if (x > chart.beatsPerBar + .3) return;
-    const n = Math.ceil(x);
-    const k = n - x;
-    g.globalAlpha = clamp(1 - k * .9);
-    text(String(n), W / 2, H * .42, 150 - k * 40, '#ffe08a', 900);
-    g.globalAlpha = 1;
-  }
-
   function draw() {
     frame = requestAnimationFrame(draw);
     if (!W) return;
     flashes = flashes.filter((item) => now() - item.at < 1);
     background();
-    if (phase === 'wait') {
-      drawGuide();
-      text('컴퓨터와 연결하는 중이에요…', W / 2, H * .85, 16, '#aab6d6', 600);
-      return;
-    }
-    if (phase === 'gather') {
-      drawGuide();
-      text(clock.ready ? '친구들이 모이면 시작해요' : '컴퓨터 시계를 맞추는 중이에요…', W / 2, H * .85, 16, clock.ready ? '#7cf5c4' : '#aab6d6', 700);
-      return;
-    }
-    if (phase === 'tune') { drawTune(); return; }
-    if (phase === 'final') { drawFinal(); return; }
-    if (T0 === null || !judge) return;
-    const tv = visTime() - T0 - latency;
+    const time = now();
+    const playing = phase === 'play' && T0 !== null && judge;
+    const tv = playing ? visTime() - T0 - latency : 0;
+    const countBeat = playing ? -(tv + latency) / chart.spb : 0;
+    const n = tv < 0 && countBeat <= chart.beatsPerBar + .3 ? Math.max(1, Math.ceil(countBeat)) : null;
+    drawHud({
+      phase, score, difficulty, grade, meter, n, step: n === null ? 0 : n - countBeat,
+      result: pop && time - pop.at < .6 ? pop.grade : null,
+      substitute: sub, mode, clockReady: clock.ready, tune, tuningText: tuneText, hostTime: hostTime(time), final
+    });
+    if (!playing) return;
     g.save();
     g.beginPath();
     g.rect(0, hudHeight(), W, H - hudHeight());
     g.clip();
     drawInstrument(g, {
-      w: W, h: H, hud: hudHeight(), t: tv, time: now(), judge, flashes, ripple,
-      holds, pointers, swing, color, mode, bellSwing
+      w: W, h: H, hud: hudHeight(), t: tv, time, judge, flashes, ripple,
+      holds, pointers, swing, color, bellSwing
     });
     g.restore();
-    hud();
-    if (tv < 0) drawCount(tv + latency);
   }
   frame = requestAnimationFrame(draw);
 

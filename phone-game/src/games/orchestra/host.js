@@ -11,6 +11,7 @@ import { planBot } from './bot.js';
 import { PartJudge, Score, ensembleGrade, meterStep, windowsFor } from './judge.js';
 import { difficultyById, songById } from './songs.js';
 import { createStage } from './stage.js';
+import { createHostHud } from './host-ui.js';
 import { createSynth } from './synth.js';
 
 const SLOT_COLORS = ['#f2c14e', '#35c9a5', '#f0624d', '#5b8def'];
@@ -36,9 +37,6 @@ export function createGame(ctx) {
   ctx.stage.style.position = 'relative';
   ctx.stage.append(canvas);
   const stage = createStage(canvas, chart);
-  const resize = () => stage.resize(ctx.stage.clientWidth || innerWidth, ctx.stage.clientHeight || innerHeight);
-  addEventListener('resize', resize);
-  resize();
 
   // ── 악기와 연주자 ─────────────────────────────────────────
   const parts = INSTRUMENTS.map((inst) => {
@@ -69,6 +67,15 @@ export function createGame(ctx) {
       byPlayer.set(player.id, part);
     }
   }
+  const hud = createHostHud(ctx.stage, parts, song, difficulty);
+  const resize = () => {
+    const width = ctx.stage.clientWidth || innerWidth;
+    const height = ctx.stage.clientHeight || innerHeight;
+    stage.resize(width, height);
+    hud.resize(width, height);
+  };
+  addEventListener('resize', resize);
+  resize();
   const humans = () => parts.filter((part) => part.owner && !part.bot);
 
   // ── 소리 ─────────────────────────────────────────────────
@@ -403,11 +410,11 @@ export function createGame(ctx) {
     const now = hostNow();
     const t = phase === 'play' || phase === 'finale' ? now - T0 : -chart.countIn;
     const grade = ensemble();
-    let mode = phase;
+    const mode = phase;
     const beat = ((t / chart.spb) % 1 + 1) % 1;
     const view = {
-      now, t, mode, look: difficulty.look, difficulty, difficultyName: difficulty.name,
-      title: song.title, meter, grade: grade.letter, ensemble: grade.value,
+      now, t, mode, difficulty,
+      meter, grade: grade.letter, ensemble: grade.value,
       progress: phase === 'play' || phase === 'finale' ? t / chart.duration : 0,
       remaining: minutes(Math.max(0, chart.duration - Math.max(0, t))),
       pulse: phase === 'play' && t > 0 ? (1 - beat) ** 2 : .25,
@@ -429,6 +436,7 @@ export function createGame(ctx) {
       };
     }
     stage.draw(view);
+    hud.draw(view);
   }
   frame = requestAnimationFrame(draw);
 
@@ -442,6 +450,7 @@ export function createGame(ctx) {
       stopEvents();
       stopEnd();
       synth?.close();
+      hud.dispose();
       canvas.remove();
     }
   };
