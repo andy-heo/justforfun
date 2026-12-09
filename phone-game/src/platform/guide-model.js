@@ -1,7 +1,8 @@
 import {
-  BoxGeometry, CatmullRomCurve3, CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshStandardMaterial,
-  Shape, ShapeGeometry, SphereGeometry, TubeGeometry, Vector3
+  BoxGeometry, CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshStandardMaterial,
+  PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, Vector3
 } from 'three';
+import { rigHand } from './guide-hands.js';
 
 const finish = (color, roughness = .45, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness });
 const glass = finish(0x141f35, .13, .35);
@@ -10,9 +11,6 @@ const dark = finish(0x111822, .32, .35);
 const back = finish(0x283347, .32, .35);
 const stainless = finish(0x434d5b, .25, .62);
 const lens = finish(0x21395b, .15, .5);
-const skin = finish(0xa8664c, .66);
-const accentSkin = finish(0xb47355, .7);
-const nail = finish(0xd89f88, .42);
 const flash = finish(0xf2dfb5);
 const sphere = new SphereGeometry(1, 14, 10);
 const box = new BoxGeometry(1, 1, 1);
@@ -79,97 +77,106 @@ export function phone(color) {
   return root;
 }
 
-function digit(group, coordinates, radius) {
-  const curve = new CatmullRomCurve3(coordinates.map((point) => new Vector3(...point)));
-  const tube = new TubeGeometry(curve, 9, radius, 7, false);
-  place(group, tube, skin, [0, 0, 0]);
-  place(group, sphere, accentSkin, coordinates.at(-1), [radius, radius * .88, radius * .96]);
+const fingerNames = ['index', 'middle', 'ring', 'pinky'];
+// 중심과 방향은 폰 좌표계에서 맞춰요. 손가락 각도는 도 단위예요.
+const gripPoses = {
+  wheelLeft: {
+    side: 'left', center: [-.021, .87, -.345], forward: [.4619, -.8065, -.3691], normal: [-.2361, -.1189, .9644],
+    flex: [23.79, 36.35, 4], thumb: [-45.05, 11.02, 0, 0], thumbContact: [.184, .649]
+  },
+  wheelRight: {
+    side: 'right', center: [-.089, -.896, -.345], forward: [.4292, .6609, -.6157], normal: [-.1432, .0804, .9864],
+    flex: [18.86, 72, 46.68], thumb: [43.98, 20.04, 0, 0], thumbContact: [.227, -.608]
+  },
+  upright: {
+    side: 'right', center: [.55, -.534, -.268], forward: [-.765, .424, -.4848], normal: [-.1282, -.2903, .9483],
+    flex: [1.68, 65, 44.56], thumb: [50.13, 6.93, 0, 0], thumbContact: [.255, -.377]
+  },
+  gun: {
+    side: 'right', center: [.324, -.742, -.278], forward: [.0632, .8792, -.4723], normal: [-.3624, -.0105, .932],
+    flex: [22.97, 29.08, 56.24], thumb: [72.24, 11.32, 0, 3.28], thumbContact: [.1105, -.498]
+  },
+  flat: {
+    side: 'right', center: [-.18, -.197, -.34], forward: [-.8658, .4999, -.022], normal: [.229, .3919, .8911],
+    flex: [5.84, 6.84, 4.08], thumb: [10.21, -.18, 11.72, 5.84]
+  }
+};
+const glassHeight = .048;
+const contactGeometry = new PlaneGeometry(.19, .23);
+const contactShade = new ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: 'varying vec2 p; void main(){p=uv-.5;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: 'varying vec2 p; void main(){float s=exp(-16.*dot(p,p))*(1.-smoothstep(.28,.5,length(p)));gl_FragColor=vec4(.025,.015,.012,.43*s);}'
+});
+
+function attachContactShadow(target, x, y) {
+  const shadow = new Mesh(contactGeometry, contactShade);
+  shadow.position.set(x, y, glassHeight + .002);
+  target.add(shadow);
+  return shadow;
 }
 
-function grip(root, x, y, rotation, mirror, movableThumb) {
-  const group = new Group();
-  group.position.set(x, y, .005);
-  group.rotation.z = rotation;
-  group.scale.y = mirror ? -1 : 1;
-  root.add(group);
-  place(group, sphere, skin, [.128, -.035, -.096], [.149, .172, .068]).rotation.z = -.20;
-  place(group, sphere, skin, [.251, -.17, -.101], [.141, .098, .066]).rotation.z = -.56;
-  place(group, sphere, skin, [.364, -.233, -.118], [.155, .086, .061]).rotation.z = -.51;
-  for (const [index, length] of [.14, .17, .149, .103].entries()) {
-    const y = .117 - index * .062;
-    digit(group, [[.131, y, -.102], [.033, y + .028, -.117], [-length, y + .012, -.103],
-      [-length - .041, y - .008, -.061]], .029 - index * .002);
-  }
-  if (!movableThumb) {
-    digit(group, [[.153, .048, -.07], [.091, .097, .027], [-.032, .121, .09], [-.134, .097, .077]], .039);
-    place(group, sphere, nail, [-.117, .105, .109], [.033, .021, .004]).rotation.z = -.19;
-  }
-  return group;
+function addGrip(target, models, { side, center, forward, normal, flex, thumb, thumbContact }) {
+  const hand = rigHand(models[side]);
+  hand.orient(center, forward, normal);
+  const [base, middle, end] = flex;
+  fingerNames.forEach((name, i) => hand.curl(name, [base + 2 * i, middle + 2 * i, end + i]));
+  hand.thumb(...thumb);
+  target.add(hand.root);
+  if (thumbContact) attachContactShadow(target, ...thumbContact);
+  return hand;
 }
 
-const up = new Vector3(0, 1, 0);
-function thumbRig(root) {
-  const joints = Array.from({ length: 3 }, () => place(root, sphere, skin, [0, 0, 0], [.038, .038, .038]));
-  const segments = Array.from({ length: 2 }, () => place(root, cylinder, skin, [0, 0, 0]));
-  const tipNail = place(root, sphere, nail, [0, 0, 0], [.018, .027, .007]);
-  const delta = new Vector3();
-  return (base, bend, tip) => {
-    [base, bend, tip].forEach((point, i) => joints[i].position.copy(point));
-    for (const [i, [a, b]] of [[base, bend], [bend, tip]].entries()) {
-      const segment = segments[i];
-      const length = delta.subVectors(b, a).length();
-      segment.position.addVectors(a, b).multiplyScalar(.5);
-      segment.scale.set(.038 - i * .004, length, .035 - i * .004);
-      segment.quaternion.setFromUnitVectors(up, delta.normalize());
-    }
-    tipNail.position.copy(tip);
-    tipNail.position.z += .029;
-    tipNail.rotation.z = Math.atan2(bend.y - tip.y, bend.x - tip.x) - Math.PI / 2;
+function addTouchHand(target, template, pose) {
+  const hand = rigHand(template);
+  const wheel = pose === 'wheel';
+  const forward = wheel ? [.5924, .6359, -.4947] : [.6359, .5924, -.4947];
+  const palm = wheel ? [.0927, -.0805, -.9924] : [-.0805, .0927, -.9924];
+  hand.orient([0, 0, 0], forward, palm);
+  hand.curl('middle', [43, 73, 39]);
+  hand.curl('ring', [50, 76, 42]);
+  hand.curl('pinky', [56, 79, 46]);
+  hand.thumb(wheel ? 40 : -40, 19, 39.9, 38.1);
+  const pointIndex = (contact) => hand.curl('index', [8.25, 2 + 6 * contact, 1 + contact]);
+  pointIndex(0);
+  const raised = hand.contactPoint();
+  pointIndex(1);
+  const pressed = hand.contactPoint();
+  const pad = new Vector3();
+  target.add(hand.root);
+
+  const shadow = attachContactShadow(target, 0, 0);
+  return (touch) => {
+    const x = wheel ? .075 - touch.dy * .005 : touch.dx * .005 - (pose === 'gun' ? .075 : 0);
+    const y = wheel ? -.42 - touch.dx * .0045 : touch.dy * -.009 + (pose === 'gun' ? -.045 : -.105);
+    const lift = (1 - touch.contact) * .16;
+    pointIndex(touch.contact);
+    pad.lerpVectors(raised, pressed, touch.contact);
+    hand.root.position.set(x - pad.x, y - pad.y, glassHeight + .001 + lift - pad.z);
+    shadow.position.set(x, y, glassHeight + .002);
+    shadow.scale.setScalar(1 + lift * 4);
+    shadow.visible = lift < .08;
   };
 }
 
-export function demonstration(color, pose, step) {
+export function demonstration(color, pose, step, models) {
   const root = phone(color);
   const hands = new Group();
   root.add(hands);
   const gesture = step === 'tap' || step === 'swipe';
-  let thumbBase = [.468, -.24, -.045];
-  let touchHand;
-  if (pose === 'upright') grip(hands, .365, -.38, 0, false, gesture);
+  let moveTouch;
   if (pose === 'wheel') {
-    grip(hands, 0, .755, Math.PI / 2, true, gesture);
-    grip(hands, 0, -.755, -Math.PI / 2, false, false);
-    thumbBase = [-.16, .848, -.038];
+    addGrip(hands, models, gripPoses.wheelLeft);
+    if (gesture) moveTouch = addTouchHand(hands, models.right, pose);
+    else addGrip(hands, models, gripPoses.wheelRight);
+  } else {
+    addGrip(hands, models, gripPoses[pose]);
+    if (gesture) moveTouch = addTouchHand(hands, models.left, pose);
   }
-  if (pose === 'gun') {
-    grip(hands, 0, -.738, -Math.PI / 2, false, gesture);
-    thumbBase = [.14, -.784, -.04];
-  }
-  if (pose === 'flat' && gesture) touchHand = grip(hands, 0, 0, .58, false, true);
-  const base = new Vector3(...thumbBase);
-  const bend = new Vector3();
-  const tip = new Vector3();
-  const poseThumb = gesture ? thumbRig(hands) : null;
   root.moveHands = (touch, mirrored) => {
     hands.rotation.z = mirrored ? Math.PI : 0;
-    if (!poseThumb || !touch) return;
-    const dx = touch.dx * .006, dy = -touch.dy * .009;
-    const x = pose === 'wheel' ? dy : dx;
-    const y = pose === 'wheel' ? -dx + .23 : dy - .12;
-    tip.set(x, y, .082 + (1 - touch.contact) * .15);
-    if (touchHand) {
-      touchHand.position.set(x + .17, y - .27, tip.z + .105);
-      base.set(x + .295, y - .23, tip.z + .03);
-    }
-    bend.lerpVectors(base, tip, .5);
-    bend.z += .064;
-    poseThumb(base, bend, tip);
+    if (touch) moveTouch?.(touch);
   };
-  root.dispose = () => {
-    root.disposeMaterial();
-    root.traverse((part) => {
-      if (part.geometry instanceof TubeGeometry) part.geometry.dispose();
-    });
-  };
+  root.dispose = root.disposeMaterial;
   return root;
 }

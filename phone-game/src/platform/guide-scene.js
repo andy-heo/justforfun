@@ -5,6 +5,7 @@ import {
 import { matchesPose } from './calibration.js';
 import { calibrationDemo, deviceRight, mirrorWheel, poses, RAD } from './guide-motion.js';
 import { demonstration, phone } from './guide-model.js';
+import { loadHands } from './guide-hands.js';
 import { holdSide } from '../shared/steering.js';
 
 const neutral = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
@@ -52,7 +53,6 @@ const shadowMaterial = new ShaderMaterial({
 const screenMaterial = new MeshStandardMaterial({ color: 0x485874, roughness: .45 });
 const monitorFrame = new MeshStandardMaterial({ color: 0x232d40, roughness: .59 });
 const aimMaterial = new MeshBasicMaterial({ color: 0xaae9ff });
-const tabletop = new MeshStandardMaterial({ color: 0x34425a, roughness: .91 });
 
 function monitor() {
   const group = new Group();
@@ -77,16 +77,9 @@ function panel(pose, model, wide) {
   const horizontal = pose === 'gun' || pose === 'flat';
   const shadow = new Mesh(shadowPlane, shadowMaterial);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = horizontal ? -.16 : -1.005;
+  shadow.position.y = horizontal ? -.55 : -1.005;
   shadow.scale.set(wide ? 3.1 : 2.35, horizontal ? 2.85 : 1.68, 1);
   scene.add(model, shadow, new HemisphereLight(0xf3f9ff, 0x455172, 2.15));
-  if (pose === 'flat' && wide) {
-    const desk = new Mesh(box, tabletop);
-    desk.position.set(0, -.142, .02);
-    desk.scale.set(2.35, .075, 1.9);
-    shadow.position.y = -.103;
-    scene.add(desk);
-  }
   const light = new DirectionalLight(0xffe5c9, 2.6);
   light.position.set(-2, 4, 4);
   const rim = new DirectionalLight(0xa7c9ff, 1.4);
@@ -98,12 +91,13 @@ function panel(pose, model, wide) {
     camera.lookAt(0, .02, wide && pose === 'gun' ? -.25 : 0);
   } else {
     camera.position.set(.32, pose === 'wheel' ? 1.04 : 1.22, 4.4);
+    if (wide && pose === 'wheel') camera.position.multiplyScalar(1.19);
     camera.lookAt(0, -.085, 0);
   }
   return { scene, camera, shadow };
 }
 
-export function attachGuide(node, pose, step, read, color) {
+export async function attachGuide(node, pose, step, read, color) {
   if (!node.isConnected) return;
   const canvas = node.querySelector('canvas');
   let renderer;
@@ -112,10 +106,20 @@ export function attachGuide(node, pose, step, read, color) {
   } catch {
     return;
   }
+  let models;
+  try {
+    models = await loadHands();
+  } finally {
+    if (!models || !node.isConnected) {
+      renderer.dispose();
+      renderer.forceContextLoss();
+    }
+  }
+  if (!node.isConnected) return;
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
   renderer.setClearColor(0, 0);
   renderer.setScissorTest(true);
-  const target = demonstration(0x526b99, pose, step.kind);
+  const target = demonstration(0x526b99, pose, step.kind, models);
   const twin = phone(color ?? 0x72ddc4);
   const left = panel(pose, target, true);
   const right = panel(pose, twin, false);
