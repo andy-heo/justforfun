@@ -1,11 +1,10 @@
 import * as T from 'three'
 import { center, fairwayBorder, height, lie, slope } from './course.js'
-import grassColor from './assets/grass-color.webp?url'
 import grassNormal from './assets/grass-normal.webp?url'
 import grassRoughness from './assets/grass-rough.webp?url'
-import sandColor from './assets/sand-color.webp?url'
 import sandNormal from './assets/sand-normal.webp?url'
 import sandRoughness from './assets/sand-rough.webp?url'
+import { panoramaShader } from './art.js'
 
 export const material = (color,extra) => new T.MeshStandardMaterial({ color, roughness:.85,...extra })
 export const sandLift=.084
@@ -17,7 +16,7 @@ export const spread=(id,seed)=>{
   return n-Math.floor(n)
 }
 
-export function makeSurfaceMaps() {
+export function makeSurfaceMaps(art) {
   const loader=new T.TextureLoader()
   function texture(url,isColor) {
     const map=loader.load(url)
@@ -27,33 +26,10 @@ export function makeSurfaceMaps() {
     return map
   }
   return {
-    turf:{map:texture(grassColor,true),normalMap:texture(grassNormal),roughnessMap:texture(grassRoughness),normalScale:new T.Vector2(.32,.32)},
-    sand:{map:texture(sandColor,true),normalMap:texture(sandNormal),roughnessMap:texture(sandRoughness),normalScale:new T.Vector2(.55,.55)}
+    turf:{map:art.get('turf',{repeat:true}),normalMap:texture(grassNormal),roughnessMap:texture(grassRoughness),normalScale:new T.Vector2(.22,.22)},
+    sand:{map:art.get('sand',{repeat:true}),normalMap:texture(sandNormal),roughnessMap:texture(sandRoughness),normalScale:new T.Vector2(.42,.42)}
   }
 }
-
-export const skyLighting = `
-float cloudHash(vec2 p) {
-  vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
-  q+=dot(q,q.yzx+33.33);
-  return fract((q.x+q.y)*q.z);
-}
-float cloudNoise(vec2 p) {
-  vec2 i=floor(p), f=fract(p);
-  f=f*f*(3.0-2.0*f);
-  vec4 n=vec4(cloudHash(i),cloudHash(i+vec2(1,0)),cloudHash(i+vec2(0,1)),cloudHash(i+vec2(1)));
-  return mix(mix(n.x,n.y,f.x),mix(n.z,n.w,f.x),f.y);
-}
-vec3 skyColor(vec3 dir) {
-  float rise=smoothstep(-0.03,0.62,dir.y);
-  vec3 color=mix(vec3(0.62,0.77,0.77),vec3(0.12,0.39,0.66),rise);
-  float sun=max(0.0,dot(dir,normalize(vec3(-0.68,0.39,0.55))));
-  vec2 q=dir.xz*2.8/(max(0.0,dir.y)+0.33)+vec2(4.3,1.8);
-  float mist=cloudNoise(q)*0.61+cloudNoise(q*2.25)*0.27+cloudNoise(q*5.0)*0.12;
-  float clouds=smoothstep(0.49,0.69,mist)*smoothstep(0.008,0.10,dir.y);
-  vec3 pale=mix(vec3(.74,.82,.86),vec3(1.0,.96,.86),sun);
-  return mix(color,pale,clouds*.92)+vec3(.33,.22,.12)*(pow(sun,22.0)+pow(sun,260.0)*1.6);
-}`
 
 const oval=(x,z,sx,sz)=>Math.hypot(x/sx,z/sz)
 export function markerHeight(hole,x,z) {
@@ -66,13 +42,14 @@ export function markerHeight(hole,x,z) {
   }
   return ground
 }
-export function makeTerrain(hole,maps) {
+export function makeTerrain(hole,maps,art) {
   const depth=hole.distance+150
   const geometry=new T.PlaneGeometry(275,depth,177,Math.ceil(depth/1.6))
   geometry.rotateX(-Math.PI/2)
   geometry.translate(0,0,hole.distance/2)
   const pos=geometry.attributes.position, uv=geometry.attributes.uv
   const colors=new Float32Array(pos.count*3)
+  const surfaces=new Float32Array(pos.count*2)
   const shade=new T.Color(), teeShade=new T.Color()
   for (let i=0;i<pos.count;i++) {
     const x=pos.getX(i), z=pos.getZ(i)
@@ -82,6 +59,7 @@ export function makeTerrain(hole,maps) {
     shade.copy(palette.rough).lerp(palette.fairway,edge)
     shade.multiplyScalar(1+(stripes-1)*edge)
     const green=oval(x-hole.cupX,z-hole.distance,13,17)
+    surfaces.set([edge,1-T.MathUtils.smoothstep(green,.86,1.09)],i*2)
     if (green<1.22) {
       shade.lerp(palette.collar,(1-T.MathUtils.smoothstep(green,1.04,1.23))*.92)
       shade.lerp(palette.green,1-T.MathUtils.smoothstep(green,.88,1.04))
@@ -97,10 +75,22 @@ export function makeTerrain(hole,maps) {
     uv.setXY(i,x*.51,z*.51)
   }
   geometry.setAttribute('color',new T.BufferAttribute(colors,3))
+  geometry.setAttribute('courseGround',new T.BufferAttribute(surfaces,2))
   geometry.computeVertexNormals()
   const grass=material('#ffffff',{vertexColors:true,...maps.turf,roughness:1,envMapIntensity:.18})
   grass.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+    shader.uniforms.roughAlbedo={value:art.get('rough',{repeat:true})}
+    shader.uniforms.greenAlbedo={value:art.get('green',{repeat:true})}
+    shader.vertexShader='attribute vec2 courseGround; varying vec2 vCourseGround;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvCourseGround=courseGround;')
+    shader.fragmentShader='uniform sampler2D roughAlbedo; uniform sampler2D greenAlbedo; varying vec2 vCourseGround;\n'
+      +shader.fragmentShader.replace('#include <map_fragment>',`
+        vec3 roughInk=texture2D(roughAlbedo,vMapUv*.83).rgb;
+        vec3 turfInk=texture2D(map,vMapUv).rgb;
+        vec3 greenInk=texture2D(greenAlbedo,vMapUv*1.8).rgb;
+        vec3 ink=mix(mix(roughInk,turfInk,vCourseGround.x),greenInk,vCourseGround.y);
+        diffuseColor.rgb*=clamp(.48+ink*1.85,.49,1.24);
+      `).replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 1.0, roughnessFactor);')
   }
   const terrain=new T.Mesh(geometry,grass)
@@ -138,26 +128,28 @@ function bunker(hole,shape,mat) {
   return mesh
 }
 
-function waterSurface(hole,[x,z,rx,rz]) {
+function waterSurface(hole,[x,z,rx,rz],art) {
   const mat=new T.ShaderMaterial({
-    uniforms:{ clock:{value:0} },
+    uniforms:{ clock:{value:0}, panorama:{value:art.get('panorama')}, ripples:{value:art.get('water',{repeat:true})} },
     vertexShader:`varying vec3 world; varying vec2 coord;
     void main() { world=(modelMatrix*vec4(position,1.0)).xyz;coord=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0); }`,
     fragmentShader:`
     uniform float clock;
+    uniform sampler2D ripples;
     varying vec3 world; varying vec2 coord;
-    ${skyLighting}
+    ${panoramaShader}
     void main() {
       vec3 eye=normalize(cameraPosition-world);
       float f=sin(world.x*1.12+world.z*0.61+clock*.91);
       float g=cos(world.x*.62-world.z*1.34-clock*.76);
-      vec3 n=normalize(vec3(f*.023,1.0,g*.031));
+      vec3 waterInk=texture2D(ripples,world.xz*.105+vec2(clock*.004,-clock*.009)).rgb;
+      vec3 n=normalize(vec3(f*.023+(waterInk.g-.22)*.11,1.0,g*.031));
       vec3 reflected=reflect(-eye,n);
       float gloss=pow(1.0-clamp(dot(n,eye),0.0,1.0),3.1);
       float shallows=smoothstep(.28,.48,distance(coord,vec2(.5)));
       vec3 ink=mix(vec3(.027,.23,.21),vec3(.08,.34,.26),shallows);
-      vec3 color=mix(ink,skyColor(reflected),.24+gloss*.63);
+      vec3 color=mix(ink+waterInk*.10,skyColor(reflected),.18+gloss*.63);
       color+=max(0.0,f*g)*vec3(.018,.043,.039);
       gl_FragColor=vec4(color,1.0);
       #include <colorspace_fragment>
@@ -171,7 +163,7 @@ function waterSurface(hole,[x,z,rx,rz]) {
 }
 
 function sculptPine() {
-  const positions=[], colors=[], indices=[]
+  const positions=[], colors=[], indices=[], uv=[]
   const bands=[[.15,.57],[.19,1],[.25,.87],[.38,.66],[.34,.78],[.42,.73],[.54,.48],[.51,.65],[.59,.55],[.72,.32],[.68,.42],[.82,.26],[.99,.01]]
   const count=15
   bands.forEach(([h,r],j)=>{
@@ -179,6 +171,7 @@ function sculptPine() {
       const angle=i/count*Math.PI*2+(j%3)*.095
       const radial=r*(.71+spread(i,j+17)*.38+(i%2)*.11)
       positions.push(Math.cos(angle)*radial,h+(spread(i,j+21)-.5)*r*.08,Math.sin(angle)*radial)
+      uv.push(i/(count-1)*3,h*3)
       const c=.73+spread(i,j+24)*.2+(j/13)*.25
       colors.push(c,c,c)
       if (j) {
@@ -190,6 +183,7 @@ function sculptPine() {
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
   geo.setIndex(indices)
   geo.computeVertexNormals()
   return geo
@@ -210,7 +204,7 @@ function crown() {
   return geometry
 }
 
-function dressTrees(hole,group) {
+function dressTrees(hole,group,art) {
   const trees=[]
   for (let i=0;i<360;i++) {
     const x=(spread(i,hole.index+14)*2-1)*123
@@ -223,9 +217,9 @@ function dressTrees(hole,group) {
     if (lie(hole,x,z)==='rough') trees.push([x,z,h])
   }
   const pines=trees.filter((_,i)=>i%5!==1), leafy=trees.filter((_,i)=>i%5===1)
-  const trunks=new T.InstancedMesh(new T.CylinderGeometry(.11,.23,1,7),material('#674c37'),trees.length)
-  const pine=new T.InstancedMesh(sculptPine(),material('#c3d9ae',{vertexColors:true}),pines.length)
-  const canopy=new T.InstancedMesh(crown(),material('#a3b87c',{vertexColors:true}),leafy.length*4+46*3)
+  const trunks=new T.InstancedMesh(new T.CylinderGeometry(.11,.23,1,7),material('#c4aba1',{map:art.get('bark',{repeat:true})}),trees.length)
+  const pine=new T.InstancedMesh(sculptPine(),material('#d1e4b6',{vertexColors:true,map:art.get('needles',{repeat:true})}),pines.length)
+  const canopy=new T.InstancedMesh(crown(),material('#d0d6ae',{vertexColors:true,map:art.get('leaves',{repeat:true})}),leafy.length*4+46*3)
   const place=new T.Object3D(), hue=new T.Color()
   function set(mesh,index,x,y,z,sx,sy,sz,turn) {
     place.position.set(x,y,z)
@@ -241,12 +235,12 @@ function dressTrees(hole,group) {
   pines.forEach(([x,z,h],i)=>{
     const width=h*(.23+spread(i,99)*.11)
     set(pine,i,x,height(hole,x,z),z,width,h,width*.87,i*1.6)
-    pine.setColorAt(i,hue.setHSL(.28+spread(i,29)*.09,.27+spread(i,14)*.17,.34+spread(i,20)*.29))
+    pine.setColorAt(i,hue.setHSL(.28+spread(i,29)*.07,.18+spread(i,14)*.14,.60+spread(i,20)*.26))
   })
   let clusters=0
   function cluster(x,y,z,sx,sy,sz,i,bush=false) {
     set(canopy,clusters,x,y,z,sx,sy,sz,i*1.6)
-    canopy.setColorAt(clusters,hue.setHSL(.20+spread(i,30)*.1,.31+spread(i,27)*.22,(bush?.36:.44)+spread(i,24)*.22))
+    canopy.setColorAt(clusters,hue.setHSL(.20+spread(i,30)*.1,.23+spread(i,27)*.15,(bush?.57:.65)+spread(i,24)*.20))
     clusters++
   }
   leafy.forEach(([x,z,h],i)=>{
@@ -275,11 +269,6 @@ function sign(text) {
   canvas.width=128
   canvas.height=96
   const ctx=canvas.getContext('2d')
-  ctx.fillStyle='#173831'
-  ctx.fillRect(0,0,128,96)
-  ctx.strokeStyle='#dbcda7'
-  ctx.lineWidth=5
-  ctx.strokeRect(5,5,118,86)
   ctx.fillStyle='#f2ebd7'
   ctx.font='bold 43px sans-serif'
   ctx.textAlign='center'
@@ -287,21 +276,24 @@ function sign(text) {
   ctx.fillText(text,64,51)
   const map=new T.CanvasTexture(canvas)
   map.colorSpace=T.SRGBColorSpace
-  return new T.MeshBasicMaterial({map})
+  return new T.MeshBasicMaterial({map,transparent:true,depthWrite:false})
 }
 
-function addSigns(hole,group) {
-  const wood=material('#7e583d')
+function addSigns(hole,group,art) {
+  const wood=material('#c6af90',{map:art.get('wood',{repeat:true})})
+  const face=material('#e4dec3',{map:art.get('sign'),alphaTest:.24,roughness:.59})
   const postGeo=new T.BoxGeometry(.10,.66,.10), faceGeo=new T.PlaneGeometry(.49,.37)
   function post(x,z,text) {
     const y=height(hole,x,z)
     const root=new T.Group()
     root.position.set(x,y,z)
     root.rotation.y=Math.PI-.07
-    const stake=new T.Mesh(postGeo,wood), board=new T.Mesh(faceGeo,sign(text))
+    const stake=new T.Mesh(postGeo,wood), board=new T.Mesh(faceGeo,face)
+    const digits=new T.Mesh(faceGeo,sign(text))
     stake.position.y=.32
     board.position.set(0,.65,.065)
-    root.add(stake,board)
+    digits.position.set(0,.65,.068)
+    root.add(stake,board,digits)
     group.add(root)
   }
   post(4.55,.75,String(hole.index+1).padStart(2,'0'))
@@ -309,33 +301,49 @@ function addSigns(hole,group) {
     const z=hole.distance-remaining
     post(center(hole,z)+(remaining===100?-13:13),z,String(remaining))
   }
-  const markers = material('#e7d3ac')
+  const markers = material('#e7d3ac',{map:art.get('metal',{repeat:true}),metalness:.38,roughness:.50})
   for(const x of [-3.75,3.75]) {
     const mark=new T.Mesh(new T.CylinderGeometry(.125,.154,.12,12),markers)
     mark.position.set(x,height(hole,x,-.6)+.07,-.6)
     mark.castShadow=true
     group.add(mark)
   }
+  const bench=new T.Group()
+  for (const [w,h,d,x,y,z] of [[1.4,.066,.44,0,.44,0],[1.4,.26,.055,0,.72,.21],[.065,.63,.08,-.53,.34,.19],[.065,.63,.08,.53,.34,.19],[.072,.4,.08,-.53,.20,-.15],[.072,.4,.08,.53,.20,-.15]]) {
+    const board=new T.Mesh(new T.BoxGeometry(w,h,d),wood)
+    board.position.set(x,y,z)
+    board.castShadow=true
+    bench.add(board)
+  }
+  bench.position.set(6.2,height(hole,6.2,2.8),2.8)
+  bench.rotation.y=Math.PI*.12
+  const crest=new T.Mesh(new T.PlaneGeometry(.175,.175),material('#ffffff',{
+    map:art.get('badge'),alphaTest:.30,side:T.DoubleSide
+  }))
+  crest.position.set(0,.73,.175)
+  bench.add(crest)
+  group.add(bench)
+  const markGeometry=new T.PlaneGeometry(7.5,2.2,12,5)
+  markGeometry.rotateX(-Math.PI/2).translate(0,0,-.8)
+  const mark=markGeometry.attributes.position
+  for (let i=0;i<mark.count;i++) mark.setY(i,height(hole,mark.getX(i),mark.getZ(i))+.042)
+  const teeInk=new T.Mesh(markGeometry,new T.MeshBasicMaterial({
+    map:art.get('marking'),transparent:true,opacity:.56,depthWrite:false
+  }))
+  group.add(teeInk)
 }
 
-export function buildCourse(hole,maps) {
+export function buildCourse(hole,maps,art) {
   const group=new T.Group()
-  group.add(makeTerrain(hole,maps))
+  group.add(makeTerrain(hole,maps,art))
   if (hole.sand.length) {
     const sand=material('#f3dfb6',{vertexColors:true,...maps.sand,roughness:1,envMapIntensity:.22})
     for(const shape of hole.sand) group.add(bunker(hole,shape,sand))
   }
-  const water=hole.water.map(shape=>waterSurface(hole,shape))
+  const water=hole.water.map(shape=>waterSurface(hole,shape,art))
   group.add(...water)
-  for (let i=0;i<10;i++) {
-    const ridge=new T.Mesh(new T.IcosahedronGeometry(1,2),material(i%2?'#789a91':'#739592'))
-    ridge.scale.set(50+(i%3)*16,15+(i%5)*9,43)
-    ridge.position.set((i-4.5)*54,-11,hole.distance+112+(i%3)*33)
-    ridge.rotation.y=i*1.9
-    group.add(ridge)
-  }
-  dressTrees(hole,group)
-  addSigns(hole,group)
+  dressTrees(hole,group,art)
+  addSigns(hole,group,art)
 
   const flag=new T.Group(), {cupX,distance}=hole
   flag.position.set(cupX,height(hole,cupX,distance),distance)
@@ -343,12 +351,10 @@ export function buildCourse(hole,maps) {
   const [sx,sz]=slope(hole,cupX,distance)
   cup.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),new T.Vector3(-sx,1,-sz).normalize())
   cup.position.y=.021
-  const pole=new T.Mesh(new T.CylinderGeometry(.017,.019,2.36,9),material('#f8f1da'))
+  const pole=new T.Mesh(new T.CylinderGeometry(.017,.019,2.36,9),material('#f8f1da',{map:art.get('metal',{repeat:true})}))
   pole.position.y=1.18
-  const geometry=new T.BufferGeometry()
-  geometry.setAttribute('position',new T.Float32BufferAttribute([0,2.36,0,.80,2.14,.065,0,1.93,0],3))
-  geometry.computeVertexNormals()
-  const pennant=new T.Mesh(geometry,material('#ed533d',{side:T.DoubleSide}))
+  const pennant=new T.Mesh(new T.PlaneGeometry(.8,.44),material('#ffffff',{map:art.get('flag'),side:T.DoubleSide,alphaTest:.34}))
+  pennant.position.set(.4,2.14,0)
   flag.add(cup,pole,pennant)
   group.add(flag)
   return {group,water,flag,pennant}

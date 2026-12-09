@@ -1,13 +1,14 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import { height, slope } from './course.js'
+import { height, lie, slope } from './course.js'
 import { replaySwing } from './animation.js'
-import { makeGolfer } from './golfer.js'
-import { buildCourse, makeSurfaceMaps, markerHeight, material, skyLighting } from './scenery.js'
+import { makeIllustratedGolfer } from './illustrated-golfer.js'
+import { loadArt, panoramaShader } from './art.js'
+import { buildCourse, makeSurfaceMaps, markerHeight, material } from './scenery.js'
 
 const ballRadius=.02135
 const texKeys=['map','normalMap','roughnessMap']
-function release(group,keep=new Set()) {
+function release(group,keep,art) {
   const resources=new Set()
   group.traverse(obj=>{
     if (obj.geometry) resources.add(obj.geometry)
@@ -15,13 +16,13 @@ function release(group,keep=new Set()) {
     resources.add(obj.material)
     for(const key of texKeys) if (obj.material[key]) resources.add(obj.material[key])
   })
-  resources.forEach(resource=>{if (!keep.has(resource)) resource.dispose()})
+  resources.forEach(resource=>{if (!keep.has(resource) && !art.owns(resource)) resource.dispose()})
 }
 
-function markers(color,geometry) {
+function markers(color,geometry,art) {
   const ring=(inner,outer,opacity)=>new T.Mesh(new T.RingGeometry(inner,outer,36),
     new T.MeshBasicMaterial({color,transparent:true,opacity,side:T.DoubleSide,depthWrite:false}))
-  const ball = new T.Mesh(geometry,material('#fffdf1',{roughness:.39}))
+  const ball = new T.Mesh(geometry,material('#fffdf1',{roughness:.39,map:art.get('ball',{repeat:true})}))
   const ground = ring(.112,.14,.94), air = ring(.77,1,.94), land = ring(.18,.225,.93)
   const line=(n,opacity)=>new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(n*3),3)),
     new T.LineBasicMaterial({color,transparent:true,opacity}))
@@ -29,7 +30,9 @@ function markers(color,geometry) {
   air.material.depthTest=false
   air.renderOrder=4
   trail.frustumCulled=aim.frustumCulled=false
-  return {ball,ground,air,land,trail,aim}
+  const burst=new T.Sprite(new T.SpriteMaterial({map:art.get('grass-fx'),transparent:true,depthWrite:false}))
+  burst.visible=false
+  return {ball,ground,air,land,trail,aim,burst}
 }
 
 export function createView(canvas,players) {
@@ -39,11 +42,13 @@ export function createView(canvas,players) {
   renderer.shadowMap.type=T.PCFShadowMap
   renderer.shadowMap.autoUpdate=false
   const scene=new T.Scene()
-  scene.fog=new T.FogExp2('#b4ccd2',.0031)
+  const art=loadArt()
+  const panorama=art.get('panorama')
+  scene.fog=new T.FogExp2('#7d9e9d',.00325)
   const sky=new T.Mesh(new T.SphereGeometry(680,26,16),new T.ShaderMaterial({
-    side:T.BackSide,depthWrite:false,
+    side:T.BackSide,depthWrite:false,uniforms:{panorama:{value:panorama}},
     vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`varying vec3 ray;${skyLighting}
+    fragmentShader:`varying vec3 ray;${panoramaShader}
       void main(){gl_FragColor=vec4(skyColor(normalize(ray)),1.0);
       #include <colorspace_fragment>
       }`
@@ -67,12 +72,14 @@ export function createView(canvas,players) {
   room.dispose()
   pmrem.dispose()
 
-  const surfaceMaps=makeSurfaceMaps()
-  const standingResources=new Set(Object.values(surfaceMaps).flatMap(maps=>texKeys.map(key=>maps[key])))
+  const surfaceMaps=makeSurfaceMaps(art)
+  const standingResources=new Set(Object.values(surfaceMaps).flatMap(maps=>texKeys.map(key=>maps[key])).filter(Boolean))
+  const outfit=art.get('golfer-poses')
+  const alternate=players.length>1 ? art.get('golfer-poses-alt') : outfit
   const geometry=new T.SphereGeometry(ballRadius,12,8)
   const looks=players.map(({color},i)=>{
-    const objects=markers(color,geometry)
-    const golfer=makeGolfer(color,i)
+    const objects=markers(color,geometry,art)
+    const golfer=makeIllustratedGolfer(i%2 ? alternate : outfit,art.get('fabric',{repeat:true}),art.get('trousers',{repeat:true}),color,i)
     scene.add(golfer.root,...Object.values(objects))
     return {objects,golfer,swing:0,face:0}
   })
@@ -82,6 +89,7 @@ export function createView(canvas,players) {
   scene.add(grid)
   const desired=new T.Vector3(), target=new T.Vector3(), focus=new T.Vector3(), shadowFocus=new T.Vector3()
   const normal=new T.Vector3(), behind=new T.Vector3(), across=new T.Vector3()
+  const cameraRight=new T.Vector3()
   let scenery, hole
   let tier=2
   let frames=[]
@@ -107,10 +115,10 @@ export function createView(canvas,players) {
   function load(next) {
     if (scenery) {
       scenery.group.removeFromParent()
-      release(scenery.group,standingResources)
+      release(scenery.group,standingResources,art)
     }
     hole=next
-    scenery=buildCourse(hole,surfaceMaps)
+    scenery=buildCourse(hole,surfaceMaps,art)
     scene.add(scenery.group)
     jump=true
     gridKey=null
@@ -164,7 +172,7 @@ export function createView(canvas,players) {
       mode='putt'; back=3.65; side=-1.72; up=.87; look=1.75; lookY=.42
     } else if (onTee) {
       const group=states.length>1
-      mode='tee'; back=group?6.84:4.34; side=group?-3.06:-2.53; up=group?3.47:1.90; look=group?1.53:1.24; lookY=group?.67:.99
+      mode='tee'; back=group?7.8:4.95; side=group?-3.06:-2.53; up=group?3.38:1.88; look=group?1.04:.88; lookY=group?.53:.78
     } else {
       mode='approach'; back=3.95; side=-2.25; up=1.64; look=.9; lookY=.74
     }
@@ -214,10 +222,10 @@ export function createView(canvas,players) {
     const {phase,elapsed,now}=context
     const spot=state.shotStart ?? state.ball
     const angle=state.aim-Math.PI/2
-    const x=spot.x-Math.sin(angle)*.61, z=spot.z-Math.cos(angle)*.61
+    const x=spot.x-Math.sin(angle)*.46, z=spot.z-Math.cos(angle)*.46
     const rig=look.golfer
     rig.root.position.set(x,height(hole,x,z)+.014,z)
-    rig.root.rotation.y=angle
+    rig.face(camera,(spot.x-x)*cameraRight.x+(spot.z-z)*cameraRight.z>0)
     rig.root.visible=!state.done || !!state.path
     const live=state.player.input?.alive ? state.player.input.values[0] ?? 0 : 0
     let swing=phase==='aim' ? live : 0
@@ -228,13 +236,13 @@ export function createView(canvas,players) {
     if (phase==='review' || phase==='card') swing=-.15
     const reaction=phase==='review' && state.path
       ? (state.sunk ? 1 : state.path.result==='penalty' ? -.7 : .37)*Math.sin(Math.min(1,elapsed/260)*Math.PI*.5) : 0
+    const approaching=look.swing>.16 && swing<look.swing-.055
     look.swing+=(swing-look.swing)*(1-Math.exp(-dt*(phase==='flight'?35:24)))
-    const face=state.shot?.face ?? 0
-    rig.animate(look.swing,face,reaction,state.club===3)
+    rig.animate(look.swing,reaction,state.club===3,approaching || phase==='flight' && elapsed> -110 && elapsed < 135)
   }
 
   function poseBall(objects,state,context) {
-    const {ball,ground,air,land,trail,aim}=objects
+    const {ball,ground,air,land,trail,aim,burst}=objects
     const {phase,elapsed}=context
     const p=state.display
     const y=markerHeight(hole,p.x,p.z)
@@ -256,6 +264,21 @@ export function createView(canvas,players) {
     if (land.visible) {
       land.position.set(touchdown.x,markerHeight(hole,touchdown.x,touchdown.z)+.051,touchdown.z)
       land.rotation.x=-Math.PI/2
+    }
+    const landingAge=path?.landingIndex ? Math.max(0,elapsed-path.landingIndex/.134) : -1
+    const impact=!!inFlight && elapsed<190
+    const arrived=!!inFlight && !airborne && landingAge>=0 && landingAge<390
+    burst.visible=impact || arrived
+    if (burst.visible) {
+      const point=impact ? state.shotStart : touchdown
+      const surface=lie(hole,point.x,point.z)
+      const age=impact ? elapsed/190 : landingAge/390
+      const texture=art.get(surface==='sand' ? 'sand-fx' : surface==='water' ? 'water-fx' : 'grass-fx')
+      burst.material.map=texture
+      burst.material.opacity=(1-age)*.79
+      burst.position.set(point.x,markerHeight(hole,point.x,point.z)+.095+age*.19,point.z)
+      const size=(impact?.32:.64)*(1+age*.83)
+      burst.scale.set(size,size*.73,1)
     }
     const end=state.pathIndex ?? 0
     trail.visible=!!inFlight && end>1
@@ -296,6 +319,7 @@ export function createView(canvas,players) {
     }
     cameraMode=mode
     camera.lookAt(target)
+    cameraRight.set(1,0,0).applyQuaternion(camera.quaternion)
     canvas.dataset.camera=mode
     sky.position.copy(camera.position)
     if (tier && (frameNumber++%3===0 || shadowFocus.distanceToSquared(target)>18)) {
@@ -326,8 +350,9 @@ export function createView(canvas,players) {
   }
   return {load,draw,dispose(){
     observer.disconnect()
-    release(scene)
-    standingResources.forEach(resource=>resource.dispose())
+    release(scene,standingResources,art)
+    standingResources.forEach(resource=>{if (!art.owns(resource)) resource.dispose()})
+    art.dispose()
     environment.dispose()
     light.shadow.dispose()
     renderer.dispose()

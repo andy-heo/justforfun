@@ -6,6 +6,7 @@ import { clamp, swingLimits } from './swing.js'
 import { createView } from './view.js'
 import { createMapView } from './map.js'
 import { impactLeadMs } from './animation.js'
+import { artUrl } from './art.js'
 
 const surfaceNames = { fairway:'페어웨이', rough:'러프', green:'그린', sand:'벙커', water:'물' }
 const relative = n => n === 0 ? 'E' : n > 0 ? '+' + n : String(n)
@@ -24,7 +25,10 @@ export function createGame(ctx) {
   const cards = make('div','golf-cards')
   const scorecard = make('section','golf-scorecard pixel-panel')
   scorecard.hidden = true
-  root.append(canvas,header,banner,cards,scorecard)
+  const illustration = make('img','golf-intro-art')
+  illustration.alt = ''
+  illustration.src = artUrl('intro')
+  root.append(canvas,illustration,header,banner,cards,scorecard)
   ctx.stage.append(root)
   let view
   try { view = createView(canvas,ctx.players) }
@@ -205,7 +209,10 @@ export function createGame(ctx) {
       row.append(make('td','',relative(state.scores.reduce((sum,value,i)=>sum+value-holes[i].par,0))))
       table.append(row)
     }
-    scorecard.replaceChildren(make('h2','',holeIndex+1+'홀 스코어카드'),table)
+    const art = make('img','golf-scorecard-art')
+    art.alt = ''
+    art.src = artUrl(holeIndex+1===count ? 'winner' : 'results')
+    scorecard.replaceChildren(art,make('h2','',holeIndex+1+'홀 스코어카드'),table)
     scorecard.hidden = false
     update()
   }
@@ -247,6 +254,7 @@ export function createGame(ctx) {
 
   function update() {
     lastUpdate = now
+    illustration.hidden = phase !== 'setup' && phase !== 'intro'
     const remaining = Math.max(0,Math.ceil((expires-now)/1000))
     banner.textContent = ({
       setup:'폰을 꽉 잡아요 · 주변을 살피고 작게 휘둘러요',
