@@ -16,8 +16,12 @@ const height = 540;
 const fps = 30;
 const seconds = 10;
 const windows = process.platform === 'win32';
-// 브리치는 첫 구역 이동이 끝난 뒤, 그랑프리와 오케스트라는 초읽기 뒤부터 녹화해요.
-const warmup = { breach: 15500, grandprix: 2700, orchestra: 4600 };
+// 브리치의 두 번째 구역에서 로봇이 나타나고, 카트의 출발 안내가 사라지면 녹화해요.
+const gameplay = {
+  breach: '#stage:has(.breach-route li:nth-child(2)[aria-current=step]):has(.breach-banner[hidden]) .breach-marker:not([data-kind=civilian])',
+  drive: '#stage .kart-moment[hidden]'
+};
+const warmup = { grandprix: 2700, orchestra: 4600 };
 const processes = new Set();
 const shutdown = new AbortController();
 const signal = shutdown.signal;
@@ -189,7 +193,11 @@ async function capture(page, id, arcadeUrl) {
     'document.querySelector("[data-action=demo]").click();' +
   '})()');
   await waitUntil(() => page.run('!!document.querySelector("#stage:not([hidden]) > :not(.loading-game)")'), id + ' demo');
-  await sleep(warmup[id] ?? 1400, undefined, { signal });
+  if (gameplay[id]) {
+    await waitUntil(() => page.run('!!document.querySelector(' + JSON.stringify(gameplay[id]) + ')'), id + ' gameplay', 35000);
+  } else {
+    await sleep(warmup[id] ?? 1400, undefined, { signal });
+  }
 
   const frames = [];
   page.listeners.set('Page.screencastFrame', ({ data, metadata, sessionId }) => {
