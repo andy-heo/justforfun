@@ -13,3 +13,9 @@
 .party-pad .pixel-button{min-height:62px;touch-action:none;font-size:clamp(16px,5vw,25px)}
 .party-buttons{display:flex;gap:12px}
 .party-buttons>*{flex:1}
+
+.redlight-hud .party-status{top:13%;font-size:clamp(17px,3vw,45px)}
+.redlight-chant{display:flex;justify-content:center;gap:.48em}
+.redlight-chant[hidden]{display:none}
+.redlight-chant b{color:#a4a7c2}
+.redlight-chant .lit{color:#ffd986;text-shadow:0 2px #9b462a}

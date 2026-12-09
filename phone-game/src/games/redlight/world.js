@@ -1,9 +1,11 @@
 import * as T from 'three';
+import { createEffects } from './effects.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export function createWorld(canvas, water) {
-  const renderer = new T.WebGLRenderer({ canvas, antialias: true });
+  const renderer = new T.WebGLRenderer({ canvas, antialias: false });
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   const scene = new T.Scene();
@@ -16,6 +18,7 @@ export function createWorld(canvas, water) {
   generator.dispose();
   scene.environment = env.texture;
   scene.environmentIntensity = .55;
+  const effects = createEffects(scene);
   const camera = new T.PerspectiveCamera(42, 1, .1, 180);
   const sun = new T.DirectionalLight('#fff0cc', 2.8);
   sun.position.set(-14, 24, 13);
@@ -40,9 +43,10 @@ export function createWorld(canvas, water) {
     const g = new T.Group(); g.position.set(x, y, z); p.add(g); return g;
   };
 
-  function person(color, parent = scene) {
+  let nextStyle = 0;
+  function person(color, parent = scene, style = nextStyle++) {
     const root = group(parent);
-    const hips = group(root, 0, .91);
+    const hips = group(root, 0, .81);
     const hipsBody = box(.47, .25, .32, '#243746', hips, 0, 0, 0);
     hipsBody.rotation.z = .02;
     const chest = group(hips, 0, .12);
@@ -50,15 +54,31 @@ export function createWorld(canvas, water) {
     box(.41, .066, .315, '#e7dbc6', chest, 0, .09, 0);
     cylinder(.103, .1, .12, '#c68760', chest, 0, .56, 0);
     const head = group(chest, 0, .73);
-    ball(.245, '#d89e75', head, 0, 0, 0).scale.set(1, 1.06, .95);
-    ball(.247, '#27333a', head, 0, .095, -.035).scale.set(1.018, .67, .96);
-    for (const side of [-1, 1]) ball(.027, '#26303c', head, side * .083, .013, .215);
+    const skin = ['#cc8c63', '#e4ae87', '#a76d51', '#d69f75'][style % 4];
+    ball(.245, skin, head, 0, 0, 0).scale.set(1, 1.06, .95);
+    ball(.248, ['#242d39','#44302d','#30282c','#613b2f'][style % 4], head, 0, .10, -.035).scale.set(1.02, .68, .99);
+    if (style % 4 === 0) {
+      ball(.22, '#d5a33f', head, 0, .17, -.015).scale.set(1.14, .62, 1.1);
+      box(.36, .032, .21, '#d5a33f', head, 0, .14, .2);
+    } else if (style % 4 === 1) {
+      ball(.105, '#44302d', head, -.14, .18, -.16);
+      ball(.11, '#44302d', head, .14, .18, -.16);
+    } else if (style % 4 === 2) {
+      ball(.145, '#30282c', head, 0, .27, -.064);
+      cylinder(.238, .238, .047, '#d45f4e', head, 0, .147, 0);
+    } else {
+      box(.43, .053, .38, '#4879ac', head, 0, .13, 0);
+      box(.055, .05, .058, '#e0d4b7', head, -.105, .133, .19);
+    }
+    const eyes = [-1, 1].map(side => ball(.029, '#202935', head, side * .083, .016, .216));
+    const mouth = ball(.043, '#773e39', head, 0, -.082, .215);
+    mouth.scale.set(1, .34, .38);
     const arms = [-1, 1].map(side => {
       const joint = group(chest, side * .32, .44, 0);
       cylinder(.1, .086, .27, color, joint, 0, -.12, 0);
       const elbow = group(joint, 0, -.26);
-      cylinder(.074, .061, .24, '#d89e75', elbow, 0, -.11, 0);
-      box(.125, .13, .12, '#d89e75', elbow, 0, -.25, 0);
+      cylinder(.074, .061, .24, skin, elbow, 0, -.11, 0);
+      box(.125, .13, .12, skin, elbow, 0, -.25, 0);
       return [joint, elbow];
     });
     const legs = [-1, 1].map(side => {
@@ -74,19 +94,28 @@ export function createWorld(canvas, water) {
       const run = mode === 'run' ? power : 0;
       const balance = mode === 'balance' ? power : 0;
       const paddle = mode === 'paddle' ? power : 0;
-      hips.position.y = paddle ? .61 : .91 + .07 * run * Math.abs(stride);
-      chest.rotation.x = .23 * run + .18 * paddle;
-      chest.rotation.z = balance * .29;
+      const jump = mode === 'jump' ? power : 0;
+      const landing = mode === 'land' || mode === 'brace' ? power : 0;
+      const cheer = mode === 'cheer' ? .78 + .22 * Math.sin(t * 12) : 0;
+      const panic = mode === 'fall' ? power : mode === 'flail' ? .65 + .35 * Math.abs(stride) : 0;
+      const sad = mode === 'sad' ? 1 : 0;
+      hips.position.y = paddle ? .61 : .81 + .07 * (run + cheer) * Math.abs(stride) - .17 * landing;
+      head.rotation.x = .32 * sad - .12 * cheer;
+      const blink = (t + style * .31) % 3.4 < .09;
+      for (const eye of eyes) eye.scale.y = blink ? .15 : 1 + .25 * panic;
+      mouth.scale.set(1 + .4 * cheer, .34 + .95 * panic + .5 * cheer, .38);
+      chest.rotation.x = .23 * run + .18 * paddle + .35 * landing + .2 * sad;
+      chest.rotation.z = balance * .29 + .26 * panic * stride;
       root.rotation.z = mode === 'fall' ? -1.1 * power : 0;
       for (let i = 0; i < 2; i++) {
         const wave = (i ? -1 : 1) * stride;
         const [arm, elbow] = arms[i];
         const [leg, knee] = legs[i];
-        arm.rotation.x = run * wave * .78 + paddle * (.66 + wave * .3) - (mode === 'jump' ? .58 : 0);
-        arm.rotation.z = (i ? 1 : -1) * (.15 + Math.abs(balance) * .9 + paddle * .28);
+        arm.rotation.x = run * wave * .78 + paddle * (.66 + wave * .3) - .65 * jump - 2.22 * cheer + .53 * panic * wave;
+        arm.rotation.z = (i ? 1 : -1) * (.15 + Math.abs(balance) * .9 + paddle * .28 + .92 * panic + .45 * cheer);
         elbow.rotation.x = -.18 - run * .8 - paddle * .68;
-        leg.rotation.x = -.82 * run * wave - paddle * 1.17 - (mode === 'jump' ? .33 : 0);
-        knee.rotation.x = Math.max(0, wave) * run * 1.05 + paddle * .8 + (mode === 'jump' ? .45 : 0);
+        leg.rotation.x = -.82 * run * wave - paddle * 1.17 - .33 * jump - .57 * landing;
+        knee.rotation.x = Math.max(0, wave) * run * 1.05 + paddle * .8 + .49 * jump + .93 * landing;
       }
     }
     return { root, pose, arms, head };
@@ -101,16 +130,21 @@ export function createWorld(canvas, water) {
   const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
   paint.fillStyle = '#d5d5d5';
   paint.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 100; i++) {
+    paint.fillStyle = random() > .5 ? '#aaaaaa28' : '#ffffff2a';
+    const size = 5 + random() * 18;
+    paint.fillRect(random() * 128, random() * 128, water ? size * 1.8 : size, size * .53);
+  }
   for (let i = 0; i < 2800; i++) {
     paint.fillStyle = random() > .5 ? '#ececec' : '#a8a8a8';
     paint.fillRect(random() * 128, random() * 128, water ? 4 + random() * 12 : 1, 1);
   }
   const texture = new T.CanvasTexture(textureCanvas);
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
-  texture.repeat.set(40, 46);
+  texture.repeat.set(34, 38);
   ground.material.map = texture;
   ground.material.roughness = water ? .25 : .88;
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < (water ? 0 : 18); i++) {
     const side = i % 2 ? -1 : 1;
     const x = side * (14 + random() * 19);
     const z = -48 + random() * 95;
@@ -123,11 +157,18 @@ export function createWorld(canvas, water) {
     }
   }
 
-  let ratio = Math.min(devicePixelRatio, 1.25);
+  let ratio = Math.min(devicePixelRatio, 1);
   let slow = 0;
+  let shadowElapsed = .033;
   function render(dt) {
-    slow = dt > .027 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 55) {
+    effects.update(dt);
+    shadowElapsed += dt;
+    if (shadowElapsed >= .031) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowElapsed = 0;
+    }
+    slow = dt > .0195 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 44) {
       ratio = Math.max(.6, ratio * .8);
       renderer.shadowMap.enabled = ratio >= .8;
       slow = 0;
@@ -145,10 +186,11 @@ export function createWorld(canvas, water) {
 
   function dispose() {
     scene.traverse(obj => { obj.geometry?.dispose(); obj.material?.dispose(); });
+    effects.dispose();
     texture.dispose();
     env.dispose();
     renderer.dispose();
   }
 
-  return { scene, camera, sun, mesh, group, box, cylinder, ball, person, render, dispose };
+  return { scene, camera, sun, mesh, group, box, cylinder, ball, person, effects, groundTexture: texture, render, dispose };
 }
