@@ -1,0 +1,6 @@
+.kart-course-preview { display:grid; grid-template-columns:minmax(0,2fr) minmax(130px,1fr); gap:12px; margin:0; align-items:center; }
+.kart-course-preview img { display:block; width:100%; max-height:200px; aspect-ratio:2.6; object-fit:cover; border:var(--qa-border); }
+.kart-course-preview figcaption { display:grid; gap:5px; }
+.kart-course-preview strong { color:var(--qa-gold); font-size:clamp(15px,2vw,23px); }
+.kart-course-preview span { color:var(--qa-muted); word-break:keep-all; font-size:.88rem; }
+@media (max-width:540px) { .kart-course-preview { grid-template-columns:1fr; } }

@@ -3,6 +3,7 @@ import { upVector, wheelAngle } from '../../shared/steering.js';
 import { clamp, wrapAngle } from './car.js';
 import { courses } from './game.js';
 import { createHud, timeText } from './hud.js';
+import { ITEMS } from './items.js';
 import { STEP, createRace, stepRace, standings } from './race.js';
 import { createRenderer } from './renderer.js';
 import { raceSound } from './sound.js';
@@ -14,9 +15,10 @@ const botNames = ['소라', '모루', '누룽', '보미', '깜빡', '연두'];
 const botColors = ['#c375fa', '#f9ac81', '#7bbde4', '#e0d986', '#bfcad7', '#baec9f'];
 const labels = {
   boost: '부스트!', stall: '너무 일찍 밟았어요', hit: '아이템에 맞았어요!',
-  block: '방패로 막았어요', reset: '코스로 돌아왔어요', haze: '비눗안개가 피었어요', finish: '완주했어요!'
+  block: '방패로 막았어요', reset: '코스로 돌아왔어요', haze: '비눗안개가 피었어요', finish: '완주했어요!',
+  cone: '공사 콘에 닿았어요', wash: '파도에 속도가 줄었어요'
 };
-const vibration = { pickup: 43, use: 32, boost: 55, hit: 125, haze: 84, block: 62, bump: 22, reset: 50, finish: 105 };
+const vibration = { pickup: 43, boost: 55, hit: 125, haze: 84, block: 62, bump: 22, reset: 50, finish: 105 };
 
 function angle(o) { return o ? wheelAngle(o[1],o[2]) : 0; }
 
@@ -38,9 +40,9 @@ export function createGame(ctx) {
   if (ctx.demo || ctx.options.bots !== 'off') {
     for (let i = entrants.length; i < 6; i++) entrants.push({ id: `ai-${i}`, name: botNames[i], color: botColors[i], bot: true });
   }
-  const key = ctx.options.track === 'frost' ? 'frost' : 'mesa';
+  const key = Object.hasOwn(courses,ctx.options.track) ? ctx.options.track : 'mesa';
   const course = courses[key];
-  const track = createTrack(course.points);
+  const track = createTrack(course.points,course);
   const laps = [2,3,4].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 3;
   const race = createRace(track,entrants,{ laps, emit });
   const views = race.racers.filter(racer => racer.player);
@@ -115,15 +117,18 @@ export function createGame(ctx) {
 
   const unpad = ctx.onPadEvent((player,event) => {
     const racer = views.find(r => r.id === player.id);
-    if (racer && event?.type === 'item' && race.phase === 'race' && racer.item) racer.queued = { rear: event.rear === true };
+    if (racer && event?.type === 'item' && race.phase === 'race' && racer.item &&
+      (!event.item || event.item === racer.item)) racer.queued = { rear:event.rear === true };
   });
 
-  function emit(racer, action) {
-    if (labels[action]) {
-      racer.note = labels[action];
-      racer.noteTone = ['stall','hit','haze'].includes(action) ? 'warning' : '';
+  function emit(racer, action, item) {
+    const label = action === 'use' ? `${ITEMS[item].name} · 사용했어요!` : labels[action];
+    if (label) {
+      racer.note = label;
+      racer.noteTone = ['stall','hit','haze','cone','wash'].includes(action) ? 'warning' : '';
       racer.noteUntil = race.elapsed + 1.35;
     }
+    if (action === 'use') racer.player?.send({ type:'kart-item-used', item });
     if (action === 'hit' || action === 'bump') {
       if (action === 'hit' || racer.shakeUntil < race.elapsed) display.burst(racer,action === 'hit' ? 24 : 6);
       racer.shakeUntil = race.elapsed + (action === 'hit' ? .55 : .11);
@@ -192,9 +197,11 @@ export function createGame(ctx) {
   function rewindDemo() {
     const next = createRace(track,entrants,{ laps, emit });
     race.racers.forEach((racer,i) => {
-      Object.assign(racer,next.racers[i],{ noteUntil:-Infinity, shakeUntil:-Infinity, view:next.racers[i].car.heading });
+      const { heading,ground } = next.racers[i].car;
+      Object.assign(racer,next.racers[i],{ noteUntil:-Infinity, shakeUntil:-Infinity, view:heading, cameraY:ground });
     });
     for (const tile of race.tiles) tile.cooldown = 0;
+    race.courseHazards.forEach((hazard,i) => Object.assign(hazard,next.courseHazards[i]));
     race.hazards.length = 0;
     race.ordered = race.racers;
     race.phase = next.phase;

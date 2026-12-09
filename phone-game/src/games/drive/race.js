@@ -1,7 +1,7 @@
 import { CAR, bump, clamp, createCar, stepCar, wrapAngle } from './car.js';
 import { botControls } from './bot.js';
+import { applyCourseHazards, makeCourseHazards, moveCourseHazards } from './course-hazards.js';
 import { drawItem, stepHazards, useItem } from './items.js';
-import { ROAD_HALF, WALL_OFFSET } from './track.js';
 
 export const COUNTDOWN = 4;
 export const STEP = 1 / 60;
@@ -35,25 +35,30 @@ export function createRace(track, entrants, { laps = 3, random = Math.random, em
     const index = track.size - 2 - 3 * Math.floor(order / 2);
     const [x, z] = track.point(index, lane);
     return {
-      ...data, number: order + 1, index, lane, pace: order % 3 * .85, car: createCar(x, z, track.heading(index)),
+      ...data, number: order + 1, index, lane, pace: order % 3 * .85,
+      car: { ...createCar(x,z,track.heading(index)), ground: track.y[index] },
       progress: index - track.size, laps: 0, finishedAt: null, item: null, useAt: 0, pressedAt: Infinity,
-      holding: false, resetHold: 0, offline: 0, assisted: false, surface: true, tile: null, stall: 0
+      holding: false, resetHold: 0, offline: 0, assisted: false, surface: true, tile: null, stall: 0, nextCourseHit: 0
     };
   });
   const tiles = [];
-  for (const frac of [.065, .28, .51, .78]) {
+  const boxRows = track.course.boxes ?? [.065,.28,.51,.78].map(at => [at,[-5.15/7,0,5.15/7]]);
+  for (const [frac,lanes] of boxRows) {
     const index = Math.round(track.size * frac);
-    for (const lane of [-5.15, 0, 5.15]) {
-      const [x, z] = track.point(index, lane);
+    for (const lane of lanes) {
+      const [x,z] = track.point(index,lane * track.width);
       tiles.push({ kind: 'box', x, z, index, cooldown: 0 });
     }
   }
-  for (const [frac, lane, kind] of [[.17, -4, 'boost'], [.40, 4, 'jump'], [.65, -4, 'boost'], [.89, 4, 'boost']]) {
+  const padRows = track.course.pads ?? [[.17,-4/7,'boost'],[.40,4/7,'jump'],[.65,-4/7,'boost'],[.89,4/7,'boost']];
+  for (const [frac,lane,kind] of padRows) {
     const index = Math.round(track.size * frac);
-    const [x, z] = track.point(index, lane);
+    const [x,z] = track.point(index,lane * track.width);
     tiles.push({ kind, x, z, index, cooldown: 0 });
   }
-  return { track, racers, ordered: racers, tiles, laps, random, emit, hazards: [], phase: 'grid', elapsed: -COUNTDOWN };
+  const courseHazards = makeCourseHazards(track);
+  moveCourseHazards(track,courseHazards,0);
+  return { track, racers, ordered: racers, tiles, laps, random, emit, hazards: [], courseHazards, phase: 'grid', elapsed: -COUNTDOWN };
 }
 
 export function stepRace(race, inputs, dt = STEP) {
@@ -66,6 +71,7 @@ export function stepRace(race, inputs, dt = STEP) {
     race.elapsed = 0;
     race.phase = 'race';
   }
+  if (!grid) moveCourseHazards(track,race.courseHazards,race.elapsed);
   for (const tile of tiles) tile.cooldown = Math.max(0, tile.cooldown - dt);
   for (const racer of racers) {
     const { car } = racer;
@@ -95,19 +101,20 @@ export function stepRace(race, inputs, dt = STEP) {
     racer.resetHold = control.gas && control.brake ? racer.resetHold + dt : 0;
     if (control.reset || racer.resetHold >= .9) {
       const [x, z] = track.point(racer.index);
-      Object.assign(car, createCar(x, z, track.heading(racer.index)), { grace: .65 });
+      Object.assign(car,createCar(x,z,track.heading(racer.index)),{ ground:track.y[racer.index], grace:.65 });
       racer.resetHold = 0;
       emit(racer, 'reset');
       continue;
     }
     const before = track.locate(car.x, car.z, racer.index);
     const wasBoosting = car.boost > 0;
-    racer.surface = Math.abs(before.lateral) <= ROAD_HALF + .45 || car.air > 0;
+    const road = track.width + track.shortcutWidth(before.index,Math.sign(before.lateral));
+    racer.surface = Math.abs(before.lateral) <= road + .45 || car.air > 0;
     racer.stall = Math.max(0, racer.stall - dt);
-    stepCar(car, racer.stall ? { ...control, gas: 0 } : control, racer.surface, dt);
+    stepCar(car,racer.stall ? { ...control, gas:0 } : control,racer.surface,dt,track.course.grip);
     if (!wasBoosting && car.boost) emit(racer, 'boost');
     const here = track.locate(car.x, car.z, before.index);
-    const edge = WALL_OFFSET - CAR.radius;
+    const edge = track.wall + track.shortcutWidth(here.index,Math.sign(here.lateral)) - CAR.radius;
     if (Math.abs(here.lateral) > edge) {
       const side = Math.sign(here.lateral);
       const nx = -track.tz[here.index] * side, nz = track.tx[here.index] * side;
@@ -122,11 +129,13 @@ export function stepRace(race, inputs, dt = STEP) {
       car.heading += wrapAngle(parallel - car.heading) * clamp(4 * dt, 0, 1);
       if (into > 4) emit(racer, 'bump');
     }
+    car.ground = track.elevation(here.index,car.x,car.z);
     advance(racer, here.index, track.size, laps, race.elapsed);
     if (racer.finishedAt !== null) {
       emit(racer, 'finish');
       continue;
     }
+    applyCourseHazards(racer,race.courseHazards,race.elapsed,emit);
     const tile = car.y < .7 && tiles.find(({ x, z }) => Math.hypot(car.x - x, car.z - z) < 2.7);
     if (tile && tile !== racer.tile) {
       if (tile.kind === 'box' && !tile.cooldown && !racer.item) {

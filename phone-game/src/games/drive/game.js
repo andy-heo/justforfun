@@ -1,7 +1,6 @@
-export const courses = {
-  mesa: { name: '노을 우체국', points: [[0,0],[50,0],[101,8],[123,52],[95,93],[45,87],[7,114],[-54,105],[-80,54],[-57,4]] },
-  frost: { name: '빙하 관측소', points: [[0,0],[58,0],[111,29],[98,77],[54,81],[31,126],[-26,139],[-70,110],[-87,62],[-65,15]] }
-};
+import { courses } from './courses.js';
+
+export { courses };
 
 export default {
   id: 'drive',

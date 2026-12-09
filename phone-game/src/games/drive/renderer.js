@@ -6,7 +6,8 @@ import { viewLayout, viewportRect } from './view-layout.js';
 import { createWorld } from './world.js';
 
 const tiers = [
-  { scale: .55, shadow: 0 }, { scale: .66, shadow: 0 }, { scale: .8, shadow: 512 }, { scale: 1, shadow: 1024 }
+  { scale:.43, shadow:0, effects:false }, { scale:.55, shadow:0, effects:false },
+  { scale:.66, shadow:0, effects:false }, { scale:.8, shadow:512, effects:true }, { scale:1, shadow:1024, effects:true }
 ];
 
 export function createRenderer(stage, canvas, track, key, race, views) {
@@ -18,20 +19,21 @@ export function createRenderer(stage, canvas, track, key, race, views) {
   renderer.shadowMap.autoUpdate = false;
   renderer.info.autoReset = false;
   renderer.autoClear = false;
-  const world = createWorld(renderer, track, key, race.tiles);
+  const world = createWorld(renderer,track,key,race.tiles,race.courseHazards);
   const fx = createEffects(world.scene, world, key === 'frost');
   const mats = kartMaterials();
   const poseWheels = createWheelSet(world.scene,race.racers.length,mats);
   for (const racer of race.racers) {
     racer.look = createKartModel(racer.color,racer.number,mats,world.halo);
+    racer.look.root.rotation.order = 'YXZ';
     racer.camera = new PerspectiveCamera(58,1,.25,780);
     racer.view = racer.car.heading;
-    racer.cameraY = 0;
+    racer.cameraY = racer.car.ground;
     racer.shakeUntil = -Infinity;
     world.scene.add(racer.look.root);
   }
 
-  let quality = views.length >= 3 ? 2 : 3;
+  let quality = tiers.length - (views.length >= 3 ? 2 : 1);
   const originalMaterials = new Map();
   function simplifyMaterials() {
     world.scene.traverse(mesh => {
@@ -52,7 +54,7 @@ export function createRenderer(stage, canvas, track, key, race, views) {
       world.sun.shadow.map = null;
       world.sun.shadow.mapSize.setScalar(setting.shadow);
     }
-    if (quality < 2 && !originalMaterials.size) simplifyMaterials();
+    if (!setting.shadow && !originalMaterials.size) simplifyMaterials();
     canvas.dataset.quality = String(quality);
   };
   const resize = new ResizeObserver(updateTier);
@@ -62,24 +64,28 @@ export function createRenderer(stage, canvas, track, key, race, views) {
   function pose(racer, dt) {
     const { car, look, camera } = racer;
     const spin = car.hit ? Math.sin(car.hit / .62 * Math.PI) * 1.2 : 0;
-    look.root.position.set(car.x,car.y + Math.sin(race.elapsed*19+racer.number)*Math.min(.038,Math.abs(car.speed)*.002),car.z);
+    const up = track.y[(racer.index+1)%track.size];
+    const down = track.y[(racer.index+track.size-1)%track.size];
+    const slope = (up-down) * track.size / (2*track.length) * Math.cos(car.heading-track.heading(racer.index));
+    look.root.position.set(car.x,car.ground + car.y + Math.sin(race.elapsed*19+racer.number)*Math.min(.038,Math.abs(car.speed)*.002),car.z);
     look.root.rotation.y = car.heading + spin;
+    look.root.rotation.x = -Math.atan(slope) * (1 - Math.min(1,car.y));
     look.body.rotation.z = car.steer * (car.drifting ? .16 : .08) + spin * .17;
     look.body.rotation.x = car.boost ? -.045 : car.air * .12;
     look.guard.visible = car.guard > 0;
     look.jet.visible = car.boost > 0;
-    look.glow.visible = look.jet.visible && quality > 1;
+    look.glow.visible = look.jet.visible && tiers[quality].effects;
     look.jet.scale.z = .6 + Math.sin(race.elapsed*31)*.24;
     for (const pivot of look.pivots) pivot.rotation.y = -car.steer * .47;
     for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .48;
 
     racer.view += wrapAngle(car.heading - racer.view) * (1 - Math.exp(-7 * dt));
-    racer.cameraY += (car.y - racer.cameraY) * (1 - Math.exp(-5 * dt));
+    racer.cameraY += (car.ground + car.y - racer.cameraY) * (1 - Math.exp(-5 * dt));
     const shake = race.elapsed < racer.shakeUntil ? Math.sin(race.elapsed * 71) * .13 : 0;
     const backing = car.boost ? 7.4 : 6.7;
     camera.position.set(car.x - Math.sin(racer.view) * backing + shake,3.18 + racer.cameraY + shake * .3,
       car.z - Math.cos(racer.view) * backing);
-    camera.lookAt(car.x + Math.sin(racer.view) * 5.2,1.18 + racer.cameraY,car.z + Math.cos(racer.view) * 5.2);
+    camera.lookAt(car.x+Math.sin(racer.view)*5.2,1.18+racer.cameraY+slope*3,car.z+Math.cos(racer.view)*5.2);
     camera.fov = 56 + clamp(car.speed,0,44) * .21 + (car.boost ? 4 : 0);
   }
 
@@ -88,8 +94,9 @@ export function createRenderer(stage, canvas, track, key, race, views) {
   function draw(time,dt,frame) {
     for (const racer of race.racers) pose(racer,dt);
     poseWheels(race.racers);
-    world.animate(time,quality - 1);
-    fx.draw(race,dt,quality - 1,time);
+    const setting = tiers[quality];
+    world.animate(time,setting.effects);
+    fx.draw(race,dt,setting.effects,time);
 
     if (phase !== race.phase) {
       phase = race.phase;
@@ -99,7 +106,7 @@ export function createRenderer(stage, canvas, track, key, race, views) {
     const { shared, boxes } = layout;
     if (!boxes.length) return;
     const focused = shared ? race.ordered[0] : views[0];
-    if (tiers[quality].shadow && renderCount++ % 2 === 0) {
+    if (setting.shadow && renderCount++ % 2 === 0) {
       world.followSun(focused.car.x,focused.car.z);
       renderer.shadowMap.needsUpdate = true;
     }
