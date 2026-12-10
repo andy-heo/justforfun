@@ -1,12 +1,16 @@
 import { ITEMS } from './items.js';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { viewLayout } from './view-layout.js';
 
 export const timeText = seconds => {
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${(seconds - minutes * 60).toFixed(2).padStart(5, '0')}`;
+  const total = Math.round(seconds * 100);
+  const minutes = Math.floor(total / 6000);
+  return `${minutes}:${(total % 6000 / 100).toFixed(2).padStart(5, '0')}`;
 };
 
-export function createHud(parent, views, track, race) {
+export function createHud(parent, views, track, race, accent) {
+  parent.dataset.views = views.length;
+  parent.style.setProperty('--course-accent',accent);
   const bounds = [Math.min(...track.x),Math.min(...track.z),Math.max(...track.x),Math.max(...track.z)];
   const width = bounds[2] - bounds[0], height = bounds[3] - bounds[1];
   const scale = 74 / Math.max(width,height);
@@ -24,56 +28,91 @@ export function createHud(parent, views, track, race) {
     const panel = document.createElement('section');
     const [x,y,w,h] = boxes[i];
     panel.className = 'kart-hud';
-    if (y + h === 1 && x > 0) panel.classList.add('kart-hud-center-gauge');
-    if (y + h === 1 && x + w < 1) panel.classList.add('kart-hud-center-map');
     Object.assign(panel.style, {
       left: `${x*100}%`,top: `${y*100}%`,width: `${w*100}%`,height: `${h*100}%`
     });
     panel.style.setProperty('--player-color',racer.color);
-    panel.innerHTML = `<div class="kart-rank pixel-panel"><strong data-field="rank"></strong>
-      <div><span class="pixel-badge pixel-player"><span data-field="name"></span></span><small data-field="lap"></small></div></div>
-      <div class="kart-item pixel-badge"><b data-field="glyph" aria-hidden="true"></b><span data-field="item"></span></div>
-      <div class="kart-gauge pixel-panel"><strong data-field="speed"></strong><small>km/h</small></div>
-      <div class="kart-map pixel-panel"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
+    panel.innerHTML = `<div class="kart-haze"></div><div class="kart-wind"></div>
+      <div class="kart-rank"><div class="kart-place"><strong data-field="rank"></strong><span>/${race.racers.length}</span></div>
+      <div class="kart-identity"><span data-field="name"></span><small data-field="lap"></small>
+      <span class="kart-pips" data-field="pips" aria-hidden="true">${'<i></i>'.repeat(race.laps)}</span></div></div>
+      <div class="kart-item" data-field="item"><b data-field="glyph" aria-hidden="true"></b></div>
+      <div class="kart-gauge"><strong data-field="speed"></strong><small>km/h</small></div>
+      ${views.length < 3 ? `<div class="kart-map"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
       <path class="kart-map-track" d="M${route}Z"/>
       ${branch ? `<path class="kart-map-shortcut" d="M${branch}"/>` : ''}
       <rect class="kart-map-start" x="${start[0]-3}" y="${start[1]-3}" width="6" height="6"/>
       ${race.courseHazards.map((_,i) => `<circle class="kart-map-hazard" data-hazard="${i}" r="2.4"/>`).join('')}
       ${race.racers.filter(r => r !== racer).concat(racer).map(r =>
         `<rect data-number="${r.number}" width="${r === racer ? 8 : 6}" height="${r === racer ? 8 : 6}" fill="${r.color}" stroke="var(--qa-shadow)" stroke-width="1.2"/>`).join('')}
-      </svg></div>
-      <div class="kart-feedback pixel-toast" data-field="note" role="status"></div><div class="kart-haze"></div><div class="kart-wind"></div>`;
+      </svg></div>` : '<progress class="kart-mini-progress" data-field="progress" max="1" value="0" aria-label="경주 진행률"></progress>'}
+      <div class="kart-feedback" data-field="note" role="status"></div>
+      <div class="kart-local-finish" data-field="finish" hidden><strong></strong><span></span></div>
+      <div class="kart-launch" data-field="launch" hidden><strong></strong><span></span><div><i></i></div></div>
+      <div class="kart-clock" data-field="clock" hidden></div>`;
     const fields = Object.fromEntries([...panel.querySelectorAll('[data-field]')].map(el => [el.dataset.field,el]));
     const dots = Array.from(panel.querySelectorAll('[data-number]'));
     const obstacleDots = Array.from(panel.querySelectorAll('[data-hazard]'));
     fields.name.textContent = racer.name;
-    racer.hud = { panel, fields, dots, obstacleDots };
+    fields.name.prepend(avatarIcon(racer.avatar));
+    const tags = new Map();
+    for (const rival of race.racers.filter(other => other !== racer)) {
+      const tag = document.createElement('div');
+      const position = document.createElement('b');
+      tag.className = 'kart-tag';
+      tag.style.setProperty('--rival-color',rival.color);
+      tag.append(position,document.createTextNode(rival.name));
+      tag.hidden = true;
+      panel.append(tag);
+      tags.set(rival,tag);
+    }
+    racer.hud = { panel, fields, dots, obstacleDots, tags, lastItem:null };
     parent.append(panel);
   }
 
-  function update() {
+  function update(remaining, phase, number, launch) {
     for (const racer of views) {
-      const { panel, fields, dots, obstacleDots } = racer.hud;
+      const { panel, fields, dots, obstacleDots, tags } = racer.hud;
       const item = ITEMS[racer.item];
-      fields.rank.textContent = `${race.ordered.indexOf(racer) + 1}위`;
-      fields.lap.textContent = racer.finishedAt !== null ? timeText(racer.finishedAt) :
-        `${Math.min(racer.laps + 1, race.laps)} / ${race.laps} 바퀴`;
+      const place = race.ordered.indexOf(racer) + 1;
+      fields.rank.textContent = place;
+      fields.lap.textContent = `LAP ${Math.min(racer.laps + 1, race.laps)} / ${race.laps}`;
+      [...fields.pips.children].forEach((pip,i) => pip.dataset.state = i < racer.laps ? 'done' : i === racer.laps ? 'now' : '');
       fields.glyph.textContent = item?.icon ?? '◇';
-      fields.item.textContent = item?.name ?? '아이템 없음';
-      fields.glyph.style.color = item?.color ?? 'var(--qa-muted)';
+      fields.item.setAttribute('aria-label',item?.name ?? '아이템 없음');
+      fields.item.style.setProperty('--item',item?.color ?? '#fff');
+      fields.item.classList.toggle('held',Boolean(item));
+      if (racer.hud.lastItem !== item) {
+        if (item) fields.item.animate([{ transform:'scale(.65)',filter:'brightness(2)' },{ transform:'scale(1.14)',offset:.65 },{ transform:'scale(1)' }],{ duration:330 });
+        racer.hud.lastItem = item;
+      }
       fields.speed.textContent = Math.round(Math.abs(racer.car.speed) * 3.6);
       const { car } = racer;
       const hasNote = racer.noteUntil > race.elapsed;
-      const disconnected = racer.offline > .5 && !racer.bot;
-      const note = hasNote ? racer.note : disconnected ?
-        (racer.offline > 2 ? 'AI가 대신 달려요' : '폰 연결을 기다려요') :
+      const disconnected = racer.offline > 2 && !racer.bot;
+      const note = hasNote ? racer.note : disconnected ? 'AI가 대신 달려요' :
         car.charge >= .55 ? '드리프트를 놓아 부스트해요' : '';
       if (fields.note.textContent !== note) {
         fields.note.textContent = note;
         fields.note.dataset.tone = hasNote ? racer.noteTone : disconnected ? 'warning' : '';
       }
       panel.classList.toggle('mist', car.fog > 0);
-      panel.classList.toggle('rush', car.boost > 0);
+      panel.style.setProperty('--wind',String(car.boost > 0 ? 1 : Math.max(0,(car.speed*3.6-113)/85)));
+      panel.dataset.drift = car.charge >= 1.18 ? '3' : car.charge >= .8 ? '2' : car.charge >= .55 ? '1' : '';
+      if (fields.progress) fields.progress.value = Math.max(0,racer.progress/(track.size*race.laps));
+      fields.clock.hidden = remaining > 30 || phase !== '';
+      fields.clock.textContent = `남은 시간 ${Math.ceil(remaining)}초`;
+      fields.launch.hidden = phase !== 'grid' && phase !== 'go';
+      fields.launch.dataset.live = String(launch || phase === 'go');
+      fields.launch.firstElementChild.textContent = phase === 'go' ? 'GO!' : launch ? '지금!' : number;
+      fields.launch.children[1].textContent = phase === 'go' ? '' : '빛이 차면 가속해요';
+      fields.launch.style.setProperty('--rev',String(Math.min(1,Math.max(0,(race.elapsed+2.8)/2.16))));
+      fields.finish.hidden = racer.finishedAt === null;
+      if (!fields.finish.hidden) {
+        fields.finish.firstElementChild.textContent = `${place}위`;
+        fields.finish.lastElementChild.textContent = `${racer.name} · ${timeText(racer.finishedAt)}${racer.record ? ' · 신기록!' : ''}`;
+      }
+      for (const [rival,tag] of tags) tag.firstElementChild.textContent = race.ordered.indexOf(rival) + 1;
       for (const [i,dot] of obstacleDots.entries()) {
         const hazard = race.courseHazards[i];
         const [x,z] = coord(hazard.x,hazard.z);

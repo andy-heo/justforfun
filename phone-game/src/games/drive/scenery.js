@@ -40,31 +40,31 @@ export function courseTexture(key, layer) {
   return map;
 }
 
-function backdrop(scene,track,key) {
+export function courseBackdrop(scene,track,key) {
   const map = courseTexture(key,'backdrop');
   map.wrapS = T.MirroredRepeatWrapping;
   map.repeat.x = 4;
   const alphaMap = canvasTexture(4,64,(ctx,w,h) => {
     const edge = ctx.createLinearGradient(0,0,0,h);
     edge.addColorStop(0,key === 'attic' ? '#ffffff' : '#000000');
-    edge.addColorStop(.18,'#ffffff');
+    edge.addColorStop(key === 'mesa' ? .27 : .18,'#ffffff');
     edge.addColorStop(.74,'#ffffff');
     edge.addColorStop(1,'#000000');
     ctx.fillStyle = edge;
     ctx.fillRect(0,0,w,h);
   });
   alphaMap.colorSpace = T.NoColorSpace;
-  const height = { neon:91, coast:69, caldera:104, attic:155 }[key];
+  const height = { mesa:252, neon:91, coast:69, caldera:104, attic:155 }[key];
   const mat = new T.MeshBasicMaterial({ map,alphaMap,side:T.BackSide,fog:false,toneMapped:false,transparent:true,depthWrite:false });
   const ring = new T.Mesh(new T.CylinderGeometry(325,325,height,48,1,true),mat);
-  ring.position.set((Math.min(...track.x)+Math.max(...track.x))/2,height*.51-7,
+  ring.position.set((Math.min(...track.x)+Math.max(...track.x))/2,key === 'mesa' ? 60 : height*.51-7,
     (Math.min(...track.z)+Math.max(...track.z))/2);
   ring.rotation.y = Math.PI * .32;
   scene.add(ring);
 }
 
 export function decorateCourse(scene,track,key) {
-  backdrop(scene,track,key);
+  courseBackdrop(scene,track,key);
   const random = randomSource({neon:92,coast:72,caldera:36,attic:16}[key]);
   const box = new T.BoxGeometry();
   if (key === 'neon') {

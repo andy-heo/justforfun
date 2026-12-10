@@ -3,9 +3,9 @@ export const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 export const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const decay = (x, dt) => Math.max(0, x - dt);
 
-export function createCar(x = 0, z = 0, heading = 0) {
+export function createCar(x = 0, z = 0, heading = 0, tune = null) {
   return {
-    x, z, y: 0, ground: 0, air: 0, heading, vx: 0, vz: 0, steer: 0, speed: 0, slip: 0,
+    x, z, y: 0, ground: 0, air: 0, heading, tune, vx: 0, vz: 0, steer: 0, speed: 0, slip: 0,
     stopped: 0, charge: 0, drifting: false, boost: 0, hit: 0, guard: 0, fog: 0, grace: 0, slow: 0
   };
 }
@@ -26,8 +26,8 @@ export function stepCar(car, input, onRoad, dt, grip = 1) {
     car.charge = 0;
   }
 
-  const max = car.slow ? 15 : !onRoad ? (car.boost ? 29 : 13) : car.boost ? 47 : CAR.topSpeed;
-  if (input.gas || car.boost) forward += (car.boost ? 39 : 19) * dt * (car.hit ? .18 : 1);
+  const max = car.slow ? 15 : !onRoad ? (car.boost ? 29 : 13) : car.boost ? 47 : CAR.topSpeed * (car.tune?.speed ?? 1);
+  if (input.gas || car.boost) forward += (car.boost ? 39 : 19 * (car.tune?.pickup ?? 1)) * dt * (car.hit ? .18 : 1);
   if (input.brake) {
     if (forward > .3) forward = Math.max(0, forward - 45 * dt);
     else if (!input.gas) {
@@ -41,7 +41,7 @@ export function stepCar(car, input, onRoad, dt, grip = 1) {
   side *= Math.exp(-(car.drifting ? 3.1 : car.air ? 2 : 10) * grip * dt);
 
   const rate = (car.drifting ? 2.25 : 1.68) * Math.min(1, Math.abs(forward) / 8) / (1 + Math.max(0, Math.abs(forward) - 20) * .025);
-  car.heading = wrapAngle(car.heading - car.steer * rate * Math.sign(forward) * dt * (car.hit ? .25 : 1));
+  car.heading = wrapAngle(car.heading - car.steer * rate * Math.sign(forward) * dt * (car.hit ? .25 : 1) * (car.tune?.handling ?? 1));
   car.vx = fx * forward - fz * side;
   car.vz = fz * forward + fx * side;
   car.x += car.vx * dt;

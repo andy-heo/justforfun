@@ -3,4 +3,8 @@
 .kart-course-preview figcaption { display:grid; gap:5px; }
 .kart-course-preview strong { color:var(--qa-gold); font-size:clamp(15px,2vw,23px); }
 .kart-course-preview span { color:var(--qa-muted); word-break:keep-all; font-size:.88rem; }
+.kart-course-preview small { color:var(--qa-mint); font-variant-numeric:tabular-nums; }
+.kart-course-map { display:flex; gap:10px; height:clamp(48px,8vh,88px); align-items:center; }
+.kart-course-map svg,.kart-course-map canvas { max-width:50%; width:128px; height:100%; object-fit:contain; }
+.kart-course-map path { stroke:var(--qa-mint); stroke-width:3; stroke-linecap:round; fill:none; }
 @media (max-width:540px) { .kart-course-preview { grid-template-columns:1fr; } }

@@ -5,8 +5,14 @@ import { drawItem, stepHazards, useItem } from './items.js';
 
 export const COUNTDOWN = 4;
 export const STEP = 1 / 60;
-const raceLimit = 240;
-const finishWindow = 24;
+export const RACE_LIMIT = 240;
+export const FINISH_WINDOW = 24;
+
+export function secondsLeft(race) {
+  const finisher = race.ordered.find(racer => !racer.bot && racer.finishedAt !== null);
+  const deadline = finisher ? Math.min(RACE_LIMIT, finisher.finishedAt + FINISH_WINDOW) : RACE_LIMIT;
+  return Math.max(0, deadline - race.elapsed);
+}
 
 export function launchResult(pressedAt, heldGas) {
   if (!heldGas) return 'normal';
@@ -17,10 +23,17 @@ export function launchResult(pressedAt, heldGas) {
 
 export function advance(racer, next, size, laps, elapsed) {
   if (racer.finishedAt !== null) return;
+  const previousLaps = racer.laps;
   const delta = next - racer.index;
   racer.progress += delta - Math.round(delta / size) * size;
   racer.index = next;
   racer.laps = clamp(Math.floor(racer.progress / size), 0, laps);
+  if (racer.lapStarted != null && racer.laps > (racer.timedLaps ?? previousLaps)) {
+    const split = elapsed - racer.lapStarted;
+    racer.bestLap = Math.min(racer.bestLap ?? Infinity, split);
+    racer.lapStarted = elapsed;
+    racer.timedLaps = racer.laps;
+  }
   if (racer.progress >= size * laps) racer.finishedAt = elapsed;
 }
 
@@ -29,16 +42,19 @@ export function standings(racers) {
     b.progress - a.progress || a.number - b.number);
 }
 
-export function createRace(track, entrants, { laps = 3, random = Math.random, emit = () => {} } = {}) {
+export function createRace(track, entrants, { laps = 3, random = Math.random, emit = () => {}, rearStart = true } = {}) {
+  const seats = rearStart ? entrants.filter(racer => racer.bot).concat(entrants.filter(racer => !racer.bot)) : entrants;
   const racers = entrants.map((data, order) => {
-    const lane = order % 2 ? 3 : -3;
-    const index = track.size - 2 - 3 * Math.floor(order / 2);
+    const seat = seats.indexOf(data);
+    const lane = (seat % 2 ? 1 : -1) * Math.min(3, track.width * .46);
+    const index = track.size - 2 - Math.max(1, Math.round(4.8 * track.size / track.length)) * Math.floor(seat / 2);
     const [x, z] = track.point(index, lane);
     return {
       ...data, number: order + 1, index, lane, pace: order % 3 * .85,
-      car: { ...createCar(x,z,track.heading(index)), ground: track.y[index] },
+      car: { ...createCar(x,z,track.heading(index),data.tune), ground: track.y[index] },
       progress: index - track.size, laps: 0, finishedAt: null, item: null, useAt: 0, pressedAt: Infinity,
-      holding: false, resetHold: 0, offline: 0, assisted: false, surface: true, tile: null, stall: 0, nextCourseHit: 0
+      holding: false, resetHold: 0, offline: 0, assisted: false, surface: true, tile: null, stall: 0, nextCourseHit: 0,
+      lapStarted: null, timedLaps: 0, bestLap: null
     };
   });
   const tiles = [];
@@ -58,7 +74,7 @@ export function createRace(track, entrants, { laps = 3, random = Math.random, em
   }
   const courseHazards = makeCourseHazards(track);
   moveCourseHazards(track,courseHazards,0);
-  return { track, racers, ordered: racers, tiles, laps, random, emit, hazards: [], courseHazards, phase: 'grid', elapsed: -COUNTDOWN };
+  return { track, racers, ordered: standings(racers), tiles, laps, random, emit, hazards: [], courseHazards, phase: 'grid', elapsed: -COUNTDOWN };
 }
 
 export function stepRace(race, inputs, dt = STEP) {
@@ -98,10 +114,14 @@ export function stepRace(race, inputs, dt = STEP) {
       continue;
     }
     if (control.use) useItem(racer, control.rear ?? racer.item === 'foam', race);
+    if (input) for (const action of ['gas', 'brake', 'drift']) {
+      if (control[action] && !racer.lastInput?.[action]) emit(racer, action);
+    }
+    racer.lastInput = control;
     racer.resetHold = control.gas && control.brake ? racer.resetHold + dt : 0;
     if (control.reset || racer.resetHold >= .9) {
       const [x, z] = track.point(racer.index);
-      Object.assign(car,createCar(x,z,track.heading(racer.index)),{ ground:track.y[racer.index], grace:.65 });
+      Object.assign(car,createCar(x,z,track.heading(racer.index),car.tune),{ ground:track.y[racer.index], grace:.65 });
       racer.resetHold = 0;
       emit(racer, 'reset');
       continue;
@@ -131,6 +151,7 @@ export function stepRace(race, inputs, dt = STEP) {
     }
     car.ground = track.elevation(here.index,car.x,car.z);
     advance(racer, here.index, track.size, laps, race.elapsed);
+    if (racer.lapStarted === null && racer.progress >= 0) racer.lapStarted = race.elapsed;
     if (racer.finishedAt !== null) {
       emit(racer, 'finish');
       continue;
@@ -166,7 +187,5 @@ export function stepRace(race, inputs, dt = STEP) {
   }
   stepHazards(race, dt);
   race.ordered = standings(racers);
-  const firstHuman = race.ordered.find(racer => !racer.bot && racer.finishedAt !== null);
-  if (racers.every(r => r.finishedAt !== null) || race.elapsed >= raceLimit ||
-    firstHuman && race.elapsed - firstHuman.finishedAt > finishWindow) race.phase = 'podium';
+  if (racers.every(r => r.finishedAt !== null) || secondsLeft(race) <= 0) race.phase = 'podium';
 }
