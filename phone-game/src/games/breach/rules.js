@@ -1,11 +1,14 @@
 import game from './game.js';
 import { ENEMIES, makeEncounter } from './encounters.js';
 
-export const MAGAZINE = 8;
-export const RELOAD_SECONDS = .64;
+export const MAGAZINE = 10;
+export const RELOAD = 10;
+export const REVIVE = 50;
+export const ASSIST_MAX = REVIVE / 2;
 export const RESCUE_SECONDS = 1.5;
-export const SELF_SECONDS = 4.2;
-export const WIPE_SECONDS = 3;
+export const WIPE_SECONDS = 14;
+const RESERVE_SECONDS = 6;
+const LINK_SECONDS = 10;
 export const SHOT_INTERVAL = .125;
 const SILENCE_SECONDS = 18;
 const MISSION_SECONDS = 330;
@@ -30,11 +33,12 @@ export function createMission(ids, options) {
   const settings = DIFFICULTY[difficulty];
   return {
     difficulty, settings, floor: 0, wave: 0, targets: [], phase: 'travel', phaseAt: 0, clock: 0,
-    elapsed: 0, wipe: 0, silence: 0, result: null, nextVictim: 0, reserve: settings.reserve,
+    elapsed: 0, wipe: 0, wipeLimit: 0, silence: 0, result: null, nextVictim: 0, reserve: settings.reserve,
     zones: 0, slowUntil: 0,
     players: ids.map((id) => ({
       id, hp: settings.hp, ammo: MAGAZINE, progress: 0, mode: 'ready',
-      rescueBy: null, lastShot: -Infinity, connected: true, flashAt: -Infinity, protectedUntil: 0,
+      linkTarget: null, linkProgress: 0, assistTo: null, assistUntil: 0, assisted: 0, contributors: new Set(),
+      lastShot: -Infinity, connected: true, flashAt: -Infinity, protectedUntil: 0,
       shots: 0, hits: 0, weak: 0, combo: 0, best: 0, comboPoints: 0, damage: 0, penalties: 0,
       covers: 0, saves: 0, kills: 0
     }))
@@ -51,6 +55,7 @@ export function beginReload(player) {
   if (player.mode !== 'ready' || player.ammo === MAGAZINE) return false;
   player.mode = 'reload';
   player.progress = 0;
+  player.assistTo = null;
   return true;
 }
 
@@ -59,8 +64,15 @@ function restore(mission, player) {
   player.mode = 'ready';
   player.ammo = MAGAZINE;
   player.progress = 0;
-  player.rescueBy = null;
+  player.contributors.clear();
+  player.assisted = 0;
   player.protectedUntil = mission.elapsed + 2.35;
+  for (const helper of mission.players) {
+    if (helper.assistTo !== player.id) continue;
+    helper.assistTo = null;
+    helper.linkTarget = null;
+    helper.linkProgress = 0;
+  }
   for (const target of mission.targets) {
     if (target.victim === player.id) target.victim = null;
   }
@@ -69,24 +81,57 @@ function restore(mission, player) {
 export function updateRescue(mission, helpers, dt) {
   const events = [];
   if (mission.result || mission.wipe > 0) return events;
-  for (const target of mission.players) {
-    if (target.mode !== 'down') continue;
-    const sources = helpers.filter(({ from, to }) => to === target.id && from.connected
-      && (from === target || from.mode === 'ready'));
-    const source = sources.find(({ from }) => from.id === target.rescueBy) ?? sources[0];
-    if (!source) {
-      target.rescueBy = null;
-      target.progress = 0;
-      continue;
-    }
-    const self = source.from === target;
-    if (target.rescueBy !== source.from.id) target.progress = 0;
-    target.rescueBy = source.from.id;
-    target.progress += dt / (self ? SELF_SECONDS : RESCUE_SECONDS);
-    if (target.progress + 1e-9 < 1) continue;
-    if (!self) source.from.saves++;
-    restore(mission, target);
-    events.push({ type: 'revive', player: target, by: source.from });
+  for (const player of mission.players) {
+    const held = helpers.find(({ from }) => from === player);
+    const to = held && mission.players.find((target) => target.id === held.to && canAssist(target));
+    const id = player.connected && player.mode === 'ready' && to && to !== player ? to.id : null;
+    if (player.linkTarget !== id) player.linkProgress = 0;
+    player.linkTarget = id;
+    if (id === null || rescueLink(mission, player)?.id === id) continue;
+    player.linkProgress = Math.min(1, player.linkProgress + dt / RESCUE_SECONDS);
+    if (player.linkProgress < 1 - 1e-9) continue;
+    player.assistTo = id;
+    player.assistUntil = mission.elapsed + LINK_SECONDS;
+    events.push({ type: 'link', player, target: to });
+  }
+  return events;
+}
+
+export function rescueLink(mission, player) {
+  if (player.mode !== 'ready' || player.assistTo === null || player.assistUntil <= mission.elapsed) return null;
+  return mission.players.find((ally) => ally.id === player.assistTo && canAssist(ally)) ?? null;
+}
+
+export const canAssist = (ally) => ally.mode === 'down' && ally.connected && ally.assisted < ASSIST_MAX;
+
+export function recover(mission, source, count, assist = true) {
+  if (mission.result || !source.connected || !Number.isSafeInteger(count) || count <= 0) return [];
+  const player = assist ? rescueLink(mission, source) ?? source : source;
+  if (player.mode === 'ready' && !beginReload(player)) return [];
+  const reviving = player.mode === 'down';
+  const goal = reviving ? REVIVE : RELOAD;
+  const first = player.progress;
+  const added = source === player ? count : Math.min(count, ASSIST_MAX - player.assisted);
+  player.progress = Math.min(goal, first + added);
+  const events = Array.from({ length: player.progress - first }, (_, i) => ({
+    type: reviving ? 'charge' : 'round', player, source, count: first + i + 1, goal
+  }));
+  if (source !== player) {
+    player.contributors.add(source);
+    player.assisted += player.progress - first;
+  }
+  if (player.progress !== goal) return events;
+  if (reviving) {
+    const helpers = [...player.contributors];
+    for (const helper of helpers) helper.saves++;
+    restore(mission, player);
+    mission.wipe = mission.wipeLimit = 0;
+    events.push({ type: 'revive', player, helpers });
+  } else {
+    player.mode = 'ready';
+    player.progress = 0;
+    player.ammo = MAGAZINE;
+    events.push({ type: 'reload', player });
   }
   return events;
 }
@@ -99,7 +144,9 @@ export function damage(mission, player) {
   if (player.hp === 0) {
     player.mode = 'down';
     player.progress = 0;
-    player.rescueBy = null;
+    player.assistTo = null;
+    player.assisted = 0;
+    player.contributors.clear();
   }
 }
 
@@ -158,41 +205,25 @@ export function endMission(mission, result) {
   mission.result ??= result;
 }
 
-function resolveWipe(mission, dt, events, standing) {
+function resolveWipe(mission, dt, standing) {
   if (standing.length) {
-    mission.wipe = 0;
+    mission.wipe = mission.wipeLimit = 0;
     return;
+  }
+  if (!mission.wipe) {
+    mission.wipeLimit = WIPE_SECONDS + (mission.reserve ? RESERVE_SECONDS : 0);
+    if (mission.reserve) mission.reserve--;
   }
   mission.wipe += dt;
-  if (mission.wipe < WIPE_SECONDS) return;
-  if (!mission.reserve) {
-    endMission(mission, 'failed');
-    return;
-  }
-  if (!mission.players.some(({ connected }) => connected)) return;
-  mission.reserve--;
-  mission.wipe = 0;
-  for (const player of mission.players) {
-    restore(mission, player);
-    events.push({ type: 'revive', player });
-  }
+  if (mission.wipe >= mission.wipeLimit) endMission(mission, 'failed');
 }
 
 export function advance(mission, dt) {
   const events = [];
   if (mission.result) return events;
   mission.elapsed += dt;
-  for (const player of mission.players) {
-    if (player.mode !== 'reload') continue;
-    player.progress += dt / RELOAD_SECONDS;
-    if (player.progress + 1e-9 < 1) continue;
-    player.mode = 'ready';
-    player.progress = 0;
-    player.ammo = MAGAZINE;
-    events.push({ type: 'reload', player });
-  }
   const standing = mission.players.filter((p) => p.mode !== 'down');
-  resolveWipe(mission, dt, events, standing);
+  resolveWipe(mission, dt, standing);
   mission.silence = mission.players.some(({ connected }) => connected) ? 0 : mission.silence + dt;
   if (mission.silence >= SILENCE_SECONDS || mission.elapsed >= MISSION_SECONDS) endMission(mission, 'failed');
   if (mission.result) return events;
@@ -239,7 +270,7 @@ export function advance(mission, dt) {
         }
       }
     }
-  } else if (mission.phase === 'clear' && t >= 1.0) {
+  } else if (mission.phase === 'clear' && t >= 1.35) {
     if (mission.floor === FLOORS.length - 1 && mission.wave === 1) {
       endMission(mission, 'clear');
     } else {

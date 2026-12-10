@@ -101,7 +101,16 @@
   text-shadow: 0 2px 4px #05121b; line-height: 1.15;
 }
 .bc-readout strong { color: var(--bc-mint); font-size: clamp(33px, 10vw, 51px); font-weight: 900; letter-spacing: -.075em; }
-.bc-readout > span { color: var(--bc-ink); font-size: clamp(12px, 3.5vw, 15px); }
+.bc-hint { color: var(--bc-ink); font-size: clamp(12px, 3.5vw, 15px); }
+.bc-charge-strip { display: flex; gap: 5px; padding: 5px 9px; border-radius: 7px; background: #091528cf; }
+.bc-charge-strip i { width: 9px; height: 18px; border: 1px solid #758596; border-radius: 4px 4px 2px 2px; background: #324559; }
+.bc-charge-strip i[data-seated] { border-color: #ffe2b2; background: linear-gradient(90deg,#b36635,#ffda88 40%,#b97342); box-shadow: 0 0 7px #ffcc7660; }
+.breach-controller[data-mode=down] .bc-charge-strip i[data-seated],
+.breach-controller[data-saving] .bc-charge-strip i[data-seated] { border-color: #b9fce2; background: #86edcc; box-shadow: 0 0 8px #81ffdb77; }
+.bc-range[data-beat="0"] .bc-charge-strip { animation: bc-feed .16s ease-out; }
+.bc-range[data-beat="1"] .bc-charge-strip { animation: bc-feed-alt .16s ease-out; }
+@keyframes bc-feed { 25% { transform: translateY(4px); filter: brightness(1.45); } }
+@keyframes bc-feed-alt { 25% { transform: translateY(4px); filter: brightness(1.45); } }
 .breach-controller[data-mode=reload] .bc-readout strong, .breach-controller[data-mode=down] .bc-readout strong { color: var(--bc-amber); }
 .breach-controller[data-mode=reload] .bc-readout, .breach-controller[data-mode=down] .bc-readout,
 .breach-controller[data-saving] .bc-readout { bottom: 33px; }
@@ -124,6 +133,7 @@
 .breach-controller .bc-tools button:active:not(:disabled) { transform: translateY(2px); }
 .breach-controller .bc-tools button:disabled { opacity: .52; }
 .breach-controller .bc-tools .bc-reload { color: #171d2b; background: var(--bc-amber); }
+.breach-controller .bc-tools .bc-reload[data-window] { outline: 2px solid #ffdaa3; outline-offset: -4px; }
 @keyframes bc-notice { from { opacity:.25; margin-top:-8px; } }
 .breach-controller[data-threat] .bc-notice { top: 47px; }
 @media (max-height: 480px) and (orientation: landscape) {

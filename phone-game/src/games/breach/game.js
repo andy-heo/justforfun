@@ -15,11 +15,12 @@ export default {
   roles: [{ id: 'rescue', name: '구조대원', roleHint: '쓰러진 친구를 겨누고 길게 눌러 일으켜요.' }],
   tags: ['협동', '슈팅'],
   duration: 80,
-  controlHint: '폰 윗부분을 화면으로 향해 겨누고 눌러요. 탄창은 자동으로 채워져요.',
+  controlHint: '폰을 화면에 겨누고 눌러요. 열 번 흔들어 재장전해요.',
   options: [{ id: 'difficulty', name: '난이도', choices: difficultyChoices, default: 'normal' }],
   calibration: [
     { kind: 'hold', seconds: .7 },
     { kind: 'aim-center', seconds: .65 },
+    { kind: 'shake', count: 3 },
     { kind: 'tap' }
   ],
   score: { label: '작전 점수', unit: 'pts', better: 'higher' },

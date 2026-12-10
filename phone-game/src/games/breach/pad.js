@@ -1,5 +1,5 @@
 import { avatarIcon } from '../../platform/player-avatar.js';
-import { MAGAZINE, SHOT_INTERVAL } from './rules.js';
+import { MAGAZINE, RELOAD, REVIVE, SHOT_INTERVAL } from './rules.js';
 import { HAPTICS } from './sound.js';
 import './pad.css';
 
@@ -12,7 +12,7 @@ const MESSAGES = {
   hit: '명중', weak: '약점 명중', miss: '빗나갔어요', kill: '로봇 정지', blocked: '렌즈를 노려요',
   civilian: '구조 대상을 피하세요', reload: '장전 완료', empty: '장전 중', damage: '피격', down: '지원이 필요해요',
   revive: '복귀 · 실드 가동', cover: '팀원이 엄호했어요', mode: '조준 모드 변경', recenter: '가운데 맞춤', help: '팀원 구조 완료',
-  hold: '계속 눌러요', chamber: '탄창 교체'
+  hold: '길게 눌러 연결해요', chamber: '탄창을 열었어요', link: '구조가 연결됐어요'
 };
 
 export function createPad(ctx) {
@@ -37,7 +37,7 @@ export function createPad(ctx) {
       </div>
       <button type="button" class="bc-trigger" aria-label="발사">
         <span class="bc-radar" aria-hidden="true"><i class="bc-dot"></i><span class="bc-targets"></span></span>
-        <span class="bc-readout"><strong></strong><span></span></span>
+        <span class="bc-readout"><span class="bc-charge-strip" aria-hidden="true"></span><strong></strong><span class="bc-hint"></span></span>
       </button>
       <progress class="bc-recovery-meter" hidden></progress>
       <div class="bc-notice" role="status" hidden></div>
@@ -67,6 +67,8 @@ export function createPad(ctx) {
   const meters = $('.bc-pips');
   const warning = $('.bc-warning');
   const circle = warning.querySelector('circle');
+  const strip = $('.bc-charge-strip');
+  const reload = $('.bc-reload');
   const options = new AbortController();
   const listen = { signal: options.signal };
   const pulses = [];
@@ -76,8 +78,10 @@ export function createPad(ctx) {
   let aim = [0, 0];
   let finger;
   let lastShot = -Infinity;
+  let beat = 0;
   let state = { hp: 0, maxHp: 1, ammo: MAGAZINE, combo: 0, points: 0, mode: 'ready' };
   for (let i = 0; i < MAGAZINE; i++) meters.append(document.createElement('i'));
+  for (let i = 0; i < RELOAD; i++) strip.append(document.createElement('i'));
 
   function haptic(effect) {
     const pattern = HAPTICS[effect];
@@ -123,17 +127,26 @@ export function createPad(ctx) {
     if (!ready || state.mode === 'down') return;
     if (performance.now() - lastShot < SHOT_INTERVAL * 1000 - 8) return;
     lastShot = performance.now();
-    if (send('fire') && state.mode === 'ready' && state.save === null) {
+    if (send('fire') && state.mode === 'ready' && (state.save === null || state.assisting)) {
       haptic('fire');
       flash('fire');
     }
   }
 
+  function tapRecovery(intent) {
+    if (!intent) return;
+    if (!state.motion) send('recover-tap', { intent });
+    else if (intent === 'reload') fire();
+  }
+
   function release(event, canFire) {
     if (!finger || finger.id !== event.pointerId) return;
-    if (canFire && touch && !finger.drag && performance.now() - finger.at < 245) {
-      aimAt(event);
-      fire();
+    if (canFire && !finger.drag && performance.now() - finger.at < 245) {
+      if (finger.recovery) tapRecovery(finger.recovery);
+      else if (touch && state.mode === 'ready') {
+        aimAt(event);
+        fire();
+      }
     }
     finger = null;
     range.removeAttribute('data-pressed');
@@ -143,21 +156,28 @@ export function createPad(ctx) {
   area.addEventListener('pointerdown', (event) => {
     if (!ready || finger || event.button !== 0) return;
     area.setPointerCapture(event.pointerId);
-    if (touch && state.mode !== 'down') aimAt(event);
-    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), drag: false };
+    const recovery = state.mode === 'ready' ? null : state.mode;
+    if (touch && !recovery) aimAt(event);
+    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), drag: false, recovery };
     range.dataset.pressed = 'true';
-    send('trigger', { held: true });
-    if (!touch) fire();
+    if (!recovery) {
+      send('trigger', { held: true });
+      if (!touch) fire();
+    }
   }, listen);
   area.addEventListener('pointermove', (event) => {
-    if (!touch || finger?.id !== event.pointerId || state.mode === 'down') return;
+    if (finger?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - finger.x, event.clientY - finger.y) > 8) finger.drag = true;
-    aimAt(event);
+    if (touch && !finger.recovery && state.mode === 'ready') aimAt(event);
   }, listen);
   area.addEventListener('pointerup', (event) => release(event, true), listen);
   area.addEventListener('pointercancel', (event) => release(event, false), listen);
   area.addEventListener('lostpointercapture', (event) => release(event, false), listen);
-  area.addEventListener('click', (event) => { if (event.detail === 0) fire(); }, listen);
+  area.addEventListener('click', (event) => {
+    if (event.detail !== 0) return;
+    if (state.mode === 'ready') fire();
+    else tapRecovery(state.mode);
+  }, listen);
   area.addEventListener('contextmenu', (event) => event.preventDefault(), listen);
 
   $('.bc-mode').addEventListener('click', () => {
@@ -176,7 +196,11 @@ export function createPad(ctx) {
     xy(dot, aim);
     send('recenter');
   }, listen);
-  $('.bc-reload').addEventListener('click', () => send('reload'), listen);
+  reload.addEventListener('click', () => {
+    if (state.assisting && !state.motion) tapRecovery('assist');
+    else if (state.mode === 'reload') tapRecovery('reload');
+    else send('reload');
+  }, listen);
 
   function renderTargets() {
     const marks = state.targets ?? [];
@@ -194,31 +218,41 @@ export function createPad(ctx) {
   }
 
   function render() {
-    const { hp, maxHp, ammo, points, mode, save, progress } = state;
+    const { hp, maxHp, ammo, points, mode, save, progress = 0, assisting, motion } = state;
     panel.dataset.mode = mode;
     panel.toggleAttribute('data-touch', touch);
     $('.bc-hp').textContent = ready ? `${hp}/${maxHp}` : '–';
-    $('.bc-ammo').textContent = ready ? `${ammo}/${MAGAZINE}` : '–';
+    $('.bc-ammo').textContent = ready ? `${mode === 'reload' ? progress : ammo}/${MAGAZINE}` : '–';
     $('.bc-hp-bar').max = maxHp;
     $('.bc-hp-bar').value = hp;
     $('.bc-score').textContent = `${(points ?? 0).toLocaleString('ko-KR')}점`;
     $('.bc-mode').textContent = touch ? '터치 조준' : '센서 조준';
     $('.bc-mode').title = touch ? '센서로 바꾸기' : '터치로 바꾸기';
-    $('.bc-reload').disabled = mode !== 'ready' || ammo === MAGAZINE;
-    [...meters.children].forEach((pip, index) => pip.toggleAttribute('data-live', ready && index < ammo));
-    const rescuing = save !== null && save !== undefined && !state.wipe;
-    panel.toggleAttribute('data-saving', rescuing);
-    count.hidden = mode === 'ready' && !rescuing || state.wipe;
-    count.max = 1;
-    count.value = progress || 0;
+    reload.disabled = !ready || mode === 'down' || (mode === 'reload' ? motion : ammo === MAGAZINE && !(assisting && !motion));
+    reload.textContent = assisting && !motion ? `P${save} 돕기` : mode === 'reload' && !motion ? '탄약 넣기' : '재장전';
+    reload.toggleAttribute('data-window', ready && state.resupply && mode === 'ready' && !assisting);
+    [...meters.children].forEach((pip, index) => pip.toggleAttribute('data-live', ready && index < (mode === 'reload' ? progress : ammo)));
+    const linking = save != null && !assisting;
+    const down = mode === 'down';
+    const recovering = down || mode === 'reload' || assisting;
+    const goal = down || assisting ? REVIVE : RELOAD;
+    const step = assisting ? state.aidCount : progress;
+    panel.toggleAttribute('data-saving', linking || assisting);
+    strip.hidden = !recovering;
+    [...strip.children].forEach((pip, index) => pip.toggleAttribute('data-seated', recovering && step >= (index + 1) * goal / RELOAD));
+    count.hidden = !recovering && !linking;
+    count.max = linking ? 1 : goal;
+    count.value = linking ? state.linkProgress : step;
     count.setAttribute('aria-label', mode === 'reload' ? '장전 진행' : '구조 진행');
-    const headline = !ready ? '연결 중' : state.wipe ? state.reserve ? '예비 실드' : '작전 종료'
-      : mode === 'down' ? '구조 대기' : mode === 'reload' ? '재장전' : rescuing ? `P${save} 구조` : '발사';
-    const hint = !ready ? '호스트 화면을 확인해 주세요.' : state.wipe ? '구조팀 상태를 확인하세요.'
-      : mode === 'down' ? '길게 눌러 복구하거나 팀원을 기다려요.' : mode === 'reload' ? '탄창을 교체하고 있어요.'
-        : rescuing ? '길게 눌러 팀원을 살려요.' : touch ? '끌어서 조준 · 톡 눌러 발사' : '폰을 겨누고 눌러요';
+    const verb = motion ? '짧게 흔들어요' : '빠르게 톡톡 눌러요';
+    const headline = !ready ? '연결 중' : recovering ? `${step} / ${goal}` : linking ? `P${save} 구조` : '발사';
+    const hint = !ready ? '호스트 화면을 확인해 주세요.'
+      : down ? `복귀 · ${verb}${state.wipe ? ` · ${state.wipeSeconds}초` : ''}`
+        : mode === 'reload' ? `재장전 · ${verb}`
+          : assisting ? `P${save} 구조 · ${motion ? verb : '아래 돕기 버튼을 연타해요'}`
+            : linking ? '길게 눌러 연결한 뒤 복귀를 도와요.' : touch ? '끌어서 조준 · 톡 눌러 발사' : '폰을 겨누고 눌러요';
     $('.bc-readout strong').textContent = headline;
-    $('.bc-readout > span').textContent = hint;
+    $('.bc-hint').textContent = hint;
     area.setAttribute('aria-label', headline + ' · ' + hint);
     warning.hidden = state.warning === null || state.warning === undefined || state.wipe || mode === 'down';
     if (!warning.hidden) circle.style.strokeDasharray = `${state.warning} 1`;
@@ -238,6 +272,10 @@ export function createPad(ctx) {
       render();
     } else if (message.type === 'feedback') {
       haptic(message.weak ? 'weak' : message.effect);
+      if (message.effect === 'round' || message.effect === 'charge') {
+        range.dataset.beat = String(++beat % 2);
+        return;
+      }
       flash(message.effect);
       const text = message.unavailable ? '방향 센서를 사용할 수 없어요.'
         : message.zone ? '구역 확보'
@@ -249,7 +287,7 @@ export function createPad(ctx) {
       panel.dataset.outcome = message.win ? 'clear' : 'failed';
       toast(`${message.label} · 팀 ${message.points.toLocaleString('ko-KR')}점`);
       $('.bc-readout strong').textContent = message.label;
-      $('.bc-readout > span').textContent = message.win ? `${message.grade} 등급` : '작전 보고를 확인해 주세요.';
+      $('.bc-hint').textContent = message.win ? `${message.grade} 등급` : '작전 보고를 확인해 주세요.';
       area.disabled = true;
     }
   });

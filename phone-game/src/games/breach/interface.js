@@ -1,6 +1,6 @@
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { ENEMIES } from './encounters.js';
-import { FLOORS, MAGAZINE, WIPE_SECONDS, livePoints, rescuePoint, scoreFor, teamResult } from './rules.js';
+import { FLOORS, MAGAZINE, RELOAD, REVIVE, livePoints, rescuePoint, scoreFor, teamResult } from './rules.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -97,7 +97,7 @@ export function createInterface(stage, canvas, players, options, presentation) {
     const sight = document.createElement('div');
     sight.className = 'breach-sight';
     sight.style.setProperty('--slot', seat.color);
-    sight.innerHTML = `${sightArt(seat.slot)}<div class="br-sight-label"><b>${slot}</b><div class="br-pips"></div></div>`;
+    sight.innerHTML = `${sightArt(seat.slot)}<div class="br-sight-label"><b>${slot}</b><div class="br-pips"></div><span class="br-charge" hidden></span></div>`;
     const pips = sight.querySelector('.br-pips');
     for (let i = 0; i < MAGAZINE; i++) pips.append(document.createElement('i'));
     root.append(sight);
@@ -105,14 +105,14 @@ export function createInterface(stage, canvas, players, options, presentation) {
     const ghost = document.createElement('div');
     ghost.className = 'br-ghost';
     ghost.style.setProperty('--slot', seat.color);
-    ghost.innerHTML = `<i></i><strong>${slot} 구조</strong><progress max="1"></progress>`;
+    ghost.innerHTML = `<i></i><strong>${slot} 구조</strong><span></span><progress max="${REVIVE}"></progress>`;
     ghost.hidden = true;
     const point = rescuePoint(seat.slot, players.length);
     look(ghost, point.x, point.y);
     root.append(ghost);
     helpers.set(player, ghost);
     return {
-      player, tile, sight, pips, guide, ghost, seen: '', hp: tile.querySelector('progress'),
+      player, tile, sight, pips, guide, ghost, charge: sight.querySelector('.br-charge'), seen: '', hp: tile.querySelector('progress'),
       points: tile.querySelector('header b'), note: tile.querySelector('small')
     };
   });
@@ -130,6 +130,7 @@ export function createInterface(stage, canvas, players, options, presentation) {
     sight.style.setProperty('--label-x', `${offset}px`);
     sight.style.setProperty('--label-y', `${top}px`);
     sight.toggleAttribute('data-flash', elapsed - player.state.lastShot < .09);
+    sight.toggleAttribute('data-insert', elapsed - player.recoveryCueAt < .11);
     const visible = frame < 3 && players.length > 1 && player.state.connected;
     guide.classList.toggle('active', visible);
     if (visible) trace(guide, laneX(pad.slot), .92, aim.x, aim.y);
@@ -200,16 +201,18 @@ export function createInterface(stage, canvas, players, options, presentation) {
       if (i === mission.floor) node.setAttribute('aria-current', 'step');
       else node.removeAttribute('aria-current');
     });
-    signal.hidden = !mission.wipe && mission.phase !== 'clear';
+    const resupply = mission.phase !== 'fight' && players.some(({ state }) => state.mode === 'reload' || state.mode === 'ready' && state.ammo <= MAGAZINE / 2);
+    signal.hidden = !mission.wipe && mission.phase !== 'clear' && !resupply;
     signal.dataset.warning = String(mission.wipe > 0);
     if (!signal.hidden) set(signal, mission.wipe
-      ? `${mission.reserve ? '예비 실드 가동' : '작전 종료'} · ${Math.max(1, Math.ceil(WIPE_SECONDS - mission.wipe))}초`
-      : mission.floor === 3 && mission.wave === 1 ? '코어 정지' : '구역 확보 · 체력 회복');
+      ? `전원 다운 · 복귀까지 ${Math.max(1, Math.ceil(mission.wipeLimit - mission.wipe))}초`
+      : mission.floor === 3 && mission.wave === 1 && mission.phase === 'clear' ? '코어 정지'
+        : resupply ? '이동 중에 탄창을 채워요' : '구역 확보 · 체력 회복');
     go.hidden = mission.phase !== 'fight' || frame >= .29;
     drawTargets(mission, regions);
 
     for (const item of widgets) {
-      const { player, sight, tile, pips, hp, note, points, ghost } = item;
+      const { player, sight, tile, pips, hp, note, points, ghost, charge } = item;
       const state = player.state;
       positionSight(item, mission.elapsed);
       const mode = !state.connected ? 'offline' : state.mode;
@@ -217,17 +220,24 @@ export function createInterface(stage, canvas, players, options, presentation) {
       tile.toggleAttribute('data-hit', mission.elapsed - state.flashAt < .16);
       tile.toggleAttribute('data-shield', state.protectedUntil > mission.elapsed && state.mode === 'ready');
       const label = mode === 'offline' ? '연결 중' : mode === 'down' ? '지원 필요' : mode === 'reload' ? '재장전' : '탄창';
-      set(note, `${label}  ${mode === 'ready' ? state.ammo + '/' + MAGAZINE : ''}`.trim());
+      const steps = mode === 'reload' ? `${state.progress}/${RELOAD}` : mode === 'down' ? `${state.progress}/${REVIVE}` : '';
+      charge.hidden = !steps;
+      set(charge, steps);
+      set(note, `${label}  ${mode === 'ready' ? state.ammo + '/' + MAGAZINE : steps}`.trim());
       hp.max = mission.settings.hp;
       hp.value = state.hp;
       set(points, livePoints(state).toLocaleString('ko-KR'));
-      const display = state.ammo + ':' + mode;
+      const display = state.ammo + ':' + mode + ':' + state.progress;
       if (display !== item.seen) {
         item.seen = display;
-        [...pips.children].forEach((pip, i) => pip.toggleAttribute('data-lit', i < state.ammo && mode === 'ready'));
+        const loaded = mode === 'down' ? Math.floor(state.progress * RELOAD / REVIVE) : mode === 'reload' ? state.progress : state.ammo;
+        [...pips.children].forEach((pip, i) => pip.toggleAttribute('data-lit', i < loaded && mode !== 'offline'));
       }
       ghost.hidden = mission.players.length === 1 || mode !== 'down' || mission.wipe > 0;
-      if (!ghost.hidden) ghost.querySelector('progress').value = state.progress;
+      if (!ghost.hidden) {
+        ghost.querySelector('progress').value = state.progress;
+        set(ghost.querySelector('span'), `${state.progress}/${REVIVE}`);
+      }
     }
   }
 

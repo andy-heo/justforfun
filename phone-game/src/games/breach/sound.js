@@ -8,7 +8,8 @@ const NOTES = [
 export const HAPTICS = {
   fire: [34], miss: [20, 22, 14], hit: [43], weak: [36, 26, 60], blocked: [27, 31, 27],
   kill: [65, 36, 24], civilian: [70, 38, 28], reload: [24, 38, 41],
-  empty: [13, 27, 13], chamber: [21, 21, 31], hold: [47], warning: [20, 58, 29], damage: [91, 45, 36], down: [110, 55, 80],
+  empty: [13, 27, 13], chamber: [21, 21, 31], round: [31], charge: [24], link: [41, 28, 48],
+  hold: [47], warning: [20, 58, 29], damage: [91, 45, 36], down: [110, 55, 80],
   revive: [29, 38, 51, 43, 57], cover: [31, 30, 44], clear: [42, 48, 74, 50, 107],
   fail: [110, 70, 75], recenter: [22], mode: [20, 28, 24], help: [26, 36, 62]
 };
@@ -23,7 +24,10 @@ const TONES = {
   runner: [[760, 89, .24, 'triangle', .19, .05], [431, 73, .24, 'square', .045, .11]],
   sentry: [[1290, 580, .16, 'sine', .13, .04], [666, 172, .30, 'triangle', .14, .10]],
   civilian: [[234, 147, .21, 'sine', .16, .035], [207, 139, .20, 'triangle', .13, .13]],
-  reload: [[418, 268, .097, 'triangle', .13, 0], [617, 741, .14, 'sine', .12, .095]],
+  reload: [[155, 45, .132, 'triangle', .29, 0], [1020, 585, .075, 'triangle', .19, .027], [617, 741, .14, 'sine', .12, .095]],
+  round: [[373, 208, .063, 'triangle', .19, 0], [1200, 720, .041, 'triangle', .07, .012]],
+  charge: [[385, 612, .066, 'sine', .135, 0], [162, 103, .063, 'triangle', .086, 0]],
+  link: [[440, 610, .12, 'triangle', .10, 0], [700, 860, .11, 'sine', .10, .09]],
   chamber: [[358, 618, .088, 'triangle', .13, 0], [195, 135, .094, 'sine', .11, .085]],
   empty: [[262, 133, .081, 'triangle', .17, 0]],
   warning: [[278, 360, .087, 'square', .07, 0], [361, 422, .11, 'sine', .12, .15]],
@@ -45,13 +49,14 @@ const TEXTURES = {
   shield: [1400, .28, .14, 'lowpass'], runner: [840, .17, .12, 'bandpass'],
   sentry: [2360, .18, .10, 'bandpass'], blocked: [2500, .12, .15, 'highpass'],
   empty: [3590, .052, .19, 'highpass'], damage: [855, .20, .23, 'lowpass'],
-  down: [540, .33, .165, 'bandpass'], reload: [3360, .095, .14, 'highpass'],
+  down: [540, .33, .165, 'bandpass'], reload: [3360, .12, .19, 'highpass'],
+  round: [2680, .045, .19, 'highpass'], charge: [1800, .058, .09, 'bandpass'],
   intro: [3100, .37, .11, 'bandpass']
 };
 
 export function createAudio(context, output = context?.destination) {
   const noop = () => {};
-  if (!context) return { play: noop, music: noop, dispose: noop };
+  if (!context) return { play: noop, ratchet: noop, music: noop, dispose: noop };
   const master = context.createDynamicsCompressor();
   master.threshold.value = -19;
   master.knee.value = 15;
@@ -98,9 +103,9 @@ export function createAudio(context, output = context?.destination) {
     node.stop(start + length + .004);
   }
 
-  function play(effect, when = context.currentTime, manual = false) {
+  function play(effect, when = context.currentTime, manual = false, pitch = 1) {
     if (!manual && context.state !== 'running') return;
-    const variation = effect === 'fire' ? [.91, 1, 1.09][lastShot++ % 3] : 1;
+    const variation = effect === 'fire' ? [.91, 1, 1.09][lastShot++ % 3] : pitch;
     for (const [from, end, length, type, volume, delay] of TONES[effect] ?? []) {
       tone(master, when, from * variation, end * variation, length, type, volume, delay);
     }
@@ -128,6 +133,11 @@ export function createAudio(context, output = context?.destination) {
     }
   }
 
+  function ratchet(effect, count, goal, delay = 0, when = context.currentTime, manual = false) {
+    const pitch = .76 * 2 ** ((count - 1) / (goal - 1) * .94);
+    play(effect, when + delay, manual, pitch);
+  }
+
   function music(floor, active, when = context.currentTime, manual = false) {
     if ((!manual && context.state !== 'running') || !active) return;
     if (floorWas !== floor || nextBeat < when - .24) {
@@ -146,5 +156,5 @@ export function createAudio(context, output = context?.destination) {
     }
   }
 
-  return { play, music, dispose() { bed.disconnect(); master.disconnect(); limiter.disconnect(); } };
+  return { play, ratchet, music, dispose() { bed.disconnect(); master.disconnect(); limiter.disconnect(); } };
 }

@@ -1,7 +1,7 @@
 import { aimFromOrientation } from '../../platform/sensors.js';
 import game, { difficultyChoices } from './game.js';
 import {
-  advance, beginReload, createMission, endMission, laneAim, livePoints, pickHit, rescuePoint,
+  advance, beginReload, canAssist, createMission, endMission, laneAim, livePoints, MAGAZINE, pickHit, recover, rescueLink, rescuePoint,
   scoreFor, shoot, smoothAim, teamResult, updateRescue
 } from './rules.js';
 import { createAudio } from './sound.js';
@@ -35,7 +35,9 @@ export function createGame(ctx) {
       pad, state: mission.players[index],
       aim: laneAim(pad.slot, ids.length), aimedAt: 0, zero,
       touch: !ctx.demo && (!orientation(zero) || pad.calibration?.some(({ skipped }) => skipped)),
-      held: false, heldAt: 0, lastEmpty: -Infinity, rescue: null, nextBot: .78 + index * .18,
+      motion: pad.calibration?.some(({ kind, skipped }) => kind === 'shake' && !skipped) ?? false,
+      seenShakes: pad.input.shakes, recoveryCueAt: -Infinity, lastRecoveryTap: -Infinity,
+      held: false, heldAt: 0, lastEmpty: -Infinity, nextBot: .78 + index * .18,
       sentAt: -Infinity, lastStatus: ''
     };
   });
@@ -79,10 +81,9 @@ export function createGame(ctx) {
 
   function rescueTarget(player) {
     if (ids.length < 2 || mission.wipe > 0) return null;
-    if (player.state.mode === 'down') return player;
     if (player.state.mode !== 'ready') return null;
     return players.find((ally) => {
-      if (ally === player || ally.state.mode !== 'down' || !ally.state.connected) return false;
+      if (ally === player || !canAssist(ally.state)) return false;
       const beacon = rescuePoint(ally.pad.slot, ids.length);
       return Math.hypot((player.aim.x - beacon.x) * 1.53, player.aim.y - beacon.y) < .145;
     }) ?? null;
@@ -143,9 +144,17 @@ export function createGame(ctx) {
         audio.play('chamber');
         tell(player, 'chamber');
       }
+    } else if (event.type === 'recover-tap') {
+      const { state } = player;
+      if (player.motion || mission.elapsed - player.lastRecoveryTap < .08) return;
+      const assisting = event.intent === 'assist';
+      if (assisting ? !rescueLink(mission, state) : !['down', 'reload'].includes(state.mode) || event.intent !== state.mode) return;
+      player.lastRecoveryTap = mission.elapsed;
+      applyRecovery(player, 1, assisting);
+      return;
     } else if (event.type === 'trigger' || event.type === 'fire') {
       const packet = player.touch ? event.aim : event.orientation;
-      if (packet) updateAim(player, performance.now(), packet);
+      if (packet && player.state.mode === 'ready') updateAim(player, performance.now(), packet);
       if (event.type === 'fire') fire(player);
       else {
         player.held = event.held === true;
@@ -161,10 +170,30 @@ export function createGame(ctx) {
 
   function quarter(value) { return Math.round(value * 100) / 100; }
 
+  function applyRecovery(player, count, assist) {
+    const events = recover(mission, player.state, count, assist);
+    events.forEach((event, index) => process(event, index * .028));
+    if (!events.length) return;
+    const recipient = players.find(({ state }) => state === events[0].player);
+    if (recipient !== player) sendStatus(player, true);
+    sendStatus(recipient, true);
+  }
+
+  function sampleShakes(player, active) {
+    const total = player.pad.input.shakes;
+    const count = total - player.seenShakes;
+    player.seenShakes = total;
+    if (!active || count <= 0) return;
+    player.motion = true;
+    applyRecovery(player, count, true);
+  }
+
   function sendStatus(player, immediate = false) {
     if (ctx.demo || !immediate && mission.elapsed - player.sentAt < .085) return;
     const { state, pad } = player;
     const possible = rescueTarget(player);
+    const linked = rescueLink(mission, state);
+    const ally = linked ? players.find((entry) => entry.state === linked) : possible;
     const threats = mission.targets.filter((target) => target.victim === pad.id);
     const next = threats.reduce((first, target) => !first || target.attack < first.attack ? target : first, null);
     const warning = next ? quarter(Math.max(0, Math.min(1,
@@ -172,9 +201,11 @@ export function createGame(ctx) {
     const payload = {
       type: 'status', mode: state.mode, hp: state.hp, maxHp: mission.settings.hp,
       ammo: state.ammo, points: livePoints(state), combo: state.combo,
-      progress: quarter(possible?.state.progress ?? state.progress),
-      save: possible?.pad.slot ?? null, reserve: mission.reserve, wipe: mission.wipe > 0,
-      touch: player.touch, sensor: orientation(pad.input.state?.o),
+      progress: state.progress, linkProgress: quarter(state.linkProgress), aidCount: linked?.progress ?? 0,
+      save: ally?.pad.slot ?? null, assisting: Boolean(linked),
+      wipe: mission.wipe > 0, wipeSeconds: Math.max(0, Math.ceil(mission.wipeLimit - mission.wipe)),
+      resupply: mission.phase !== 'fight' && state.ammo < MAGAZINE,
+      motion: player.motion, touch: player.touch, sensor: orientation(pad.input.state?.o),
       aim: [quarter(player.aim.x), quarter(player.aim.y)], targets: snapshot, warning
     };
     const serialized = JSON.stringify(payload);
@@ -199,7 +230,7 @@ export function createGame(ctx) {
     }
   }
 
-  function process(event) {
+  function process(event, delay = 0) {
     const player = players.find(({ state }) => state === event.player);
     if (event.type === 'wave') {
       audio.play('wave');
@@ -211,15 +242,28 @@ export function createGame(ctx) {
       return;
     }
     if (!player) return;
+    if (event.type === 'round' || event.type === 'charge') {
+      player.recoveryCueAt = mission.elapsed;
+      audio.ratchet(event.type, event.count, event.goal, delay);
+      tell(player, event.type);
+      if (event.source !== event.player) {
+        const helper = players.find(({ state }) => state === event.source);
+        tell(helper, 'charge');
+      }
+      return;
+    }
     audio.play(event.type);
     if (event.type === 'damage' || event.type === 'down') {
       world.incoming(regions.find(({ target, weak }) => target === event.target && weak));
       view.effect(player, { kind: event.type, label: event.type === 'down' ? '지원 필요' : '피격' });
     }
-    if (event.type === 'revive' && event.by && event.by !== event.player) {
-      const helper = players.find(({ state }) => state === event.by);
-      tell(helper, 'help');
-      view.effect(helper, { kind: 'revive', label: '구조 완료 +320' });
+    if (event.type === 'revive') {
+      for (const contributor of event.helpers) {
+        const helper = players.find(({ state }) => state === contributor);
+        tell(helper, 'help');
+        view.effect(helper, { kind: 'revive', label: '구조 완료 +320' });
+        sendStatus(helper, true);
+      }
     }
     tell(player, event.type);
     sendStatus(player, true);
@@ -227,6 +271,13 @@ export function createGame(ctx) {
 
   function bot(player, dt) {
     const { state } = player;
+    if (state.mode !== 'ready') {
+      if (mission.elapsed > player.nextBot) {
+        applyRecovery(player, 1, false);
+        player.nextBot = mission.elapsed + .205;
+      }
+      return;
+    }
     const good = regions.filter(({ target, weak }) => weak && target.hp && target.open !== false);
     const selected = good.find(({ target }) => target.victim !== null) ?? good[state.shots % Math.max(1, good.length)];
     const objective = selected ?? { x: Math.sin(mission.elapsed * 1.3) * .51, y: -.09 };
@@ -289,7 +340,10 @@ export function createGame(ctx) {
     const dt = Math.min(.10, frameMs / 1000);
     previous = now;
     if (ctx.paused) {
-      for (const player of players) player.held = false;
+      for (const player of players) {
+        player.held = false;
+        sampleShakes(player, false);
+      }
       return;
     }
     if (!heardIntro && ctx.audio?.state === 'running') {
@@ -317,11 +371,13 @@ export function createGame(ctx) {
       const helpers = [];
       for (const player of players) {
         player.state.connected = ctx.demo || player.pad.input.alive;
-        if (ctx.demo || !player.state.connected) {
+        if (ctx.demo) continue;
+        sampleShakes(player, player.state.connected);
+        if (!player.state.connected) {
           player.held = false;
           continue;
         }
-        updateAim(player, now);
+        if (player.state.mode === 'ready') updateAim(player, now);
         if (!player.held || mission.elapsed - player.heldAt < .18) continue;
         const ally = rescueTarget(player);
         if (ally) helpers.push({ from: player.state, to: ally.state.id });

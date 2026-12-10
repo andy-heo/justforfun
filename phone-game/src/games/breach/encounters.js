@@ -19,7 +19,7 @@ export function makeEncounter(floor, wave, count, settings) {
   const depth = wave ? -9 : -1;
   if (floor === 3 && wave === 1) {
     return Array.from({ length: 3 }, (_, i) => makeTarget(i, 'core', (i - 1) * 1.62, depth,
-      3 + Math.floor(count / 2) + settings.armor, 4.1 + i * 1.18, .14, { y: i === 1 ? 2.78 : 2.02 }));
+      3 + Math.floor(count / 2) + Number(count > 1) * settings.armor, 4.1 + i * 1.18, .14, { y: i === 1 ? 2.78 : 2.02 }));
   }
   const opening = floor === 0 && wave === 0;
   const size = Math.min(4, (opening ? 2 : 3) + Math.floor(count / 2));
@@ -27,7 +27,7 @@ export function makeEncounter(floor, wave, count, settings) {
   const targets = plan.slice(0, size).map(([archetype, x, offset], i) => {
     const armor = floor > 0 && archetype === 'shield' ? settings.armor : 0;
     const hp = archetype === 'runner' ? 1 + Number(count >= 3) : 2 + armor;
-    const start = (opening ? 4.5 : 3.6) + i * 1.14;
+    const start = (opening ? 4.5 : 4.0) + i * 1.14;
     return makeTarget(i, archetype, x, depth - offset, hp, start, settings.windup);
   });
   if (floor < 2) {

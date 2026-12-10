@@ -4,10 +4,12 @@ import game from '../src/games/breach/game.js';
 import { characterMotion, entranceFor } from '../src/games/breach/motion.js';
 import { createQualityController, QUALITY } from '../src/games/breach/quality.js';
 import { HAPTICS } from '../src/games/breach/sound.js';
+import { ShakeDetector } from '../src/platform/sensors.js';
+import { PadInput } from '../src/shared/input.js';
 import {
-  FLOORS, MAGAZINE, RELOAD_SECONDS, RESCUE_SECONDS, SELF_SECONDS, WIPE_SECONDS,
+  FLOORS, MAGAZINE, RELOAD, RESCUE_SECONDS, REVIVE, WIPE_SECONDS,
   advance, beginReload, createMission, damage, encounter, endMission, laneAim, livePoints,
-  pickHit, rescuePoint, scoreFor, shoot, smoothAim, teamResult, travelTime, updateRescue
+  pickHit, recover, rescueLink, rescuePoint, scoreFor, shoot, smoothAim, teamResult, travelTime, updateRescue
 } from '../src/games/breach/rules.js';
 
 function fight(ids = [1], options) {
@@ -62,7 +64,7 @@ test('방패는 몸통과 닫힌 렌즈를 막고 열린 렌즈에는 약점 피
   assert.ok(shield.freezeUntil - mission.elapsed >= .06);
 });
 
-test('탄창 재장전은 한 번 누르거나 다 쓰면 시작하고 약 0.6초 안에 끝나요', () => {
+test('탄창은 시간만으로 채워지지 않고 열 번 세면 마지막 탄약과 장전 완료를 알려요', () => {
   const mission = fight();
   const [player] = mission.players;
   assert.equal(beginReload(player), false);
@@ -74,24 +76,53 @@ test('탄창 재장전은 한 번 누르거나 다 쓰면 시작하고 약 0.6�
   assert.equal(player.mode, 'reload');
   assert.equal(player.ammo, 0);
   assert.equal(shoot(mission, player, null), null);
-  advance(mission, RELOAD_SECONDS - .05);
-  assert.ok(player.progress > .8);
-  assert.equal(advance(mission, .05)[0].type, 'reload');
+  advance(mission, 2.2);
+  assert.equal(player.progress, 0);
+  assert.equal(recover(mission, player, RELOAD - 1).length, 9);
+  assert.equal(player.mode, 'reload');
+  assert.deepEqual(recover(mission, player, 1).map(({ type, count }) => [type, count]), [['round', 10], ['reload', undefined]]);
   assert.equal(player.ammo, MAGAZINE);
   assert.equal(player.mode, 'ready');
   player.ammo = 5;
-  assert.equal(beginReload(player), true);
+  assert.equal(recover(mission, player, 1)[0].count, 1);
+  assert.equal(player.mode, 'reload');
 });
 
-test('쓰러진 싱글 플레이어가 예비 실드로 3초 만에 복귀하고 소진하면 종료해요', () => {
-  const mission = createMission([1], { difficulty: 'hard' });
+test('플랫폼 왕복 감지기와 패킷 누계로 열 번을 약 2초에 장전해요', () => {
+  const mission = fight();
   const [player] = mission.players;
+  player.ammo--;
+  const detector = new ShakeDetector();
+  const input = new PadInput();
+  let previous = 0;
+  let frame = 0;
+  for (let i = 0; i < RELOAD; i++) {
+    const t = i * 225;
+    detector.update([0, 0, 9.8], t, [0, 0, 0]);
+    detector.update([9, 0, 9.8], t + 7, [9, 0, 0]);
+    detector.update([-9, 0, 9.8], t + 43, [-9, 0, 0]);
+    input.accept({ t: 's', n: ++frame, b: 0, o: null, a: null, r: null, k: detector.count });
+    recover(mission, player, input.shakes - previous);
+    previous = input.shakes;
+    assert.equal(player.mode, i < 9 ? 'reload' : 'ready');
+  }
+  assert.equal(detector.count, 10);
+  assert.equal(player.ammo, MAGAZINE);
+});
+
+test('전원 다운 타이머와 예비 실드는 시간을 벌고, 홀로 복귀하려면 50회가 필요해요', () => {
+  const mission = fight([1], { difficulty: 'hard' });
+  const [player] = mission.players;
+  const clock = mission.clock;
   down(mission, player);
-  advance(mission, WIPE_SECONDS - .1);
+  advance(mission, 3);
   assert.equal(mission.result, null);
-  assert.ok(mission.clock < 1);
-  const revived = advance(mission, .1);
-  assert.equal(revived.at(-1).type, 'revive');
+  assert.equal(mission.clock - clock, .75);
+  assert.equal(player.mode, 'down');
+  assert.ok(mission.wipeLimit > WIPE_SECONDS);
+  recover(mission, player, REVIVE - 1);
+  assert.equal(player.mode, 'down');
+  assert.equal(recover(mission, player, 1).at(-1).type, 'revive');
   assert.equal(player.hp, 3);
   assert.equal(mission.reserve, 0);
   assert.ok(player.protectedUntil > mission.elapsed);
@@ -100,31 +131,46 @@ test('쓰러진 싱글 플레이어가 예비 실드로 3초 만에 복귀하고
   assert.equal(mission.result, 'failed');
 });
 
-test('구조는 같은 팀원을 1.5초 유지해야 끝나고 중단하면 초기화해요', () => {
+test('팀원 연결은 1.5초를 유지해야 열리고, 함께 넣은 50회째에만 복귀해요', () => {
   const m = fight([1, 2, 3]);
   const [helper, downed, other] = m.players;
   down(m, downed);
   updateRescue(m, [{ from: helper, to: 2 }], RESCUE_SECONDS - .10);
-  assert.ok(downed.progress > .85);
+  assert.ok(helper.linkProgress > .85);
   updateRescue(m, [], .04);
-  assert.equal(downed.progress, 0);
-  updateRescue(m, [{ from: helper, to: 2 }], .7);
-  updateRescue(m, [{ from: other, to: 2 }], .9);
+  assert.equal(helper.linkProgress, 0);
+  recover(m, downed, 24);
+  const held = [{ from: other, to: 2 }];
+  updateRescue(m, held, .9);
+  assert.equal(rescueLink(m, other), null);
+  assert.equal(updateRescue(m, held, .61)[0].type, 'link');
+  assert.equal(rescueLink(m, other), downed);
+  assert.equal(rescueLink({ ...m, elapsed: other.assistUntil }, other), null);
+  assert.equal(downed.progress, 24);
+  recover(m, other, 30);
   assert.equal(downed.mode, 'down');
-  assert.equal(updateRescue(m, [{ from: other, to: 2 }], .61)[0].by, other);
+  assert.equal(downed.progress, 49);
+  assert.equal(rescueLink(m, other), null);
+  assert.equal(other.saves, 0);
+  assert.deepEqual(recover(m, downed, 1).at(-1).helpers, [other]);
   assert.equal(other.saves, 1);
   assert.equal(helper.saves, 0);
   assert.equal(downed.mode, 'ready');
   assert.equal(m.reserve, 2);
+  down(m, downed);
+  assert.equal(rescueLink(m, other), null);
 });
 
-test('자력 복구는 팀원 구조보다 오래 걸리고 보너스를 주지 않아요', () => {
+test('대기하거나 혼자 길게 눌러도 이미 채운 복귀 횟수는 바뀌지 않아요', () => {
   const m = fight([1, 2]);
   const [player] = m.players;
   down(m, player);
   const held = [{ from: player, to: 1 }];
+  recover(m, player, 4);
   assert.equal(updateRescue(m, held, RESCUE_SECONDS).length, 0);
-  assert.equal(updateRescue(m, held, SELF_SECONDS - RESCUE_SECONDS + .03)[0].type, 'revive');
+  advance(m, 2);
+  assert.equal(player.progress, 4);
+  assert.equal(player.mode, 'down');
   assert.equal(player.saves, 0);
 });
 
@@ -183,7 +229,7 @@ test('마지막 적에게 피격 정지와 짧은 슬로 모션을 적용하고 
     assert.equal(m.phase, 'fight');
     m.targets.filter(({ kind }) => kind !== 'civilian').forEach((target) => { target.hp = 0; });
     assert.equal(advance(m, .02)[0].type, 'zone');
-    advance(m, 1.01);
+    advance(m, 1.36);
   }
   assert.equal(m.result, 'clear');
   assert.equal(m.zones, 8);
@@ -226,7 +272,7 @@ test('화면이 계속 느리면 해상도와 효과를 단계적으로 줄여�
 });
 
 test('진동 신호는 입력, 명중, 실패와 승리를 서로 다르게 알려요', () => {
-  const effects = ['fire', 'hit', 'miss', 'weak', 'reload', 'clear', 'fail', 'down', 'recenter', 'mode'];
+  const effects = ['fire', 'hit', 'miss', 'weak', 'round', 'charge', 'link', 'reload', 'clear', 'fail', 'down', 'recenter', 'mode'];
   assert.equal(new Set(effects.map((effect) => HAPTICS[effect].join(','))).size, effects.length);
   assert.ok(HAPTICS.fire[0] >= 30);
   assert.ok(new Set(FLOORS.flatMap((_, floor) => [0, 1, 2, 3, 4, 5].map((id) => entranceFor(floor, 0, id)))).size >= 6);
