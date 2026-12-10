@@ -79,5 +79,8 @@ body:has(.party-hud) #play-tools { z-index:5; }
 .party-head-tag>span{margin:0;flex:none}
 
 .party-nameplate b .party-tag-name{margin:0;color:inherit}
-.redlight-hud .party-head-tag{overflow:visible}
-.redlight-hud .party-head-tag::after{content:'';position:absolute;left:50%;top:100%;width:2px;height:28px;background:var(--slot);opacity:.86}
+.redlight-hud .party-head-tag{box-sizing:border-box;overflow:visible;font-size:18px;line-height:22px}
+.redlight-hud .party-head-tag b{flex:1 1 auto;overflow:hidden}
+.redlight-hud .party-head-tag b .room-avatar{display:inline-flex;--room-avatar-size:22px;flex:0 0 22px}
+.redlight-hud .party-head-tag>span{flex:0 0 auto;margin-left:4px;font-variant-numeric:tabular-nums}
+.redlight-hud .party-head-tag::after{content:'';position:absolute;left:50%;top:100%;width:2px;height:hypot(28px,var(--head-offset,0px));background:var(--slot);opacity:.86;transform-origin:top;transform:rotate(atan2(calc(-1 * var(--head-offset,0px)),28px))}

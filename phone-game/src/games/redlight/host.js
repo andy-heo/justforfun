@@ -378,7 +378,7 @@ export function createGame(ctx) {
       look.lerp(lookGoal, mix);
       world.camera.lookAt(look);
       shot = nextShot;
-      anchorHeadChips(labels, world.camera, item => !(shot === 'caught' && item.actor === caught?.actor));
+      anchorHeadChips(labels, world.camera, item => !(shot === 'caught' && item.actor === caught?.actor), 134);
       if (human && !ending && !counting) hint.textContent += ' · 술래 ' + nameOf(human) + ' ' + tagScore + '점';
       world.render(dt);
     }

@@ -59,7 +59,7 @@ export function raceStrip(parent, elements) {
   return values => values.forEach((ratio, i) => dots[i].style.left = (5 + 90 * ratio) + '%');
 }
 
-export function anchorHeadChips(items, camera, include = () => true) {
+export function anchorHeadChips(items, camera, include = () => true, minWidth = 0) {
   camera.updateMatrixWorld();
   const stage = items[0]?.node.parentElement;
   if (!stage) return;
@@ -77,19 +77,43 @@ export function anchorHeadChips(items, camera, include = () => true) {
     const x = (point.x + 1) * width / 2;
     const y = (1 - point.y) * height / 2 - 35;
     if (point.z < -1 || point.z > 1 || x < 25 || x > width - 25 || y < 72 || y > height) continue;
-    anchors.push({ item, x, y });
+    anchors.push({ item, x, y, center: x });
   }
-  for (const { item, x, y } of anchors) {
-    let maxWidth = Math.min(176, 2 * x - 10, 2 * (width-x) - 10);
+  if (minWidth) {
+    const margin = minWidth / 2 + 5;
+    const spacing = minWidth + 6;
+    anchors.sort((a, b) => a.x - b.x);
+    anchors.forEach((anchor, i) => {
+      anchor.center = Math.max(margin, Math.min(width - margin, anchor.x));
+      for (const previous of anchors.slice(0, i)) {
+        if (Math.abs(previous.y - anchor.y) < 34) anchor.center = Math.max(anchor.center, previous.center + spacing);
+      }
+    });
+    for (let i = anchors.length - 1; i >= 0; i--) {
+      const anchor = anchors[i];
+      anchor.center = Math.min(anchor.center, width - margin);
+      for (const next of anchors.slice(i + 1)) {
+        if (Math.abs(next.y - anchor.y) < 34) anchor.center = Math.min(anchor.center, next.center - spacing);
+      }
+    }
+  }
+  for (const { item, x, y, center } of anchors) {
+    let maxWidth = Math.min(176, 2 * center - 10, 2 * (width-center) - 10);
     for (const other of anchors) {
-      if (other.item !== item && Math.abs(other.y-y) < 40) maxWidth = Math.min(maxWidth, Math.abs(other.x-x) - 6);
+      if (other.item !== item && Math.abs(other.y-y) < (minWidth ? 34 : 40)) {
+        maxWidth = Math.min(maxWidth, Math.abs(other.center-center) - 6);
+      }
     }
     if (maxWidth < 28) continue;
     const { node } = item;
     node.classList.add('party-head-tag');
     node.classList.toggle('party-head-tag-small', maxWidth < 103);
-    node.style.maxWidth = maxWidth + 'px';
-    node.style.left = x + 'px';
+    node.style.maxWidth = Math.max(minWidth, maxWidth) + 'px';
+    node.style.left = center + 'px';
+    if (minWidth) {
+      node.style.minWidth = minWidth + 'px';
+      node.style.setProperty('--head-offset', (x - center) + 'px');
+    }
     node.style.top = y + 'px';
     node.hidden = false;
   }
