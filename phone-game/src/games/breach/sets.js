@@ -5,7 +5,7 @@ import { FLOORS } from './rules.js';
 import { seededRandom } from './materials.js';
 
 export const THEMES = [
-  { fog: 0x394f59, wall: 0xa59786, frame: 0x344951, accent: 0x76e5c9, practical: 0xffd39b, sky: 0xa5bbc6, key: 0xffddbd, exposure: 1.02 },
+  { fog: 0x304764, wall: 0x82736c, frame: 0x334861, accent: 0x70c6ff, practical: 0xffb462, sky: 0x849fd4, key: 0xffdbaf, exposure: 1.07 },
   { fog: 0x465168, wall: 0x97a2ae, frame: 0x424c65, accent: 0x8cbbf1, practical: 0xe0eaff, sky: 0xa0b9e3, key: 0xe0e7ff, exposure: 1.13 },
   { fog: 0x211c30, wall: 0x6c6475, frame: 0x333346, accent: 0x7ed1d7, practical: 0xff8771, sky: 0x7a80a7, key: 0xe2bdd9, exposure: 1.16 },
   { fog: 0x404761, wall: 0x647481, frame: 0x35455d, accent: 0xffc87c, practical: 0xffdfb0, sky: 0x91a5dc, key: 0xffc3a0, exposure: 1.18 }
@@ -180,7 +180,45 @@ function rack(kit, set, x, z, index) {
 }
 
 function lobbyFurnishings(kit, set, screen) {
-  const { material: m, bevel, box, tube } = kit;
+  const { material: m, bevel, box, tube, plane } = kit;
+  const skyline = kit.graphic(1280, 380, (ctx) => {
+    const sky = ctx.createLinearGradient(0, 0, 0, 380);
+    sky.addColorStop(0, '#254288');
+    sky.addColorStop(.64, '#6e75b2');
+    sky.addColorStop(1, '#e3a08f');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, 1280, 380);
+    const random = seededRandom(9481);
+    for (let row = 0; row < 2; row++) {
+      let x = 0;
+      while (x < 1280) {
+        const w = 37 + Math.floor(random() * 63);
+        const h = 72 + Math.floor(random() * (row ? 240 : 155));
+        const y = 380 - h;
+        ctx.fillStyle = row ? '#162e51' : '#3c5181';
+        ctx.fillRect(x, y, w, h);
+        ctx.fillRect(x + 9, y - 8, w * .55, 10);
+        for (let winY = y + 17; winY < 374; winY += 19) for (let winX = x + 8; winX < x + w - 4; winX += 11) {
+          if (random() < .40) {
+            ctx.fillStyle = random() < .25 ? '#f1bd88' : '#8aaee0';
+            ctx.fillRect(winX, winY, 4, 6);
+          }
+        }
+        x += w + 7 + Math.floor(random() * 21);
+      }
+    }
+  });
+  plane(set, skyline, 0, 3.0, -26.83, 19.7, 4.31);
+  const steel = m(0x26394f, 'metal');
+  for (let i = -4; i <= 4; i++) {
+    const beam = box(set, steel, i * 2.25, 3.03, -26.72, .12, 4.41, .08);
+    beam.rotation.z = i % 2 ? .15 : -.15;
+  }
+  for (const side of [-1, 1]) {
+    box(set, m(0x64b7ff, 'light'), side * 2.66, 5.25, -7.7, .095, .056, 34.9);
+    box(set, m(0xf9a463, 'light'), side * 9.18, 1.99, -10.2, .11, 2.63, .11);
+    box(set, m(0xffa970, 'light'), side * 9.18, 1.99, 4.9, .11, 2.63, .11);
+  }
   for (const side of [-1, 1]) {
     for (const z of [9.5, -3.8, -15.5]) planter(kit, set, side * 7.2, z);
     for (const z of [3, -9.5, -20.2]) glassBay(kit, set, side, z, true);

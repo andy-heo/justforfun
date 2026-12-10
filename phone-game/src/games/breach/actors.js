@@ -42,7 +42,11 @@ export function createActors(kit) {
 
     const limbs = [];
     const guard = target.kind === 'guard';
-    const paint = m(target.color ? 0xbf5a43 : 0x994b49, 'gloss');
+    const shield = target.archetype === 'shield';
+    const sentry = target.archetype === 'sentry';
+    const paint = m(shield ? 0x45617c : sentry ? 0x654c93 : 0x286e79, 'gloss');
+    const gold = m(0xffb04c, 'light');
+    const brace = m(0xc1a782, 'metal');
     const secondary = m(0xa76854, 'metal');
     const trousers = m(guard ? 0x495b6b : 0x617686, 'fabric');
     const sleeve = guard ? steel : m(0xc1c3b9, 'fabric');
@@ -56,11 +60,21 @@ export function createActors(kit) {
       knee.position.set(side * .02, -.42, 0);
       group.add(hip);
       hip.add(knee);
-      bevel(hip, trousers, 0, -.20, 0, .294, .55, .35);
-      bevel(knee, guard ? steel : trousers, side * .009, -.17, -.016, .272, .46, .32);
-      bevel(knee, guard ? black : leather, side * .014, -.379, .091, .30, .24, .60);
-      box(knee, joint, side * .014, -.455, .11, .306, .052, .553);
-      if (guard) {
+      if (shield) {
+        const trackX = side * .51;
+        bevel(group, black, trackX, .36, 0, .49, .75, 1.30);
+        for (const wheelZ of [-.32, .31]) {
+          tube(group, steel, trackX + side * .23, .35, wheelZ, .55, .082, .55).rotation.z = Math.PI / 2;
+          tube(group, brace, trackX + side * .28, .35, wheelZ, .22, .058, .22).rotation.z = Math.PI / 2;
+        }
+        for (let j = 0; j < 7; j++) box(group, joint, trackX, .72, j * .16 - .48, .49, .074, .08);
+      } else {
+        bevel(hip, trousers, 0, -.20, 0, .294, .55, .35);
+        bevel(knee, guard ? steel : trousers, side * .009, -.17, -.016, .272, .46, .32);
+        bevel(knee, guard ? black : leather, side * .014, -.379, .091, .30, .24, .60);
+        box(knee, joint, side * .014, -.455, .11, .306, .052, .553);
+      }
+      if (guard && !shield) {
         bevel(knee, paint, 0, -.028, .14, .251, .23, .151);
         bevel(knee, secondary, side * .016, -.26, .13, .172, .29, .13);
         for (let i = 0; i < 3; i++) box(knee, black, 0, -.33 + i * .047, .199, .134, .016, .025);
@@ -79,6 +93,14 @@ export function createActors(kit) {
         bevel(shoulder, paint, side * .014, .021, .012, .377, .247, .375).rotation.z = side * .16;
         bevel(elbow, black, side * .038, -.09, .177, .238, .285, .30);
         box(elbow, chargingCore, side * .038, -.059, .335, .121, .040, .026);
+        if (shield) {
+          bevel(shoulder, brace, side * .18, -.078, .03, .35, .32, .43);
+          bevel(elbow, paint, side * .14, -.095, .24, .295, .33, .38);
+          tube(elbow, steel, side * .18, -.18, .46, .21, .17, .21).rotation.x = Math.PI / 2;
+        } else if (sentry && side === 1) {
+          bevel(elbow, black, .11, -.031, .233, .21, .23, .61);
+          tube(elbow, chargingCore, .11, -.031, .56, .11, .045, .11).rotation.x = Math.PI / 2;
+        }
       } else {
         box(torso, m(0xf7dd70, 'fabric'), side * .197, 1.45, .245, .075, .45, .031).rotation.z = side * .15;
         bevel(torso, leather, side * .277, 1.04, .17, .147, .166, .147);
@@ -87,7 +109,23 @@ export function createActors(kit) {
     }
     bevel(torso, guard ? joint : leather, 0, .975, 0, .73, .22, .42);
     bevel(torso, guard ? steel : vest, 0, 1.334, .003, .79, .64, .49);
-    if (guard) {
+    if (shield) {
+      bevel(torso, paint, 0, 1.185, .105, 1.37, .91, .71);
+      bevel(torso, brace, 0, .88, .50, 1.01, .182, .20);
+      for (const side of [-1, 1]) {
+        const gutter = bevel(torso, steel, side * .44, 1.42, .49, .21, .37, .16);
+        gutter.rotation.z = side * .32;
+        box(torso, gold, side * .49, 1.17, .475, .09, .067, .032);
+      }
+      bevel(head, paint, 0, 1.93, .04, 1.12, .76, .76);
+      const ring = primitive(torus, head, brace, 0, 1.927, .426, .82, .82, .74);
+      ring.rotation.z = Math.PI / 4;
+      tube(head, black, 0, 1.93, .433, .72, .20, .72).rotation.x = Math.PI / 2;
+      round(head, gold, 0, 1.93, .545, .53, .52, .29);
+      const shutter = bevel(head, steel, 0, 1.927, .652, .53, .50, .105);
+      shutter.userData.closedOnly = true;
+      box(head, litCore, 0, 2.27, .315, .42, .061, .08);
+    } else if (guard) {
       for (const side of [-1, 1]) {
         bevel(torso, paint, side * .202, 1.49, .172, .395, .39, .27).rotation.z = side * .105;
         for (let i = 0; i < 3; i++) tube(torso, black, side * .28, 1.36 + i * .076, .312, .061, .031, .061).rotation.x = Math.PI / 2;
@@ -103,6 +141,10 @@ export function createActors(kit) {
         box(head, litCore, side * .125, 2.026, .420, .174, .071, .026);
       }
       bevel(head, steel, 0, 1.832, .290, .375, .16, .231);
+      if (sentry) {
+        tube(head, brace, .22, 2.32, .092, .058, .31, .058);
+        round(head, chargingCore, .22, 2.482, .092, .115, .12, .115);
+      }
     } else {
       box(torso, m(0xf0d078, 'fabric'), 0, 1.324, .248, .696, .105, .046);
       box(torso, m(0xe7f5e6), -.129, 1.496, .258, .15, .118, .032);
@@ -118,7 +160,7 @@ export function createActors(kit) {
 
     return {
       group, limbs, spine, neck, head, torso,
-      headCenter: new Vector3(0, 2.015, .42),
+      headCenter: shield ? new Vector3(0, 1.93, .59) : new Vector3(0, 2.015, .42),
       bodyCenter: new Vector3(0, 1.29, .27)
     };
   }
@@ -131,7 +173,9 @@ export function createActors(kit) {
     group.visible = pose.visible;
     group.position.set(pose.moveX, pose.moveY - pose.crouch * .36, pose.moveZ);
     group.rotation.set(target.downAt !== null && !pedestrian ? pose.pitch : 0, pose.turn, pose.tilt);
-    group.scale.setScalar(pose.scale);
+    const shape = target.archetype;
+    group.scale.set(pose.scale * (shape === 'shield' ? 1.12 : shape === 'runner' ? .85 : .87),
+      pose.scale * (shape === 'sentry' ? 1.18 : shape === 'runner' ? .84 : 1), pose.scale);
     spine.rotation.set(target.downAt !== null && !pedestrian ? .12 : pose.pitch, pose.headTurn * -.3, pose.tilt * -.32);
     neck.rotation.set(pose.hit * (target.lastWeak ? -.56 : -.12), pose.headTurn, pose.hit * .19 * side);
     for (const limb of limbs) {
@@ -174,6 +218,7 @@ export function createActors(kit) {
           let count = 0;
           for (const { model, part } of parts) {
             if (!model.group.visible) continue;
+            if (part.userData.closedOnly && model.target.open !== false) continue;
             if (model.target.downAt !== null && part.material.isMeshBasicMaterial && model.group.scale.x < .92) continue;
             instances.setMatrixAt(count++, part.matrixWorld);
           }

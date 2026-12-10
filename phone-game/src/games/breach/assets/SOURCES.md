@@ -8,3 +8,4 @@
 | Studio Small 08, Sergej Majboroda | [Poly Haven](https://polyhaven.com/a/studio_small_08) | CC0 | Reused the repository's original 1K HDR. Converted to a prefiltered reflection map at runtime. |
 
 All architecture, props, characters, mechanisms, markings and effects are generated in code.
+The cover shows the opening lobby shot and the preview shows the rooftop demo, both captured in Chrome from the game's own renderer.

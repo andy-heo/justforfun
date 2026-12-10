@@ -208,12 +208,12 @@ export function createEffects(scene, kit, camera) {
     }
   }
 
-  function shot(x, y, hit, result, slot) {
+  function shot(x, y, hit, result, slot, kill = false) {
     direction = slot % 2 ? 1 : -1;
-    recoil = Math.max(recoil, .68);
+    recoil = Math.max(recoil, result === 'weak' ? 1.67 : kill ? 1.42 : .82);
     const start = atView(direction * (.40 + slot * .05), .81, 1.77);
     const end = hit && result !== 'miss' ? atDepth(x, y, hit.z) : groundStrike(x, y);
-    const tint = new Color(result === 'weak' ? 0x87ecf8 : 0xffbc63);
+    const tint = new Color(result === 'weak' ? 0xffe3a2 : result === 'blocked' ? 0x9bd6ff : 0xffbc63);
     tracers.push({ start, end, tint, at: elapsed });
     if (tracers.length > 14) tracers.shift();
     flash.position.copy(start);
@@ -221,7 +221,7 @@ export function createEffects(scene, kit, camera) {
     lamp.intensity = 23;
     flashAt = elapsed;
     if (result !== 'civilian') {
-      emitSpark(end, tint, result === 'weak' ? 19 : result === 'hit' ? 12 : 6, 1);
+      emitSpark(end, tint, result === 'weak' ? 34 : result === 'hit' ? 22 : result === 'blocked' ? 13 : 6, kill ? 1.44 : 1);
       impact.position.copy(end);
       impact.material.color.copy(tint);
       impactAt = elapsed;
@@ -231,13 +231,17 @@ export function createEffects(scene, kit, camera) {
       p: start.clone(), v: new Vector3(direction * (1.35 + random()), 1.3 + random(), .74 + random()),
       age: 0, spin: random() * 5, bounce: true, equipment: false
     });
-    if (hit?.target.kind === 'guard' && hit.target.hp === 0) {
+    if (kill && hit?.target.kind === 'guard') {
       if (shells.length === 18) shells.shift();
       const part = end.clone();
       part.y -= hit.weak ? .47 : .12;
       shells.push({
         p: part, v: new Vector3(direction * .52, .34, .53), age: 0,
         spin: 1.3, bounce: true, equipment: true
+      });
+      for (let i = 0; i < 3 && shells.length < 18; i++) shells.push({
+        p: end.clone(), v: new Vector3((random() - .5) * 4, 1.5 + random() * 3, random()), age: .04,
+        spin: random() * 4, bounce: true, equipment: false
       });
     }
   }
@@ -255,14 +259,14 @@ export function createEffects(scene, kit, camera) {
     elapsed += dt;
     recoil *= Math.exp(-dt * 14);
     const f = Math.max(0, 1 - (elapsed - flashAt) / .104);
-    const h = Math.max(0, 1 - (elapsed - impactAt) / .145);
+    const h = Math.max(0, 1 - (elapsed - impactAt) / .184);
     flash.visible = f > 0;
     flash.material.opacity = f;
-    flash.scale.set(.43 + f * .15, .34 + f * .18, 1);
-    lamp.intensity = 23 * f * f;
+    flash.scale.set(.48 + f * .25, .39 + f * .22, 1);
+    lamp.intensity = 42 * f * f;
     impact.visible = h > 0;
     impact.material.opacity = h * .65;
-    impact.scale.setScalar(.38 + (1 - h) * .45);
+    impact.scale.setScalar(.43 + (1 - h) * .55);
     let offset = 0;
     function line(start, end, tint, alpha) {
       if (offset + 6 > positions.length) return;
@@ -318,7 +322,7 @@ export function createEffects(scene, kit, camera) {
       casings.setMatrixAt(i, object.matrix);
     });
     casings.instanceMatrix.needsUpdate = true;
-    return { x: Math.sin(elapsed * 48) * recoil * .032 * direction, y: recoil * .043 };
+    return { x: Math.sin(elapsed * 43) * recoil * .041 * direction, y: recoil * .045, fov: -recoil * .85 };
   }
 
   function reset() {
