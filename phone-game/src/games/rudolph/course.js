@@ -3,41 +3,43 @@ export const ROCK_HEIGHT = 47;
 export const BRANCH_HEIGHT = 92;
 
 export const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
-export const speedAt = (t) => 7.2 + .105 * t + 3.8 * -Math.expm1(-t / 34);
-export const distanceAt = (t) => 11 * t + .0525 * t * t + 129.2 * Math.expm1(-t / 34);
-export const tempo = (t) => 85 + (speedAt(t) - 7.2) * 3.3;
-export const strideAt = (t) => t * 1.78 + distanceAt(t) * .071;
-
-// 속도가 높아질수록 시야를 넓혀요. 가장 빠른 구간에서도 1초 넘게 보여요.
-export const sightDistanceAt = (time) => 24 + speedAt(time) * .54;
+export const speedAt = (t) => 8 + .098 * t + 8.4 * -Math.expm1(-t / 35);
+export const distanceAt = (t) => 16.4 * t + .049 * t * t + 294 * Math.expm1(-t / 35);
+export const tempo = (t) => 91 + (speedAt(t) - 8) * 2.6;
+export const strideAt = (t) => t * 1.65 + distanceAt(t) * .072;
+export const sightDistanceAt = (t) => 31 + speedAt(t) * .69;
 export const obstacleProgress = (distance, elapsed, travelled = distanceAt(elapsed)) =>
   (distance - travelled) / sightDistanceAt(elapsed);
 
-function randomFrom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
-
-export function courseFromSeed(seed) {
-  const random = randomFrom(seed);
+export function courseFromSeed(seed, lane = 0) {
+  let pool = (seed + Math.imul(lane + 1, 0x83ab9f41)) >>> 0;
+  function random() {
+    pool = (Math.imul(1664525, pool) + 1013904223) >>> 0;
+    return pool / 4294967296;
+  }
   const obstacles = [];
-  let at = 6.2;
-  let previous;
-  let repeats = 0;
+  let at = 3.42 + random() * .35;
+  let direction;
+  let repeated = 0;
   while (at < RUN_LIMIT - 1) {
-    const ramp = 1 - Math.pow(7.2 / speedAt(at), 1.4);
-    const combo = at > 30 && random() < ramp * .72;
-    const alternate = obstacles.length < 3 || repeats >= 2 || random() < .73;
-    const kind = alternate ? (previous === 'jump' ? 'duck' : 'jump') : previous;
-    repeats = kind === previous ? repeats + 1 : 1;
-    obstacles.push({ at, distance: distanceAt(at), kind });
-    previous = kind;
-    // 연속 장애물 사이에도 착지하고 다시 움직일 시간이 있어요.
-    const recovery = combo ? 1.04 + .67 * (1 - ramp) : 1.02 + 3.06 * (1 - ramp);
-    at += recovery + random() * (combo ? .26 : .61);
+    const index = obstacles.length;
+    const gift = index > 3 && index % 7 === 5;
+    const next = random() < .5 ? 'jump' : 'duck';
+    const kind = repeated === 3 && next === direction ? (next === 'jump' ? 'duck' : 'jump') : next;
+    repeated = kind === direction ? repeated + 1 : 1;
+    direction = kind;
+    const extra = index > 1 && random() < .31;
+    const type = gift ? 'gift' : kind === 'jump' ? (extra ? 'stack' : 'rock') : (extra ? 'owl' : 'branch');
+    obstacles.push({ type, kind, at, distance: distanceAt(at) });
+    const ramp = clamp(at / 126);
+    const quick = index > 5 && random() < .24 + ramp * .43;
+    at += quick ? 1.03 + .36 * (1 - ramp) + random() * .14
+      : 1.14 + .65 * (1 - ramp) + random() * (.21 + .32 * (1 - ramp));
   }
   return obstacles;
+}
+
+export function clearanceHeight({ type, kind, at, pressure }) {
+  if (kind === 'jump') return (type === 'stack' ? 58 : ROCK_HEIGHT) + (pressure ? 5 : 0);
+  return BRANCH_HEIGHT + (type === 'owl' ? 7 + 4 * Math.sin(at * 3.7) : 0);
 }

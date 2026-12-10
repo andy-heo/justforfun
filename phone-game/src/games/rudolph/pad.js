@@ -1,6 +1,6 @@
 import { GestureDetector, gestureSettings } from './gesture.js';
 import { STUMBLE_LENGTH, clockText } from './run.js';
-import { glyph, healthMeter } from './ui.js';
+import { glyph, healthMeter, paintHearts } from './ui.js';
 import '../../platform/pixel.css';
 import './rudolph.css';
 
@@ -9,6 +9,14 @@ const labels = {
   duck: ['duck', '숙여요!'],
   hit: ['hit', '부딪혔어요!'],
   run: ['snow', '달리고 있어요']
+};
+
+const pulses = {
+  jump: [[0,24]], duck: [[0,13],[51,13]], land: [[0,18]], hit: [[0,74],[102,50]],
+  pass: [[0,9]], near: [[0,12],[40,19]], gift: [[0,17],[68,25],[131,38]],
+  miss: [[0,42]], out: [[0,98],[130,48],[209,45]],
+  win: [[0,20],[62,27],[136,38],[228,66]], loss: [[0,58],[118,38]], cheer: [[0,20],[59,12]],
+  pressure: [[0,50],[85,12]]
 };
 
 export function createPad(ctx) {
@@ -25,6 +33,8 @@ export function createPad(ctx) {
       <p class="rd-pad-pose pixel-toast" role="status">출발을 기다려요</p>
       <time>00:00.0</time>
       <span class="rd-pad-speed pixel-badge">26 km/h</span>
+      <small class="rd-pad-place"></small>
+      <small class="rd-pad-recap" hidden></small>
     </div>
     <div class="rd-pad-actions">
       <button type="button" class="pixel-button" data-action="jump" data-tone="warning">${glyph('jump')} 뛰어요</button>
@@ -37,6 +47,8 @@ export function createPad(ctx) {
   const hearts = panel.querySelector('progress');
   const clock = panel.querySelector('time');
   const speed = panel.querySelector('.rd-pad-speed');
+  const position = panel.querySelector('.rd-pad-place');
+  const summary = panel.querySelector('.rd-pad-recap');
   const title = panel.querySelector('.rd-pad-pose');
   const icon = panel.querySelector('.rd-pad-icon .rd-glyph');
   const hint = panel.querySelector('.rd-pad-hint');
@@ -54,6 +66,15 @@ export function createPad(ctx) {
   let stumbleUntil = 0;
   let lastGesture = -Infinity;
   let hostPose = 'run';
+  let incoming = null;
+  let result = false;
+  let vibration = [];
+
+  function buzz(pattern) {
+    if (!pulses[pattern]) return;
+    for (const pulse of vibration) clearTimeout(pulse);
+    vibration = pulses[pattern].map(([at, ms]) => setTimeout(() => ctx.vibrate(ms), at));
+  }
 
   function show(pose, text, mark) {
     if (panel.dataset.pose !== pose) {
@@ -66,11 +87,11 @@ export function createPad(ctx) {
   }
 
   function act(type, source = 'touch') {
-    if (!ready || out || performance.now() < stumbleUntil) return;
+    if (!ready || out || result || performance.now() < stumbleUntil) return;
     if (source === 'touch') lastGesture = performance.now();
     if (!ctx.send({ type })) return;
     show(type);
-    ctx.vibrate(type === 'jump' ? 24 : 16);
+    buzz(type);
     flashUntil = performance.now() + 330;
   }
 
@@ -122,24 +143,50 @@ export function createPad(ctx) {
 
   cheer.addEventListener('click', () => ctx.send({ type: 'cheer' }), options);
   const off = ctx.onMessage((event) => {
-    if (!['status', 'hit', 'action', 'cheered'].includes(event.type)) return;
+    if (!['status','hit','out','pass','near','gift','miss','land','pressure','result','cheered'].includes(event.type)) return;
     ready = event.count === 0;
     out = event.out;
     hostPose = event.pose;
-    if (hearts.value !== event.hearts) hearts.value = event.hearts;
+    incoming = event.cue;
+    paintHearts(hearts, event.hearts);
     clock.textContent = clockText(event.time);
     speed.textContent = event.speed;
+    position.textContent = `${event.rank}위${event.combo >= 2 ? ` · ${event.combo}연속` : ''}`;
     cheer.hidden = !out;
     controls.hidden = out;
-    if (event.type === 'hit') {
-      ctx.vibrate(105);
+    if (event.type === 'result') {
+      if (result) return;
+      result = true;
+      controls.hidden = true;
+      cheer.hidden = true;
+      hint.hidden = true;
+      position.textContent = `${event.rank}위`;
+      summary.textContent = event.detail;
+      summary.hidden = false;
+      show('result', event.best ? '새 기록!' : event.win ? '눈길 우승!' : '다음 판에 만나요', 'snow');
+      buzz(event.win ? 'win' : 'loss');
+    } else if (event.type === 'hit' || event.type === 'out') {
+      buzz(event.type);
       stumbleUntil = performance.now() + STUMBLE_LENGTH * 1000;
       flashUntil = performance.now() + 430;
       show('hit');
+      panel.classList.remove('rd-impact');
+      void panel.offsetWidth;
+      panel.classList.add('rd-impact');
     } else if (event.type === 'cheered') {
-      ctx.vibrate(23);
+      buzz('cheer');
       flashUntil = performance.now() + 550;
       show('out', '응원을 보냈어요!', 'hit');
+    } else if (event.type === 'gift' || event.type === 'near') {
+      buzz(event.type);
+      flashUntil = performance.now() + 420;
+      show(event.type, event.type === 'gift' ? '선물 +1!' : '아슬아슬!', 'snow');
+    } else if (event.type === 'pressure') {
+      buzz('pressure');
+      flashUntil = performance.now() + 380;
+      show('gift', '눈폭탄이 와요!', 'hit');
+    } else if (event.type !== 'status') {
+      buzz(event.type);
     } else if (!ready) {
       show('ready', `출발까지 ${event.count}초`, 'snow');
     }
@@ -155,8 +202,12 @@ export function createPad(ctx) {
     }
     if (move.action && now - lastGesture > 310) act(move.action, 'motion');
     updateHeld(move.duckHeld);
-    if (ready && now >= flashUntil) {
+    if (ready && !result && now >= flashUntil) {
       if (out) show('out', '달리기를 마쳤어요', 'snow');
+      else if (incoming && hostPose === 'run') {
+        show(`cue-${incoming.direction}`, incoming.gift ? '선물이 와요!' :
+          incoming.direction === 'jump' ? '곧 뛰어요!' : '곧 숙여요!', incoming.direction);
+      }
       else show(hostPose);
     }
     const message = out ? '친구에게 눈꽃을 보내요' : ctx.sensors.motion ? '폰을 위아래로 움직이거나 화면을 밀어요' : '화면을 위아래로 밀어도 돼요';
@@ -171,6 +222,7 @@ export function createPad(ctx) {
       cancelAnimationFrame(frame);
       events.abort();
       off();
+      for (const pulse of vibration) clearTimeout(pulse);
       ctx.setValues([0]);
       panel.remove();
     }
