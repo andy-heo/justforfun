@@ -63,36 +63,63 @@ export function createWorld(canvas, water, game) {
     });
     const legs = [-1, 1].map(side => {
       const joint = group(hips, side * .14, -.04);
-      return [joint, group(joint, 0, -.36)];
+      const knee = group(joint, 0, -.36);
+      return [joint, knee, group(knee, 0, -.32)];
     });
     const actor = illustratedActor(scene, camera, art, { root, hips, chest, head, arms, legs }, color, style);
     figures.push(actor);
-    function pose(mode, t, power = 1) {
-      const stride = Math.sin(t * (mode === 'run' ? 9 + 8 * power : 12));
-      const run = mode === 'run' ? power : 0;
-      const balance = mode === 'balance' ? power : 0;
-      const paddle = mode === 'paddle' ? power : 0;
-      const jump = mode === 'jump' ? power : 0;
-      const landing = mode === 'land' || mode === 'brace' ? power : 0;
-      const cheer = mode === 'cheer' ? .78 + .22 * Math.sin(t * 12) : 0;
-      const panic = mode === 'fall' ? power : mode === 'flail' ? .65 + .35 * Math.abs(stride) : 0;
+    function pose(mode, t, power = 1, direction = 0, age = Infinity) {
+      const intensity = Math.min(1, Math.abs(power));
+      const run = mode === 'run' ? intensity : 0;
+      const balance = mode === 'balance' || mode === 'flail' ? power : 0;
+      const risk = mode === 'flail' ? Math.max(.57, Math.abs(direction), intensity) : 0;
+      const paddle = mode === 'paddle' ? 1 : 0;
+      const jump = mode === 'jump' ? intensity : 0;
+      const landing = mode === 'land' || mode === 'brace' ? intensity : 0;
+      const cheer = mode === 'cheer' ? .72 + .28 * Math.sin(t * 11) : 0;
+      const fall = mode === 'fall' ? intensity : 0;
       const sad = mode === 'sad' ? 1 : 0;
-      hips.position.y = paddle ? .61 : .81 + .07 * (run + cheer) * Math.abs(stride) - .17 * landing;
-      head.rotation.x = .32 * sad - .12 * cheer;
-      hips.scale.set(1 + .075 * landing - .025 * run, 1 - .12 * landing + .05 * run * Math.abs(stride), 1);
+      const stride = t * 2 * Math.PI * (1.65 + .73 * run);
+      const pull = paddle && age < .48 ? Math.sin(Math.PI * Math.max(0, age) / .48) : 0;
+      const strokeSide = paddle ? Math.sign(direction) : 0;
+      const yaw = Math.sin(stride);
+      hips.position.y = paddle ? .38 : .79 - .105 * Math.abs(balance) - .20 * landing - .46 * fall + .045 * run * Math.abs(yaw);
+      hips.position.x = balance * .20 + yaw * .048 * run;
+      hips.rotation.z = -balance * .27;
+      hips.scale.set(1 + .065 * landing, 1 - .10 * landing, 1);
+      head.rotation.set(.30 * sad - .13 * cheer - .23 * pull, -strokeSide * pull * .44 + yaw * .17 * run,
+        balance * .33 + .19 * risk * Math.sin(t * 18));
       actor.mood(mode);
-      chest.rotation.x = .23 * run + .18 * paddle + .35 * landing + .2 * sad;
-      chest.rotation.z = balance * .29 + .26 * panic * stride;
-      root.rotation.z = mode === 'fall' ? -1.1 * power : 0;
+      chest.rotation.x = .36 * run + .24 * paddle + .48 * pull + .46 * landing + .28 * sad - .38 * fall;
+      chest.rotation.y = yaw * .29 * run - strokeSide * pull * .51;
+      chest.rotation.z = balance * -.48 + .42 * risk * Math.sin(t * 14) - strokeSide * pull * .24;
+      root.rotation.z = fall ? -1.48 * fall : -balance * .17;
       for (let i = 0; i < 2; i++) {
-        const wave = (i ? -1 : 1) * stride;
+        const side = i ? 1 : -1;
+        const percent = (stride / (2 * Math.PI) + i * .5) % 1;
+        const wave = Math.sin(percent * 2 * Math.PI);
         const [arm, elbow] = arms[i];
-        const [leg, knee] = legs[i];
-        arm.rotation.x = run * wave * .78 + paddle * (.66 + wave * .3) - .65 * jump - 2.22 * cheer + .53 * panic * wave;
-        arm.rotation.z = (i ? 1 : -1) * (.15 + Math.abs(balance) * .9 + paddle * .28 + .92 * panic + .45 * cheer);
-        elbow.rotation.x = -.18 - run * .8 - paddle * .68;
-        leg.rotation.x = -.82 * run * wave - paddle * 1.17 - .33 * jump - .57 * landing;
-        knee.rotation.x = Math.max(0, wave) * run * 1.05 + paddle * .8 + .49 * jump + .93 * landing;
+        const [leg, knee, ankle] = legs[i];
+        arm.rotation.x = run * wave * .97 + paddle * (.38 + pull * (strokeSide === side ? 1.12 : .77))
+          - .88 * jump - 2.12 * cheer + .99 * risk * Math.sin(t * 18 + i * Math.PI) + fall * (i - .5);
+        arm.rotation.z = side * (.16 + Math.abs(balance) * .76 + risk * (.92 + .53 * Math.sin(t * 15 + i))
+          + paddle * .24 + cheer * .46 + fall * .91);
+        elbow.rotation.x = -.18 - run * (.72 + wave * .20) - paddle * (.74 + pull * .48) - risk * .38;
+        leg.rotation.x = -paddle * 1.48 - .52 * jump - .66 * landing + fall * (i ? -.62 : -.98);
+        leg.rotation.z = side * (.10 * Math.abs(balance) + .30 * fall);
+        knee.rotation.x = paddle * 1.42 + .76 * jump + 1.06 * landing + fall * (i ? 1.12 : .44);
+        if (run) {
+          // Each foot drives back at track level, then lifts and recovers at the knee.
+          const stance = percent < .57;
+          const cycle = stance ? percent / .57 : (percent - .57) / .43;
+          const z = (stance ? .34 - .68 * cycle : -.34 + .68 * cycle) * run;
+          const lift = stance ? 0 : Math.sin(Math.PI * cycle) * .43 * run;
+          const y = Math.max(.19, hips.position.y - .085 - lift);
+          const bend = Math.acos(Math.min(.999, Math.hypot(y, z) / .72));
+          leg.rotation.x = Math.atan2(-z, y) - bend;
+          knee.rotation.x = bend * 2;
+        }
+        ankle.rotation.x = -leg.rotation.x - knee.rotation.x - (run && percent > .57 ? .28 : 0);
       }
     }
     return { root, pose, arms, head };

@@ -19,8 +19,12 @@ export function momentArt(hud, game) {
     if (moment === previous) return;
     previous = moment;
     const src = moment && url(game, moment === 'result' ? 'sign' : moment);
-    art.hidden = !src;
-    if (src) art.src = src;
+    art.hidden = true;
+    if (src) {
+      art.onload = () => { if (previous === moment) art.hidden = false; };
+      art.src = src;
+      if (art.complete && art.naturalWidth) art.hidden = false;
+    }
   };
 }
 

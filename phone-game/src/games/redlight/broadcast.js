@@ -1,11 +1,14 @@
-export const nameOf = p => p.displayName || p.name || 'P' + (p.slot ?? 1);
+import { avatarIcon } from '../../platform/player-avatar.js';
+
+export const nameOf = p => p.name || 'P' + (p.slot ?? 1);
 export function chips(parent, entries) {
   return entries.map(({ p, actor, height = 2.12 }) => {
     const node = document.createElement('div');
     node.className = 'party-nameplate';
     node.style.setProperty('--slot', p.color);
     const name = document.createElement('b');
-    name.textContent = nameOf(p);
+    if (p.avatar) name.append(avatarIcon(p.avatar));
+    name.append(nameOf(p));
     const value = document.createElement('span');
     node.append(name, value);
     parent.append(node);
@@ -17,6 +20,7 @@ let point, clip;
 
 export function projectChips(items, camera, visible = true) {
   camera.updateMatrixWorld();
+  const placed = [];
   for (const { actor, node, height } of items) {
     if (!actor || !visible || !actor.root.visible) { node.hidden = true; continue; }
     point ??= actor.root.position.clone();
@@ -25,8 +29,14 @@ export function projectChips(items, camera, visible = true) {
     point.y += height;
     clip.copy(point).project(camera);
     node.hidden = Math.abs(clip.x) > .99 || Math.abs(clip.y) > .94 || clip.z > 1 || clip.z < -1;
-    node.style.left = (clip.x * 50 + 50) + '%';
-    node.style.top = (50 - clip.y * 50) + '%';
+    if (node.hidden) continue;
+    const x = Math.min(92, Math.max(8, clip.x * 50 + 50));
+    let y = 50 - clip.y * 50;
+    while (placed.some(p => Math.abs(p.x - x) < 13 && Math.abs(p.y - y) < 4)) y -= 4.2;
+    node.hidden = y < 11;
+    if (!node.hidden) placed.push({ x, y });
+    node.style.left = x + '%';
+    node.style.top = y + '%';
   }
 }
 

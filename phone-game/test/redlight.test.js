@@ -27,3 +27,10 @@ test('왕복 횟수가 잦으면 빨라지고 놓으면 천천히 멈춰요', ()
   assert.ok(fast > slow);
   assert.equal(cadence.sample(2, 1.5), 0);
 });
+
+test('a catch in the first ten metres preserves the five-metre checkpoint', () => {
+  const state = runner();
+  state.distance = 8;
+  for (let i = 0; i < 24; i++) stepRunner(state, 1, 'red', 1 + i / 60, 1 / 60, false);
+  assert.equal(state.distance, 5);
+});

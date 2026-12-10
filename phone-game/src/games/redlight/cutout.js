@@ -51,10 +51,10 @@ export function illustratedActor(scene, camera, art, rig, color, style) {
     piece(shoulder, 10, .245, .3, [0, -.119, .014], jersey, .003);
     piece(elbow, 11, .205, .32, [0, -.124, .04], skin, .038);
   }
-  for (const [hip, knee] of legs) {
+  for (const [hip, knee, ankle] of legs) {
     piece(hip, 13, .27, .39, [0, -.17, 0], '#ffffff', -.012);
     piece(knee, 14, .22, .345, [0, -.156, .01], '#ffffff', .005);
-    piece(knee, 15, .29, .211, [0, -.33, .072], '#ffffff', .032);
+    piece(ankle, 15, .29, .211, [0, -.025, .072], '#ffffff', .032);
   }
 
   function tile(entry, key, expression = false) {
@@ -99,7 +99,7 @@ export function illustratedActor(scene, camera, art, rig, color, style) {
       const angle = Math.atan2(direction.dot(right), -direction.dot(up));
       mesh.quaternion.copy(camera.quaternion).multiply(turn.setFromAxisAngle(spinAxis, angle));
       mesh.position.addScaledVector(view, layer);
-      mesh.scale.set(Math.max(neutral.x,.01), Math.max(neutral.y,.01), Math.max(neutral.z,.01));
+      mesh.scale.copy(neutral);
     }
   }
   return {

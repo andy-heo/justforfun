@@ -6,10 +6,11 @@ const cues = {
   win: ['sine', [523, 659, 784, 1047], .13],
   launch: ['triangle', [230, 390], .095],
   wave: ['sine', [260, 410, 620], .11],
+  late: ['triangle', [230, 370], .18],
   sync: ['sine', [480, 680, 910], .09]
 };
 export const haptic = { input: [18], turn: [32, 40, 55], hit: [48, 25, 115], miss: [135, 35, 30],
-  win: [55, 45, 55, 45, 115], launch: [26, 25, 30], wave: [100], sync: [22, 28, 40] };
+  late: [45, 55, 70], win: [55, 45, 55, 45, 115], launch: [26, 25, 30], wave: [100], sync: [22, 28, 40] };
 
 export function playCue(audio, key) {
   const [type, notes, duration] = cues[key];

@@ -1,5 +1,5 @@
 export const rules = {
-  duration: 75, grace: .36, confirm: .11, distance: 29, maxSpeed: 1.75, checkpoint: 10,
+  duration: 75, grace: .36, confirm: .11, distance: 29, maxSpeed: 1.75, checkpoint: 5,
   accelFloor: 1.3, spinFloor: 25, accelSpan: 6, spinSpan: 115, decay: .09,
   catchEnergy: .23, cadenceFast: .25, cadenceSlow: .68, cadenceHold: .29, cadenceFade: .36
 };
@@ -51,6 +51,7 @@ export function stepRunner(state, energy, phase, since, dt, eliminate) {
     state.over = 0;
     state.caughtThisTurn = false;
     state.speed = rules.maxSpeed * clamp((energy - .08) / .79);
+    if (state.distance >= rules.distance) state.speed = 0;
     state.distance = Math.min(rules.distance, state.distance + state.speed * dt);
   } else if (since > rules.grace && !state.caughtThisTurn) {
     state.over = energy > rules.catchEnergy ? state.over + dt : 0;

@@ -50,3 +50,19 @@ body:has(.party-hud) #play-tools{left:auto;right:18px;bottom:14px;transform:none
 .party-lobby p{margin:3px 0 7px}
 .party-lobby div>span{display:inline-flex;align-items:center;gap:7px;margin:2px 6px 2px 0;padding:3px 7px;border:2px solid}
 .party-lobby i{width:34px;height:34px;background-size:400% 400%;display:inline-block}
+
+.party-canvas.redlight-stop { filter: saturate(.48) sepia(.18) contrast(1.09) brightness(.84); }
+.party-hud.redlight-hud[data-phase="red"] { box-shadow: inset 0 0 18vmin 5vmin #e228267a; }
+.party-stop-sign { position:absolute; z-index:2; top:22%; left:50%; transform:translateX(-50%); color:#fff3d8; background:#922b35; border:3px solid #ffc28b; padding:.3em .75em; font-size:clamp(24px,3vw,54px); box-shadow:0 5px 0 #571925; }
+.party-stop-sign[hidden] { display:none; }
+.party-nameplate.party-danger { background:#812435; animation: party-wobble .18s alternate infinite; }
+@keyframes party-wobble { from { margin-left:-3px } to { margin-left:3px } }
+.party-nameplate .room-avatar, .party-control .room-avatar { display:inline; margin-right:.3em; }
+.party-hud .party-roster { bottom:max(14px, 3vh); }
+#stage:has(.party-hud) .party-roster { right:16px; left:auto; }
+
+.party-scene-loader{position:absolute;inset:0;z-index:3;background:#2a283d center/cover no-repeat;pointer-events:none}
+.party-control .room-avatar{vertical-align:middle}
+
+.party-canvas { pointer-events:none; }
+body:has(.party-hud) #play-tools { z-index:5; }
