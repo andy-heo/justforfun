@@ -1,6 +1,8 @@
 import { playerColors } from '../../platform/catalog.js';
 import { createWorld } from '../redlight/world.js';
 import { momentArt } from '../redlight/art.js';
+import { nameOf } from '../redlight/broadcast.js';
+import { playCue, signal } from '../redlight/feedback.js';
 import '../../platform/pixel.css';
 import '../redlight/style.css';
 
@@ -15,6 +17,7 @@ export function round(ctx, game, { duration, water, setup }) {
   const timer = hud.querySelector('.party-clock');
   const headline = hud.querySelector('.party-status strong');
   const hint = hud.querySelector('small');
+  hud.hidden = ctx.presentation === 'clean' || ctx.presentation === 'hero';
   ctx.stage.append(canvas, hud);
   let world;
   try { world = createWorld(canvas, water, game.id); } catch (error) { console.error(error); }
@@ -24,7 +27,7 @@ export function round(ctx, game, { duration, water, setup }) {
     panel.className = 'pixel-panel';
     panel.style.borderBottomColor = p.color;
     const label = document.createElement('span');
-    panel.append(p.name, label);
+    panel.append(nameOf(p), label);
     hud.querySelector('.party-roster').append(panel);
     return { p, i, label, fallback: p.calibration?.some(s => s.skipped), actor: world?.person(p.color) };
   });
@@ -44,11 +47,13 @@ export function round(ctx, game, { duration, water, setup }) {
   const view = (a, b) => { headline.textContent = a; hint.textContent = b; };
   let begin = now() + (ctx.demo ? .8 : 3.6);
   let last = now();
+  const loadUntil = last + 2;
+  let ready = !world;
   let broadcast = 0;
   let frame;
   let done = false;
   let podium = null;
-  const gameRound = setup({ world, entries, tone, view, now, get begin() { return begin; } });
+  const gameRound = setup({ world, entries, tone, view, now, hud, cue: key => playCue(ctx.audio, key), get begin() { return begin; } });
   function finish() {
     if (done) return;
     done = true;
@@ -67,7 +72,8 @@ export function round(ctx, game, { duration, water, setup }) {
       const point = e.actor.root.getWorldPosition(e.actor.root.position.clone());
       world.effects.burst(point.x, point.y + .8, point.z, 'cheer', 16);
     }
-    tone(stars.length ? 784 : 262, .28);
+    playCue(ctx.audio, stars.length ? 'win' : 'miss');
+    for (const e of entries) signal(e.p, stars.includes(e) ? 'win' : 'miss');
   }
   const stop = ctx.onEnd(finish);
   const off = ctx.onPadEvent((player, event) => {
@@ -76,8 +82,13 @@ export function round(ctx, game, { duration, water, setup }) {
   });
   function tick() {
     const t = now();
-    const dt = Math.min(.055, t - last);
+    const realDt = t - last;
+    const dt = Math.min(.055, realDt);
     last = t;
+    if (!ready) {
+      ready = Boolean(world.art.characters?.image && world.scene.background?.isTexture) || t >= loadUntil;
+      if (!ready) begin += realDt;
+    }
     const elapsed = t - begin;
     const count = Math.max(0, Math.ceil(elapsed * -1));
     const seconds = Math.max(0, elapsed);
@@ -97,7 +108,7 @@ export function round(ctx, game, { duration, water, setup }) {
       frame = requestAnimationFrame(tick);
       return;
     }
-    const ended = gameRound.tick(seconds, dt, count);
+    const ended = gameRound.tick(seconds, dt, count, realDt);
     if (count) view(count, '폰을 꽉 잡아요');
     illustration(count ? 'intro' : null);
     timer.textContent = Math.max(0, Math.ceil(duration - seconds)) + '초';

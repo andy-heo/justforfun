@@ -18,13 +18,15 @@ export function tilt(o, calibration = []) {
 }
 
 export function rollAt(t) {
-  return (.29 + t * .006) * Math.sin(t * (.88 + t * .01)) + .18 * Math.sin(t * 2.1);
+  return (.31 + t * .012 + Math.max(0, t - 52) * .016) * Math.sin(t * (.88 + t * .01)) + .18 * Math.sin(t * 2.1);
 }
 
 export function stepBalance(player, input, roll, dt, t) {
   if (player.score !== null) return false;
   const target = clamp(roll + input);
   if (t - player.hopAt > rules.hopTime) player.lean += (target - player.lean) * dt * 4;
+  player.samples += dt;
+  player.strain += Math.abs(player.lean) * dt;
   const strain = Math.max(0, Math.abs(player.lean) - .24);
   player.risk = clamp(player.risk + dt * (strain * 3.1 - .34), 0, rules.fallAt);
   if (player.risk < rules.fallAt) return false;
@@ -32,4 +34,4 @@ export function stepBalance(player, input, roll, dt, t) {
   return true;
 }
 
-export const balancer = () => ({ lean: 0, risk: 0, score: null, hopAt: -Infinity, stompAt: -Infinity });
+export const balancer = () => ({ lean: 0, risk: 0, samples: 0, strain: 0, waves: 0, score: null, hopAt: -Infinity, stompAt: -Infinity });
