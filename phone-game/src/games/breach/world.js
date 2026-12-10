@@ -29,6 +29,7 @@ export function createWorld(canvas) {
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(47, 1, .08, 125);
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const kit = createMaterials(renderer);
   const actors = new Group();
   const actorKit = createActors(kit);
@@ -159,10 +160,13 @@ export function createWorld(canvas) {
   }
 
   function cameraRail(mission, shake, ending) {
-    const t = mission.phase === 'travel' ? clamp((mission.clock - mission.phaseAt) / travelTime(mission)) : 1;
+    const practice = mission.phase === 'practice';
+    const t = practice ? clamp(mission.clock / .72)
+      : mission.phase === 'travel' ? clamp((mission.clock - mission.phaseAt) / travelTime(mission)) : 1;
     const ease = t * t * (3 - 2 * t);
-    const startZ = mission.wave ? 8.4 : 15.7;
-    const endZ = mission.wave ? .4 : 8.4;
+    const opening = mission.floor === 0 && !mission.wave;
+    const startZ = mission.wave ? 8.4 : opening && mission.operationAt ? 12.7 : 15.7;
+    const endZ = practice ? 12.7 : mission.wave ? .4 : 8.4;
     const s = (mission.floor + mission.wave) % 2 ? -1 : 1;
     const combat = mission.phase === 'fight' ? mission.clock - mission.phaseAt : 0;
     const drift = Math.sin(t * Math.PI) * s * .76 + Math.sin(combat * .66) * .17;
@@ -171,13 +175,16 @@ export function createWorld(canvas) {
     const glance = s * Math.sin(t * Math.PI * 2) * Math.sin(t * Math.PI) * .83;
     const dolly = Math.min(.83, combat * .083);
     const retreat = Math.min(3.0, ending * 1.21);
-    camera.position.set(drift + shake.x, y + shake.y + retreat * .22, startZ + (endZ - startZ) * ease - dolly + retreat);
-    const fov = baseFov + (shake.fov ?? 0);
+    const recoil = reducedMotion.matches ? .22 : 1;
+    const fallback = mission.result === 'failed' ? -.22 : .22;
+    camera.position.set(drift + shake.x * recoil, y + shake.y * recoil + retreat * fallback, startZ + (endZ - startZ) * ease - dolly + retreat);
+    const fov = baseFov + shake.fov * recoil;
     if (Math.abs(fov - camera.fov) > .02) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
     camera.lookAt(glance - drift * .42, 1.64 + shake.y * .2 + step * .025, camera.position.z - 10);
+    camera.rotateZ(shake.roll * recoil);
     camera.updateMatrixWorld();
     const anchor = mission.wave ? -9.5 : -2.1;
     const z = mission.phase === 'travel' ? camera.position.z - 10 : anchor;
@@ -189,13 +196,14 @@ export function createWorld(canvas) {
 
 
   function setEntryProps(mission) {
-    const token = mission.floor * 2 + mission.wave;
+    const token = mission.phase === 'practice' ? -1 : mission.floor * 2 + mission.wave;
     if (token === entryKey) return;
     entryKey = token;
     entryProps?.removeFromParent();
     entryProps = new Group();
     scene.add(entryProps);
     doors = [];
+    if (token === -1) return;
     const { bevel, box, material } = kit;
     const bodies = encounter(mission.floor, mission.wave, mission.players.length, mission.difficulty);
     for (const target of bodies) {
@@ -274,6 +282,7 @@ export function createWorld(canvas) {
       shadow(0, mission.targets[0].z, 3.76, 1.93);
     }
     models = mission.targets.map((target) => {
+      if (target.kind === 'practice') return { target, ...actorKit.practice(actors, target) };
       if (target.kind === 'core') return { target, ...actorKit.core(actors) };
       const person = actorKit.person(target);
       const cover = target.kind === 'guard' && target.archetype !== 'runner'
@@ -281,7 +290,7 @@ export function createWorld(canvas) {
       return { target, ...person, cover, contact: shadow(target.x, target.z, .82, .65), aim: 0 };
     });
     if (!mission.targets.length) backdrop = patrols(mission);
-    const people = backdrop ?? models.filter(({ target }) => target.kind !== 'core');
+    const people = backdrop ?? models.filter(({ target }) => target.kind === 'civilian' || target.kind === 'guard');
     if (people.length) rigPool = actorKit.pool(actors, people);
   }
 
@@ -360,36 +369,46 @@ export function createWorld(canvas) {
     animatePatrols(mission, age, dt);
     const bob = Math.sin(mission.clock * 2.15) * .21;
     const droneDrift = drone ? Math.sin(mission.clock * 1.68) * .29 : 0;
-    const droneDescent = drone && mission.phase === 'clear' ? Math.min(2.5, (age + ending) * 2.8) : 0;
+    const droneDescent = drone && mission.phase === 'clear' ? Math.min(1.35, age * 1.7) : 0;
     if (drone) {
       drone.hull.position.x = droneDrift;
       drone.hull.position.y = 2.23 + bob - droneDescent;
       drone.hull.rotation.z = Math.sin(mission.clock * 2.15 + 1.4) * .037;
       drone.engines.forEach((rotor, i) => { rotor.rotation.y = mission.clock * (i ? 27 : -27); });
+      if (droneDescent && !drone.shutdown) {
+        drone.shutdown = true;
+        fx.droneShutdown(drone.hull.position);
+      }
     }
     for (const model of models) {
       const { target, group, contact } = model;
       const { x, z, kind } = target;
-      if (kind === 'core') {
-        const y = target.y + bob - droneDescent;
-        group.position.set(x + droneDrift, y, z + .80);
-        actorKit.coreState(model, target, mission.clock);
-        if (target.hp) regions.push(region(target, x + droneDrift, y, z + .93, .36, .34, 'weak'));
+      const stop = mission.elapsed < (target.freezeUntil ?? 0);
+      if (kind === 'practice') {
+        actorKit.coreState(model, target, mission.clock, mission.clock - target.hitAt < .10);
+        if (age >= .48) regions.push(region(target, x, target.y, z, .65, .57, 'weak'));
         continue;
       }
-      const evacuating = mission.phase === 'clear' && kind === 'civilian';
-      const stop = mission.elapsed < (target.freezeUntil ?? 0);
-      const correction = stop ? Math.max(0, mission.clock - target.hitAt) : 0;
-      const clip = characterMotion(target, mission.floor, mission.wave, mission.clock - correction + ending * .34,
-        mission.phase === 'clear' && !evacuating ? 2 + age : Math.max(0, age - correction), evacuating);
-      actorKit.posed(model, clip, dt);
-      contact.visible = group.visible;
-      contact.position.x = group.position.x;
-      contact.position.z = group.position.z;
-      contact.scale.set(.82 * clip.scale, .65 * clip.scale, 1);
+      if (kind === 'core') {
+        const y = target.y + bob - droneDescent;
+        if (!stop) group.position.set(x + droneDrift, y, z + .80);
+        actorKit.coreState(model, target, mission.clock, stop);
+        if (target.hp) regions.push(region(target, group.position.x, group.position.y, z + .93, .36, .34, 'weak'));
+        continue;
+      }
+      if (!stop) {
+        const evacuating = mission.phase === 'clear' && kind === 'civilian';
+        const clip = characterMotion(target, mission.floor, mission.wave, mission.clock + ending * .34,
+          mission.phase === 'clear' && !evacuating ? 2 + age : age, evacuating);
+        actorKit.posed(model, clip, dt);
+        contact.visible = group.visible;
+        contact.position.x = group.position.x;
+        contact.position.z = group.position.z;
+        contact.scale.set(.82 * clip.scale, .65 * clip.scale, 1);
+      }
       if (mission.phase === 'fight') bodyRegions(model, regions);
     }
-    rigPool?.frame();
+    rigPool?.frame(mission.elapsed);
     return regions.sort((a, b) => a.target === b.target ? Number(b.weak) - Number(a.weak) : b.z - a.z);
   }
 

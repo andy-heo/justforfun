@@ -218,7 +218,7 @@ export function createPad(ctx) {
   }
 
   function render() {
-    const { hp, maxHp, ammo, points, mode, save, progress = 0, assisting, motion } = state;
+    const { hp, maxHp, ammo, points, mode, save, progress = 0, assisting, motion, practice } = state;
     panel.dataset.mode = mode;
     panel.toggleAttribute('data-touch', touch);
     $('.bc-hp').textContent = ready ? `${hp}/${maxHp}` : '–';
@@ -245,12 +245,15 @@ export function createPad(ctx) {
     count.value = linking ? state.linkProgress : step;
     count.setAttribute('aria-label', mode === 'reload' ? '장전 진행' : '구조 진행');
     const verb = motion ? '짧게 흔들어요' : '빠르게 톡톡 눌러요';
-    const headline = !ready ? '연결 중' : recovering ? `${step} / ${goal}` : linking ? `P${save} 구조` : '발사';
+    const headline = !ready ? '연결 중' : recovering ? `${step} / ${goal}` : linking ? `P${save} 구조`
+      : practice === 'aim' ? '연습 발사' : practice === 'ready' ? '준비됐어요' : '발사';
     const hint = !ready ? '호스트 화면을 확인해 주세요.'
       : down ? `복귀 · ${verb}${state.wipe ? ` · ${state.wipeSeconds}초` : ''}`
-        : mode === 'reload' ? `재장전 · ${verb}`
+        : mode === 'reload' ? `${practice ? '장전 연습' : '재장전'} · ${verb}`
           : assisting ? `P${save} 구조 · ${motion ? verb : '아래 돕기 버튼을 연타해요'}`
-            : linking ? '길게 눌러 연결한 뒤 복귀를 도와요.' : touch ? '끌어서 조준 · 톡 눌러 발사' : '폰을 겨누고 눌러요';
+            : linking ? '길게 눌러 연결한 뒤 복귀를 도와요.'
+              : practice === 'aim' ? (touch ? '빛나는 표적을 톡 눌러요.' : '빛나는 표적에 폰을 겨누고 눌러요.')
+                : practice === 'ready' ? '곧 로비로 진입해요.' : touch ? '끌어서 조준 · 톡 눌러 발사' : '폰을 겨누고 눌러요';
     $('.bc-readout strong').textContent = headline;
     $('.bc-hint').textContent = hint;
     area.setAttribute('aria-label', headline + ' · ' + hint);

@@ -120,6 +120,7 @@ export function createEffects(scene, kit, camera) {
   const flash = new Sprite(flashMat);
   scene.add(flash);
   const impactMat = flashMat.clone();
+  impactMat.toneMapped = false;
   const impact = new Sprite(impactMat);
   scene.add(impact);
   const lamp = new PointLight(0xffab62, 0, 8, 2);
@@ -163,6 +164,8 @@ export function createEffects(scene, kit, camera) {
   let elapsed = 0;
   let flashAt = -9;
   let impactAt = -9;
+  let kickAt = -9;
+  let kickDirection = 1;
   let recoil = 0;
   let direction = 1;
 
@@ -210,6 +213,10 @@ export function createEffects(scene, kit, camera) {
 
   function shot(x, y, hit, result, slot, kill = false) {
     direction = slot % 2 ? 1 : -1;
+    if (result === 'weak' || result === 'practice') {
+      kickAt = elapsed;
+      kickDirection = x < -.10 ? -1 : x > .10 ? 1 : direction;
+    }
     recoil = Math.max(recoil, result === 'weak' ? 1.67 : kill ? 1.42 : .82);
     const start = atView(direction * (.40 + slot * .05), .81, 1.77);
     const end = hit && result !== 'miss' ? atDepth(x, y, hit.z) : groundStrike(x, y);
@@ -223,7 +230,7 @@ export function createEffects(scene, kit, camera) {
     if (result !== 'civilian') {
       emitSpark(end, tint, result === 'weak' ? 34 : result === 'hit' ? 22 : result === 'blocked' ? 13 : 6, kill ? 1.44 : 1);
       impact.position.copy(end);
-      impact.material.color.copy(tint);
+      impact.material.color.copy(result === 'weak' || result === 'practice' ? new Color(0xfff4db) : tint);
       impactAt = elapsed;
     }
     if (shells.length === 18) shells.shift();
@@ -255,18 +262,31 @@ export function createEffects(scene, kit, camera) {
     emitSpark(end, new Color(0xff8c63), 9, .6);
   }
 
+  function droneShutdown(position) {
+    impact.position.copy(position);
+    impact.position.z += .9;
+    impact.material.color.setHex(0xc0fff2);
+    impactAt = elapsed;
+    for (const offset of [-1.66, 0, 1.66]) {
+      const origin = impact.position.clone();
+      origin.x += offset;
+      emitSpark(origin, new Color(offset ? 0xffc475 : 0x8affec), 28, 1.15);
+    }
+  }
+
   function frame(dt) {
     elapsed += dt;
     recoil *= Math.exp(-dt * 14);
-    const f = Math.max(0, 1 - (elapsed - flashAt) / .104);
+    const f = Math.max(0, 1 - (elapsed - flashAt) / .073);
     const h = Math.max(0, 1 - (elapsed - impactAt) / .184);
+    const kick = Math.max(0, 1 - (elapsed - kickAt) / .185) ** 1.55;
     flash.visible = f > 0;
     flash.material.opacity = f;
-    flash.scale.set(.48 + f * .25, .39 + f * .22, 1);
+    flash.scale.set(.29 + f * .21, .26 + f * .20, 1);
     lamp.intensity = 42 * f * f;
     impact.visible = h > 0;
-    impact.material.opacity = h * .65;
-    impact.scale.setScalar(.43 + (1 - h) * .55);
+    impact.material.opacity = Math.min(1, h * 1.2);
+    impact.scale.setScalar(.54 + (1 - h) * .64);
     let offset = 0;
     function line(start, end, tint, alpha) {
       if (offset + 6 > positions.length) return;
@@ -322,12 +342,19 @@ export function createEffects(scene, kit, camera) {
       casings.setMatrixAt(i, object.matrix);
     });
     casings.instanceMatrix.needsUpdate = true;
-    return { x: Math.sin(elapsed * 43) * recoil * .041 * direction, y: recoil * .045, fov: -recoil * .85 };
+    return {
+      x: Math.sin(elapsed * 43) * recoil * .026 * direction + kick * .12 * kickDirection,
+      y: recoil * .028 + kick * .15,
+      fov: -recoil * .46 - kick * 3.5,
+      roll: kick * -.018 * kickDirection
+    };
   }
 
   function reset() {
     tracers.length = sparks.length = shells.length = 0;
     decals.count = decalIndex = 0;
+    flashAt = impactAt = kickAt = -9;
+    recoil = 0;
   }
 
   function dispose() {
@@ -341,5 +368,5 @@ export function createEffects(scene, kit, camera) {
     decals.dispose();
   }
 
-  return { frame, shot, incoming, reset, dispose };
+  return { frame, shot, incoming, droneShutdown, reset, dispose };
 }

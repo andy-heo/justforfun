@@ -21,7 +21,7 @@ export function createGame(ctx) {
   canvas.setAttribute('aria-label', '타워 브리치 작전 화면');
   const ids = ctx.players.map(({ id }) => id);
   function newMission() {
-    const state = createMission(ids, ctx.options);
+    const state = createMission(ids, ctx.options, !ctx.demo);
     if (ctx.demo && ctx.presentation !== 'hero') {
       state.floor = 3;
       state.wave = 1;
@@ -107,14 +107,15 @@ export function createGame(ctx) {
     const weak = result.kind === 'weak';
     view.effect(player, result, weak && hit ? hit.x : aim.x, weak && hit ? hit.y : aim.y);
     audio.play('fire');
-    audio.play(result.kind);
+    audio.play(result.kind === 'practice' ? 'weak' : result.kind);
     if (result.kill && hit?.target.kind === 'guard') audio.play(hit.target.archetype);
     const shielded = players.find(({ pad }) => pad.id === result.protectedId);
     if (shielded) {
       audio.play('cover');
       tell(shielded, 'cover', { by: player.pad.slot });
     }
-    tell(player, result.kill ? 'kill' : result.kind, { combo: state.combo, weak, protectedSlot: shielded?.pad.slot });
+    tell(player, result.kind === 'practice' ? 'hit' : result.kill ? 'kill' : result.kind,
+      { combo: state.combo, weak, protectedSlot: shielded?.pad.slot });
     sendStatus(player, true);
   }
 
@@ -205,6 +206,7 @@ export function createGame(ctx) {
       save: ally?.pad.slot ?? null, assisting: Boolean(linked),
       wipe: mission.wipe > 0, wipeSeconds: Math.max(0, Math.ceil(mission.wipeLimit - mission.wipe)),
       resupply: mission.phase !== 'fight' && state.ammo < MAGAZINE,
+      practice: state.practice,
       motion: player.motion, touch: player.touch, sensor: orientation(pad.input.state?.o),
       aim: [quarter(player.aim.x), quarter(player.aim.y)], targets: snapshot, warning
     };
@@ -219,7 +221,7 @@ export function createGame(ctx) {
     if (mission.elapsed - snapshotAt < .085) return;
     snapshotAt = mission.elapsed;
     snapshot = regions.filter(({ target, weak, part }) => weak || target.kind === 'civilian' && part === 'rescue')
-      .map(({ target, x, y }) => [quarter(x), quarter(y), target.kind === 'civilian' ? 'civilian' : target.archetype,
+      .map(({ target, x, y }) => [quarter(x), quarter(y), target.archetype ?? target.kind,
         target.open === false ? 0 : target.victim === null ? 1 : 2]);
     if (ids.length > 1 && mission.wipe === 0) {
       for (const player of players) {
@@ -232,7 +234,7 @@ export function createGame(ctx) {
 
   function process(event, delay = 0) {
     const player = players.find(({ state }) => state === event.player);
-    if (event.type === 'wave') {
+    if (event.type === 'wave' || event.type === 'practice-end') {
       audio.play('wave');
       return;
     }
@@ -322,13 +324,15 @@ export function createGame(ctx) {
     const team = teamResult(mission);
     const rows = players.map(({ pad, state }) => {
       const { score, accuracy } = scoreFor(mission, state);
-      const recap = `${RESULTS[mission.result]} · 팀 ${team.score.toLocaleString('ko-KR')}점${team.grade === '–' ? '' : ' · ' + team.grade + '등급'} · 명중률 ${accuracy}% · 약점 ${state.weak} · 구조 ${state.saves} · 엄호 ${state.covers} · 최고 콤보 ${state.best}`;
-      return {
-        playerId: pad.id, score: mission.result === 'clear' && score > 0 && state.hits > 0 ? score : null,
-        recap, place: null
-      };
+      const record = mission.result === 'clear' && score > 0 && livePoints(state) > 0 ? score : null;
+      const contribution = record === null ? `개인 ${score.toLocaleString('ko-KR')}점 · ` : '';
+      const recap = `${contribution}명중 ${state.hits} · 명중률 ${accuracy}% · 약점 ${state.weak} · 구조 ${state.saves} · 엄호 ${state.covers} · 최고 콤보 ${state.best}`;
+      return { playerId: pad.id, score: record, recap, place: null };
     });
-    ctx.finish(rows);
+    ctx.finish(rows, { team: {
+      outcome: mission.result, headline: RESULTS[mission.result], score: team.score,
+      grade: mission.result === 'clear' ? team.grade : null
+    } });
   }
 
   function update(now) {

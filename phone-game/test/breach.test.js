@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import game from '../src/games/breach/game.js';
 import { characterMotion, entranceFor } from '../src/games/breach/motion.js';
 import { createQualityController, QUALITY } from '../src/games/breach/quality.js';
+import { placeLabel, playerLabelSides, targetLabelSides } from '../src/games/breach/labels.js';
 import { HAPTICS } from '../src/games/breach/sound.js';
 import { ShakeDetector } from '../src/platform/sensors.js';
 import { PadInput } from '../src/shared/input.js';
 import {
-  FLOORS, MAGAZINE, RELOAD, RESCUE_SECONDS, REVIVE, WIPE_SECONDS,
+  FLOORS, MAGAZINE, RELOAD, RESCUE_SECONDS, REVIVE, WARMUP_SECONDS, WEAK_HIT_STOP, WIPE_SECONDS,
   advance, beginReload, createMission, damage, encounter, endMission, laneAim, livePoints,
   pickHit, recover, rescueLink, rescuePoint, scoreFor, shoot, smoothAim, teamResult, travelTime, updateRescue
 } from '../src/games/breach/rules.js';
@@ -21,6 +22,45 @@ function fight(ids = [1], options) {
 function down(mission, player) {
   while (player.hp > 0) damage(mission, player);
 }
+
+test('한 발과 열 번의 장전을 안전하게 연습하고 실전에서는 체력과 점수를 유지해요', () => {
+  const mission = createMission([1, 2], undefined, true);
+  const [player, ally] = mission.players;
+  const [target] = mission.targets;
+  advance(mission, .50);
+  assert.equal(shoot(mission, player, null).kind, 'miss');
+  advance(mission, .15);
+  assert.equal(shoot(mission, player, { target }).kind, 'practice');
+  assert.equal(player.mode, 'reload');
+  assert.equal(player.shots, 0);
+  assert.equal(player.hits, 0);
+  recover(mission, player, RELOAD - 1);
+  assert.equal(player.practice, 'reload');
+  recover(mission, player, 1);
+  assert.equal(player.practice, 'ready');
+  assert.equal(ally.practice, 'aim');
+  advance(mission, WARMUP_SECONDS);
+  assert.equal(ally.hp, mission.settings.hp);
+  assert.equal(ally.practice, null);
+  assert.equal(player.ammo, MAGAZINE);
+  advance(mission, travelTime(mission) + .01);
+  assert.equal(mission.phase, 'fight');
+  advance(mission, 5.7);
+  assert.equal(player.damage + ally.damage, 0);
+});
+
+test('조준점 네 개와 적 표식이 같은 위치인 경우에도 이름표를 분리해요', () => {
+  const viewport = { w: 1920, h: 1080, top: 100, bottom: 110 };
+  const origin = { x: 960, y: 540 };
+  const occupied = [];
+  for (let i = 0; i < 4; i++) placeLabel(origin, { w: 115, h: 46 }, viewport, targetLabelSides(62), occupied);
+  for (let i = 1; i <= 4; i++) placeLabel(origin, { w: 92, h: 78 }, viewport, playerLabelSides(i), occupied);
+  for (let i = 0; i < occupied.length; i++) for (let j = i + 1; j < occupied.length; j++) {
+    const a = occupied[i], b = occupied[j];
+    assert.ok(Math.min(a.right, b.right) <= Math.max(a.left, b.left)
+      || Math.min(a.bottom, b.bottom) <= Math.max(a.top, b.top));
+  }
+});
 
 test('네 구역의 모든 인원에서 적은 최대 네 대이고 공격 유형이 달라요', () => {
   const found = new Set();
@@ -61,7 +101,7 @@ test('방패는 몸통과 닫힌 렌즈를 막고 열린 렌즈에는 약점 피
   const perfect = shoot(mission, player, { target: shield, weak: true });
   assert.equal(perfect.kind, 'weak');
   assert.ok(perfect.kill);
-  assert.ok(shield.freezeUntil - mission.elapsed >= .06);
+  assert.ok(Math.abs(shield.freezeUntil - mission.elapsed - WEAK_HIT_STOP) < 1e-9);
 });
 
 test('탄창은 시간만으로 채워지지 않고 열 번 세면 마지막 탄약과 장전 완료를 알려요', () => {
