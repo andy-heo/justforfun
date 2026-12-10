@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { canvasTexture, contactTexture, haloTexture, labelTexture, makeSky, randomSource, surface } from './materials.js';
 import { courseBackdrop, courseTexture, decorateCourse, hazardModels, instances, palettes } from './scenery.js';
+import { mesaTrackside } from './mesa.js';
 
 function ribbon(track, a, b, height, mat, repeat = 4) {
   const xyz = [], uv = [], faces = [];
@@ -166,9 +167,13 @@ export function createWorld(renderer, track, key, tiles, hazards) {
 
   if (palette) decorateCourse(scene,track,key);
   if (key === 'mesa') courseBackdrop(scene,track,key);
+  const animateMesa = key === 'mesa' ? mesaTrackside(scene,track,{
+    frame,stone,rubber:surface('#37323b',{type:'rubber',roughness:.94})
+  }) : null;
   if (key === 'mesa' || cold) {
     const benches = [], frames = [], heads = [], coats = [];
-    for (const [fraction,side] of [[.054,1],[.39,-1]]) {
+    const banks = key === 'mesa' ? [[.054,1],[.39,-1],[.951,-1],[.978,1]] : [[.054,1],[.39,-1]];
+    for (const [fraction,side] of banks) {
       const i = Math.round(fraction*track.size);
       const heading = track.heading(i);
       const [dx,dz] = [Math.sin(heading),Math.cos(heading)];
@@ -341,6 +346,7 @@ export function createWorld(renderer, track, key, tiles, hazards) {
   const animateHazards = hazardModels(scene,hazards);
   function animate(time, effects) {
     animateHazards(time);
+    animateMesa?.(time,effects);
     for (const { model, glow, tile } of pickupEffects) {
       model.visible = tile.cooldown <= 0;
       model.position.set(tile.x,track.y[tile.index]+1.27+Math.sin(time*3+tile.x)*.22,tile.z);

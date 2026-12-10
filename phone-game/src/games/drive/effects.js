@@ -44,7 +44,7 @@ export function createEffects(scene, world, cold) {
   const sparks = light.mesh, dust = vapor.mesh;
   const colors = Object.fromEntries(Object.entries({
     spark:'#ffe598',dust:cold ? '#e1f6ff' : '#d0ac94',smoke:'#96b3c9',jet:'#37ceff',
-    blue:'#41dfff',orange:'#ff8743',violet:'#e074ff',
+    blue:'#41dfff',orange:'#ff8743',violet:'#e074ff',impact:'#fff1bd',
     confetti:'#ffb46c',mint:'#65eed4',rose:'#ff80b4'
   }).map(([key,value]) => [key,new T.Color(value)]));
   const skids = new T.InstancedMesh(ground,skidMat,240);
@@ -73,17 +73,21 @@ export function createEffects(scene, world, cold) {
 
   function burst(racer, strength, kind = 'spark') {
     const { car } = racer;
-    const jet = kind === 'jet', confetti = kind === 'confetti';
+    const jet = kind === 'jet', confetti = kind === 'confetti', impact = kind === 'impact';
     const dx = Math.sin(car.heading), dz = Math.cos(car.heading);
+    const scatter = confetti ? 13 : impact ? 16 : 3;
     for (let i=0;i<strength;i++) {
       const offset = (i % 2 ? 1 : -1) * (.53 + Math.random()*.3);
-      const x = car.x - dx * 1.52 + dz * offset, z = car.z - dz * 1.52 - dx * offset;
-      active.push({kind:confetti && i%3 ? (i%3 === 1 ? 'mint' : 'rose') : kind,x,z,
-        y:car.ground + car.y + (confetti ? 1.8 : .52),ground:car.ground,
-        vx:(Math.random()-.5)*(confetti ? 13 : 3) - dx*(jet ? 5 : 0),
-        vy:confetti ? 5+Math.random()*7 : jet ? 0 : .4+Math.random()*3.5,
-        vz:(Math.random()-.5)*(confetti ? 13 : 3) - dz*(jet ? 5 : 0),
-        age:0,life:confetti ? 1.1+Math.random() : .24+Math.random()*.28});
+      const behind = impact ? .25 : 1.54;
+      const x = car.x - dx * behind + dz * offset, z = car.z - dz * behind - dx * offset;
+      const tint = confetti && i%3 ? (i%3 === 1 ? 'mint' : 'rose') :
+        impact && i%3 === 0 || jet && i%3 === 0 ? 'orange' : kind;
+      active.push({kind,tint,x,z,
+        y:car.ground + car.y + (confetti ? 1.8 : impact ? .81 : .52),ground:car.ground,
+        vx:(Math.random()-.5)*scatter - dx*(jet ? 3 : 0),
+        vy:confetti ? 5+Math.random()*7 : jet ? 0 : .4+Math.random()*(impact ? 6 : 3.5),
+        vz:(Math.random()-.5)*scatter - dz*(jet ? 3 : 0),
+        age:0,life:confetti ? 1.1+Math.random() : jet ? .24+Math.random()*.14 : .24+Math.random()*.28});
     }
   }
 
@@ -99,7 +103,7 @@ export function createEffects(scene, world, cold) {
       last = time;
       for (const racer of racers) {
         const { car } = racer;
-        if (car.boost && car.speed > 4) burst(racer,effects ? 4 : 2,'jet');
+        if (car.boost && car.speed > 4) burst(racer,effects ? 2 : 1,'jet');
         if (car.y > .2 || car.speed < 5) continue;
         if (car.drifting) {
           burst(racer,effects ? 4 : 2,car.charge > 1.18 ? 'violet' : car.charge > .8 ? 'orange' : 'blue');
@@ -126,11 +130,11 @@ export function createEffects(scene, world, cold) {
       const { mesh, alpha } = mist ? vapor : light;
       if (mesh.count >= mesh.instanceMatrix.count) continue;
       const fade = 1 - p.age / p.life;
-      const size = mist ? .40 + p.age * 1.6 : jet ? .72 * fade + .15 : .30 * fade + .05;
+      const size = mist ? .40 + p.age * 1.6 : jet ? .34 * fade + .06 : .38 * fade + .05;
       const instance = mesh.count++;
       stamp(mesh,instance,p.x,Math.max(p.ground+.13,p.y),p.z,size * (mist ? 1.25 : jet ? 1.65 : .52),size,size);
-      mesh.setColorAt(instance,colors[p.kind]);
-      alpha.setX(instance,fade*(mist ? .46 : .92));
+      mesh.setColorAt(instance,colors[p.tint]);
+      alpha.setX(instance,fade*(mist ? .46 : jet ? .64 : .94));
     }
     sparks.instanceMatrix.needsUpdate = dust.instanceMatrix.needsUpdate = true;
     for (const {mesh,alpha} of [light,vapor]) {

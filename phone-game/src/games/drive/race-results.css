@@ -1,0 +1,39 @@
+.kart-results-ready .result-hero[data-partial] .finish-place,.kart-results-ready .finish-caption,
+.kart-results-ready .finish-recap,.kart-results-ready .result-unscored,
+.kart-results-ready .podium-card:has(.result-unscored),
+.kart-results-ready .result-list:not(:has(.score)),
+.kart-results-ready .pad-score:not(:has(.pad-score-value)) { display:none; }
+.kart-result-board {
+  margin-block:12px;
+  padding:clamp(9px,1.6vw,20px);
+  background:var(--qa-recessed,#17162a);
+  border:2px solid var(--qa-edge,#6a6594);
+}
+.kart-result-title { margin:0 0 10px; font-size:clamp(16px,1.5vw,25px); }
+.kart-result-rows {
+  list-style:none; margin:0; padding:0; display:grid; gap:7px;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+.kart-result-row {
+  display:grid; grid-template-columns:auto minmax(0,1fr);
+  gap:4px 8px; align-items:center;
+  padding:8px;
+  background:var(--qa-raised,#29253b);
+  border:1px solid #fff3;
+  border-left:4px solid var(--racer-color,#fff);
+  font-variant-numeric:tabular-nums;
+}
+.kart-result-row[data-winner] { background:#60402b; border-top-color:#f9cd78; }
+.kart-result-row[data-own] { outline:1px solid var(--racer-color); }
+.kart-result-place { color:var(--racer-color); font-size:clamp(16px,2vw,30px); white-space:nowrap; }
+.kart-result-name { display:flex; flex-wrap:wrap; gap:5px; align-items:center; overflow-wrap:anywhere; }
+.kart-result-name .room-avatar { flex:none; width:1.4em; height:1.4em; }
+.kart-result-ai,.kart-result-notes { color:var(--qa-muted,#c6bfdc); }
+.kart-result-time,.kart-result-notes { grid-column:2; }
+.kart-result-time { font-size:clamp(13px,1.3vw,20px); }
+.kart-result-notes { font-size:.80rem; }
+#pad-content .kart-result-rows { grid-template-columns:1fr; }
+#pad-content .kart-result-row { grid-template-columns:auto minmax(0,1fr) auto; }
+#pad-content .kart-result-time { grid-column:3; grid-row:1; white-space:nowrap; }
+#pad-content .kart-result-notes { grid-column:2 / -1; }
+@media (max-width:670px) { #scene-content .kart-result-rows { grid-template-columns:repeat(2,minmax(0,1fr)); } }

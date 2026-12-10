@@ -1,4 +1,5 @@
 import { clamp } from './car.js';
+import { HIT_DURATION } from './motion.js';
 
 export const ITEMS = {
   rivet: { name: '나사 로켓', icon: '➤', color: '#ff986a', weights: [3, 4, 3] },
@@ -20,7 +21,7 @@ export function drawItem(position, count, roll) {
   return entries.at(-1)[0];
 }
 
-export function hit(racer, kind, emit) {
+export function hit(racer, kind, emit, source) {
   const { car } = racer;
   if (car.grace || racer.finishedAt !== null) return false;
   if (car.guard) {
@@ -31,10 +32,14 @@ export function hit(racer, kind, emit) {
   }
   if (kind === 'haze') car.fog = 2.5;
   else {
-    car.hit = .62;
+    const acrossX = Math.cos(car.heading), acrossZ = -Math.sin(car.heading);
+    const fromX = car.x-(source?.x ?? car.x), fromZ = car.z-(source?.z ?? car.z);
+    car.hitDir = Math.sign(fromX*acrossX+fromZ*acrossZ) || (car.steer > 0 ? -1 : 1);
+    car.hit = HIT_DURATION;
     car.grace = 1.15;
-    car.vx *= .55;
-    car.vz *= .55;
+    car.boost = 0;
+    car.vx = car.vx*.49 + acrossX*car.hitDir*6;
+    car.vz = car.vz*.49 + acrossZ*car.hitDir*6;
   }
   emit(racer, kind === 'haze' ? 'haze' : 'hit');
   return true;
@@ -88,7 +93,7 @@ export function stepHazards(race, dt) {
       const target = race.racers.find(r => r !== h.owner && r.finishedAt === null &&
         !r.car.grace && r.car.y < 1.35 && Math.hypot(r.car.x - h.x, r.car.z - h.z) < 2.05);
       if (target && (h.item === 'rivet' || h.settle <= 0)) {
-        h.connected = hit(target, h.item, race.emit);
+        h.connected = hit(target, h.item, race.emit, h);
         race.emit(h.owner,h.connected ? 'strike' : 'miss');
         h.ttl = 0;
       }

@@ -38,7 +38,7 @@ export function stepCar(car, input, onRoad, dt, grip = 1) {
   const drag = car.hit ? 3.8 : !onRoad ? 2.5 : .9;
   forward *= Math.exp(-drag * dt * (car.hit || !onRoad || !input.gas && !car.boost ? 1 : .12));
   if (forward > max) forward = Math.max(max, forward - 31 * dt);
-  side *= Math.exp(-(car.drifting ? 3.1 : car.air ? 2 : 10) * grip * dt);
+  side *= Math.exp(-(car.drifting ? 3.1 : car.air ? 2 : car.hit ? 4.6 : 10) * grip * dt);
 
   const rate = (car.drifting ? 2.25 : 1.68) * Math.min(1, Math.abs(forward) / 8) / (1 + Math.max(0, Math.abs(forward) - 20) * .025);
   car.heading = wrapAngle(car.heading - car.steer * rate * Math.sign(forward) * dt * (car.hit ? .25 : 1) * (car.tune?.handling ?? 1));

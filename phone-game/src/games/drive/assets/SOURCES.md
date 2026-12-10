@@ -18,3 +18,9 @@ The mesa and frost previews come from local Spark Kart play captures.
 > Create a 3:2 environmental backdrop texture for an original stylized physically lit 3D kart racing game, to be wrapped around a distant cylinder behind the playable track. Only a landscape: sunlit desert of broad layered rust-red mesas, distant stepped orange sandstone buttes and terraced cliffs with clearly delineated horizontal sediment, a tiny hint of low dark vegetation. An airy amber-peach sunset sky occupying the top 60 percent. A few streaks of pale apricot cloud with lavender shadows, one diffuse light source far offscreen. Soft atmospheric depth in mauve and ochre, realistically lit with a restrained painterly touch, matching a handcrafted diorama world. Cliffs all behind the action and lower than 43 percent of the canvas height, no tall feature near the edges, lower 20 percent gently blends to solid warm dusty #b88064. Match shades on the left and right edges so mirrored tiling is discreet. No track, road, foreground scene, wheels, vehicles, characters, props, graphic symbols, text, buildings, fencing, frames, borders, bokeh or gradients that look like a studio photo. Landscape into a tiny atmospheric distance, warm palette but neither bright orange nor muddy purple.
 
 The refreshed cover and Mesa lobby preview use actual captures from the game. The cover uses the clean hero camera.
+
+## Kart garage, round 3
+
+`kart-comet.webp`, `kart-dart.webp` and `kart-spool.webp` are cropped WebP renders of the three actual in-game meshes from a lit off-track turntable. Spark Kart models each original chassis in `kart-bodies.js`. The tyre stacks, suspension, magnetic shield and flame sprites are generated in code.
+
+The round-three cover and Mesa still are cropped in-game frames from the hero camera with the replacement chassis and trackside scenery.

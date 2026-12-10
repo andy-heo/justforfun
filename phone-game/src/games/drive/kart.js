@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasTexture, surface } from './materials.js';
 import { drivers } from './garage.js';
+import { kartBody } from './kart-bodies.js';
+import { exhaustFlame, magneticBubble } from './kart-fx.js';
 
-const round = (w, h, d, r) => new RoundedBoxGeometry(w, h, d, 2, r);
 const sphere = new THREE.SphereGeometry(1, 18, 12);
-const axle = new THREE.CylinderGeometry(.1, .1, 1, 10).rotateZ(Math.PI / 2);
 const tyre = new THREE.LatheGeometry([
   [.19,-.32],[.30,-.32],[.40,-.27],[.46,-.18],[.48,-.11],[.48,.12],
   [.45,.22],[.39,.29],[.29,.31],[.19,.31],[.19,-.32]
@@ -35,7 +34,7 @@ export function kartMaterials() {
     fabric,
     glass: surface('#243852', { type: 'metal', roughness: .22, metalness: .4, clearcoat: 1 }),
     lamp: new THREE.MeshStandardMaterial({ color: '#ffd3a2', emissive: '#ff561f', emissiveIntensity: 2.8 }),
-    exhaust: new THREE.MeshBasicMaterial({ color:'#b6f9ff', transparent:true, opacity:.93, depthWrite:false, blending:THREE.AdditiveBlending, toneMapped:false }),
+    stripe: surface('#f1e5ca',{ type:'metal', roughness:.42, clearcoat:.26 }),
     ...Object.fromEntries(pelts)
   };
 }
@@ -86,31 +85,57 @@ export function createWheelSet(scene, count, { rubber, chassis, rim }) {
 function plushDriver(avatar, mats) {
   const [coat, cream, trim, shape] = drivers[avatar] ?? drivers.fox;
   const [fur, light, dark] = [mats[coat],mats[cream],mats[trim]];
-  const group = new THREE.Group();
-  group.position.set(0,1.55,-.25);
+  const torso = new THREE.Group();
+  torso.position.set(0,.87,-.23);
+  const head = new THREE.Group();
+  head.position.set(0,.72,-.02);
+  torso.add(head);
+  batch(torso,[[sphere,mats.fabric,0,.24,0,.37,.38,.30]]);
   const pieces = [
     [sphere,fur,0,.04,0,.37,.34,.33], [sphere,light,0,-.065,.245,.27,.19,.135],
     [sphere,mats.glass,-.128,.085,.29,.042,.057,.039],[sphere,mats.glass,.128,.085,.29,.042,.057,.039]
   ];
   const solos = new THREE.ConeGeometry(.9,1.8,11);
+  const ears = [], arms = [];
   for (const x of [-1,1]) {
-    if (shape === 'point') pieces.push([solos,fur,x*.25,.34,-.01,.17,.22,.12],[solos,light,x*.26,.34,.067,.075,.135,.06]);
-    if (shape === 'long') pieces.push([sphere,fur,x*.18,.44,-.06,.11,.25,.092],[sphere,dark,x*.18,.47,.014,.055,.176,.024]);
-    if (shape === 'round') pieces.push([sphere,dark,x*.27,.27,-.02,.15,.14,.101],[sphere,fur,x*.27,.27,.061,.084,.084,.027]);
+    const arm = new THREE.Group();
+    arm.position.set(x*.30,.26,.08);
+    batch(arm,[[sphere,mats.fabric,x*.08,-.02,.18,.13,.133,.24],[sphere,fur,x*.03,-.005,.35,.108,.067,.085]]);
+    torso.add(arm);
+    arms.push(arm);
+    if (['point','long','round','owl'].includes(shape)) {
+      const ear = new THREE.Group();
+      ear.position.set(x*(shape === 'long' ? .18 : .25),.25,-.03);
+      const tuft = {
+        point:[[solos,fur,0,.085,0,.17,.22,.12],[solos,light,x*.01,.085,.065,.075,.135,.06]],
+        long:[[sphere,fur,0,.22,-.006,.11,.25,.092],[sphere,dark,0,.248,.063,.055,.176,.024]],
+        round:[[sphere,dark,0,.03,0,.15,.14,.101],[sphere,fur,0,.03,.075,.084,.084,.027]],
+        owl:[[solos,fur,0,.07,-.012,.115,.14,.08]]
+      };
+      batch(ear,tuft[shape]);
+      head.add(ear);
+      ears.push(ear);
+    }
     if (shape === 'eyes') pieces.push([sphere,fur,x*.20,.26,.10,.155,.145,.15],[sphere,light,x*.2,.27,.21,.098,.087,.06],
       [sphere,mats.glass,x*.2,.27,.252,.039,.052,.035]);
     if (shape === 'owl') pieces.push([sphere,light,x*.134,.08,.258,.139,.15,.103],[sphere,mats.glass,x*.134,.086,.347,.047,.065,.036],
-      [solos,fur,x*.26,.32,-.045,.115,.14,.08]);
+    );
     if (avatar === 'panda') pieces.push([sphere,dark,x*.131,.083,.288,.097,.11,.049],[sphere,mats.glass,x*.13,.082,.334,.043,.055,.032]);
   }
   if (shape === 'beak' || shape === 'owl') pieces.push([sphere,dark,0,-.075,.36,.093,.067,.11]);
   else pieces.push([sphere,dark,0,-.036,.365,.065,.045,.056]);
-  if (avatar === 'fox') pieces.push([sphere,fur,0,-.56,-.47,.22,.15,.30],[sphere,light,0,-.57,-.65,.15,.123,.19]);
-  if (avatar === 'rabbit') pieces.push([sphere,light,0,-.51,-.39,.14,.14,.15]);
-  if (avatar === 'cat') pieces.push([sphere,fur,0,-.54,-.51,.09,.11,.26]);
-  batch(group,pieces);
+  const tail = new THREE.Group();
+  tail.position.set(0,.12,-.24);
+  const tails = {
+    fox:[[sphere,fur,0,0,-.23,.22,.15,.29],[sphere,light,0,.04,-.40,.15,.123,.18]],
+    rabbit:[[sphere,light,0,.03,-.14,.14,.14,.15]],
+    cat:[[sphere,fur,0,.04,-.23,.088,.11,.26]]
+  };
+  if (tails[avatar]) batch(tail,tails[avatar]);
+  torso.add(tail);
+  batch(head,pieces);
   solos.dispose();
-  return group;
+  return { torso,head,ears,arms,tail };
 }
 
 export function createKartModel(color, number, mats, halo, avatar, style = 1) {
@@ -119,28 +144,16 @@ export function createKartModel(color, number, mats, halo, avatar, style = 1) {
   root.add(body);
   const paint = mats.paint.clone();
   paint.color.set(color);
-  const { rubber, chassis, rim, fabric, glass, lamp, exhaust } = mats;
-  const front = round([1.59,1.36,1.78][style],[.44,.52,.47][style],[1.56,1.28,1.32][style],.20);
-  const bumper = round(2.17,.28,.33,.135);
-  const deck = round(1.94,.39,2.86,.17);
-  const sill = round(.52,.47,1.82,.15);
-  const rear = round([1.63,1.46,1.82][style],[.60,.53,.72][style],.73,.19);
-  const lampBar = round(.41,.125,.10,.05);
-  const fin = round([1.86,1.16,1.56][style],.12,style === 2 ? .27 : .45,.055);
+  const { rubber, fabric } = mats;
+  const parts = kartBody(style,mats,paint);
   batch(body, [
-    [deck,chassis,0,.45,-.05],[bumper,chassis,0,.43,1.49],[bumper,chassis,0,.43,-1.52],
-    [front,paint,0,.73,.75],[rear,paint,0,.72,-1.08],
-    [sill,paint,-.89,.66,-.01],[sill,paint,.89,.66,-.01],
-    [fin,paint,0,style === 0 ? 1.26 : 1.17,-1.18],[axle,rim,0,.48,.92,2.46,1,1],[axle,rim,0,.48,-1.04,2.46,1,1],
-    [lampBar,lamp,-.51,.76,-1.443],[lampBar,lamp,.51,.76,-1.443],
-    [sphere,fabric,0,.83,-.2,.52,.38,.39],[sphere,fabric,0,1.13,-.26,.36,.39,.30],
-    [sphere,fabric,-.39,1.12,.19,.13,.14,.27],[sphere,fabric,.39,1.12,.19,.13,.14,.27],
-    [sphere,rubber,0,1.16,.32,.31,.10,.17],[sphere,rim,-.62,.54,-1.48,.14,.14,.17],
-    [sphere,rim,.62,.54,-1.48,.14,.14,.17]
+    ...parts.pieces,
+    [sphere,fabric,0,.77,-.23,.46,.27,.37],
+    [sphere,rubber,0,1.15,.35,.31,.10,.17]
   ]);
-  const head = plushDriver(avatar,mats);
-  body.add(head);
-  [front, bumper, deck, sill, rear, lampBar, fin].forEach(geometry => geometry.dispose());
+  const driver = plushDriver(avatar,mats);
+  body.add(driver.torso);
+  parts.owned.forEach(geometry => geometry.dispose());
   const livery = canvasTexture(256, 128, (ctx) => {
     ctx.fillStyle = '#171b27';
     ctx.fillRect(0, 0, 256, 128);
@@ -156,42 +169,30 @@ export function createKartModel(color, number, mats, halo, avatar, style = 1) {
   });
   const badgeMat = new THREE.MeshStandardMaterial({ map: livery, roughness: .65 });
   const badge = new THREE.Mesh(new THREE.PlaneGeometry(.72,.36), badgeMat);
-  badge.position.set(0,.78,-1.438);
+  badge.position.set(...parts.rear);
   badge.rotation.y = Math.PI;
   body.add(badge);
   const bonnet = new THREE.Mesh(new THREE.PlaneGeometry(.72,.36), badgeMat);
-  bonnet.position.set(0,style === 1 ? .993 : .948,.79);
+  bonnet.position.set(...parts.bonnet);
   bonnet.rotation.x = -Math.PI / 2;
   body.add(bonnet);
 
   const wheels = [];
   const pivots = [];
-  for (const z of [.97,-.99]) for (const x of [-1.14,1.14]) {
+  for (const [axle,z] of [parts.tyres.front,parts.tyres.rear].entries()) for (const side of [-1,1]) {
     const wheel = new THREE.Group(), pivot = new THREE.Group();
-    pivot.position.set(x,.48,z);
+    wheel.scale.set(...parts.tyres.sizes[axle]);
+    pivot.position.set(side*parts.tyres.x,.46*wheel.scale.y,z);
     root.add(pivot);
     pivot.add(wheel);
     wheels.push(wheel);
-    if (z > 0) pivots.push(pivot);
+    pivots.push(pivot);
   }
 
-  const flame = new THREE.ConeGeometry(.24,2.4,9).translate(0,1.19,0).rotateX(-Math.PI/2);
-  const jet = new THREE.Group();
-  jet.position.set(0,.54,-1.58);
-  for (const x of [-.62,.62]) {
-    const cone = new THREE.Mesh(flame,exhaust);
-    cone.position.x = x;
-    jet.add(cone);
-  }
+  const { group:jet, flame, flare:glow } = exhaustFlame(parts.nozzles,halo);
   body.add(jet);
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, color: '#36c7ff',
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: .8 }));
-  glow.position.copy(jet.position);
-  glow.scale.set(3,2,1);
-  body.add(glow);
-  const guard = new THREE.Mesh(new THREE.IcosahedronGeometry(1.82, 1),
-    new THREE.MeshBasicMaterial({ color: '#65e7f3', wireframe: true, transparent: true, opacity: .35, depthWrite: false }));
-  guard.position.y = .74;
+  const guard = magneticBubble();
   root.add(guard);
-  return { root, body, head, wheels, pivots, jet, glow, guard };
+  jet.visible = guard.visible = false;
+  return { root, body, driver, wheels, pivots, jet, flame, glow, guard };
 }

@@ -6,7 +6,9 @@ import game, { courses } from '../src/games/drive/game.js';
 import { itemShake } from '../src/games/drive/item-gesture.js';
 import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
 import { kartTypes } from '../src/games/drive/garage.js';
+import { HIT_DURATION, boostPunch, createMotion, spinPose, stepMotion } from '../src/games/drive/motion.js';
 import { FINISH_WINDOW, RACE_LIMIT, STEP, advance, createRace, launchResult, secondsLeft, standings, stepRace } from '../src/games/drive/race.js';
+import { raceResults, resultLine } from '../src/games/drive/standings.js';
 import { createTrack } from '../src/games/drive/track.js';
 import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
@@ -15,6 +17,52 @@ const input = { gas: 1, brake: 0, steer: 0 };
 const silent = new Map();
 const entrant = (id, bot = true) => ({ id, bot });
 const raceWith = (...entrants) => createRace(track, entrants, { random: () => .65 });
+
+test('a timed-out race shares the full classified grid while preserving the human DNF', () => {
+  const race = raceWith(entrant('human',false),...Array.from({length:5},(_,i) => entrant(`bot-${i}`)));
+  race.racers[0].progress = 9;
+  race.racers.slice(1).forEach((racer,i) => { racer.finishedAt=51+i; racer.bestLap=16+i; });
+  const summary = raceResults(race);
+  assert.deepEqual(summary.rows.map(row => row.id),['bot-0','bot-1','bot-2','bot-3','bot-4','human']);
+  assert.equal(summary.rows[2].gap,2);
+  assert.equal(summary.rows.at(-1).time,null);
+  assert.equal(resultLine(summary.rows.at(-1),summary.laps),'6위 · 미완주 (1/3바퀴)');
+  assert.equal(resultLine(summary.rows[0],summary.laps),'1위 · 0:51.00');
+});
+
+test('an item throws the car away from its source and clears boost', () => {
+  const car = createCar(4,0,0);
+  Object.assign(car,{ vx:0,vz:29,boost:1.1 });
+  const racer = { car,finishedAt:null };
+  const actions = [];
+  hit(racer,'rivet',(_racer,action) => actions.push(action),{ x:5,z:0 });
+  assert.equal(car.hit,HIT_DURATION);
+  assert.equal(car.hitDir,-1);
+  assert.ok(car.vx < -5 && car.vz < 16);
+  assert.equal(car.boost,0);
+  assert.deepEqual(actions,['hit']);
+  assert.equal(spinPose(.24,-1).yaw,-Math.PI);
+  assert.equal(spinPose(HIT_DURATION).yaw,Math.PI*2);
+  assert.equal(spinPose(.15).recoil,Math.sin(Math.PI));
+});
+
+test('boost punches the camera for 100 ms and suspension compresses then recovers at touchdown', () => {
+  assert.equal(boostPunch(0),0);
+  assert.equal(boostPunch(.1),10);
+  assert.ok(boostPunch(.3) < 2);
+  const motion = createMotion(), car = createCar();
+  car.air = .86;
+  stepMotion(motion,car,STEP);
+  assert.ok(motion.suspension < 0);
+  car.air = .43;
+  for (let i=0;i<6;i++) stepMotion(motion,car,STEP);
+  assert.ok(motion.suspension > .05);
+  car.air = 0;
+  for (let i=0;i<4;i++) stepMotion(motion,car,STEP);
+  assert.ok(motion.suspension < 0);
+  for (let i=0;i<60;i++) stepMotion(motion,car,STEP);
+  assert.ok(Math.abs(motion.suspension) < .001);
+});
 
 test('each kart has a measurable advantage and the three choices can be shared', () => {
   const entries = Object.values(kartTypes).map(tune => createCar(0,0,0,tune));

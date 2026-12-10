@@ -10,9 +10,9 @@ export const drivers = {
 };
 
 export const kartTypes = {
-  comet: { name: '혜성', roleHint: '최고 속도가 빨라요. 코너는 일찍 준비해요.', speed: 1.07, handling: .93, pickup: .97, style: 0 },
-  dart: { name: '제비', roleHint: '코너에서 방향을 빠르게 바꿔요.', speed: .96, handling: 1.11, pickup: 1, style: 1 },
-  spool: { name: '실타래', roleHint: '출발하거나 충돌 뒤에 속도를 금방 되찾아요.', speed: .97, handling: .99, pickup: 1.17, style: 2 }
+  comet: { name:'혜성', stats:[5,2,2], speed:1.07, handling:.93, pickup:.97, style:0 },
+  dart: { name:'제비', stats:[2,5,3], speed:.96, handling:1.11, pickup:1, style:1 },
+  spool: { name:'실타래', stats:[3,3,5], speed:.97, handling:.99, pickup:1.17, style:2 }
 };
 
 export const kartType = id => kartTypes[id] ?? kartTypes.dart;

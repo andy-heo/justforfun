@@ -2,6 +2,7 @@ import { ACESFilmicToneMapping, MeshLambertMaterial, PCFShadowMap, PerspectiveCa
 import { clamp, wrapAngle } from './car.js';
 import { createEffects } from './effects.js';
 import { createKartModel, createWheelSet, kartMaterials } from './kart.js';
+import { boostPunch, createMotion, stepMotion } from './motion.js';
 import { createPodium } from './podium.js';
 import { viewLayout, viewportRect } from './view-layout.js';
 import { createWorld } from './world.js';
@@ -35,7 +36,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
     racer.shakeUntil = -Infinity;
     racer.cameraKick = 0;
     racer.kickVelocity = 0;
-    racer.holdPoseUntil = -Infinity;
+    racer.motion = createMotion();
     world.scene.add(racer.look.root);
   }
 
@@ -70,27 +71,53 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
 
   function pose(racer, dt, time) {
     const { car, look, camera } = racer;
-    const spin = car.hit ? Math.sin(car.hit / .62 * Math.PI) * 1.2 : 0;
+    const motion = racer.motion;
+    if (!motion.impact && car.hit) racer.hud?.feedback('hit');
+    if (!Number.isFinite(motion.boostAge) && car.boost) racer.hud?.feedback('boost');
+    stepMotion(motion,car,dt);
+    const impact = motion.impact;
+    const spin = impact?.yaw ?? 0;
     const up = track.y[(racer.index+1)%track.size];
     const down = track.y[(racer.index+track.size-1)%track.size];
     const slope = (up-down) * track.size / (2*track.length) * Math.cos(car.heading-track.heading(racer.index));
-    look.root.position.set(car.x,car.ground + car.y + Math.sin(race.elapsed*19+racer.number)*Math.min(.038,Math.abs(car.speed)*.002),car.z);
+    look.root.position.set(car.x,car.ground+car.y+(impact?.lift ?? 0),car.z);
     look.root.visible = true;
     const celebrating = racer.finishedAt !== null;
     const elapsed = celebrating ? race.elapsed - racer.finishedAt : 0;
     const age = celebrating && race.ordered[0] === racer ? elapsed-Math.min(1,elapsed)*.5 : elapsed;
-    if (race.elapsed >= racer.holdPoseUntil) look.root.rotation.y = car.heading + spin + (celebrating ? Math.min(age,1.12)*Math.PI*2/1.12 : 0);
+    look.root.rotation.y = car.heading + spin + (celebrating ? Math.min(age,1.12)*Math.PI*2/1.12 : 0);
     look.root.rotation.x = -Math.atan(slope) * (1 - Math.min(1,car.y));
-    look.body.rotation.z = car.steer * (car.drifting ? .16 : .08) + spin * .17;
-    look.body.rotation.x = car.boost ? -.075 : car.air * .15;
-    look.head.rotation.y = -car.steer * .40;
-    look.head.rotation.z = car.steer * .18;
+    const idle = Math.sin(time*5+racer.number)*.02;
+    const rev = racer.holding || car.boost ? Math.sin(time*25+racer.number)*.019 : 0;
+    look.body.position.y = motion.suspension + rev;
+    look.body.rotation.set(motion.pitch,0,motion.bank);
+    const {torso,head,arms,ears,tail} = look.driver;
+    torso.rotation.set(motion.pitch*.63 + (impact ? -.27*impact.recoil : .035) + idle,motion.headTurn*.25,motion.lean);
+    torso.position.y = .87 + motion.suspension*.29 + rev;
+    head.rotation.set(-motion.pitch*.71-idle,motion.headTurn,-motion.lean*.55);
+    arms.forEach((arm,i) => {
+      const side = i === 0 ? -1 : 1;
+      arm.rotation.set(side*car.steer*.26 - (impact?.recoil ?? 0)*.53,.20*side*motion.lean,side*motion.headTurn*.41);
+    });
+    ears.forEach((ear,i) => {
+      const side = i === 0 ? -1 : 1;
+      ear.rotation.set(motion.pitch*-1.8+rev*4,0,side*(.11+idle) + motion.earFollow*.52);
+    });
+    tail.rotation.set(motion.pitch*1.7, -motion.earFollow*1.25, idle*2);
     look.guard.visible = car.guard > 0;
-    look.jet.visible = car.boost > 0;
+    if (look.guard.visible) look.guard.material.uniforms.time.value = time+racer.number*.19;
+    look.jet.visible = car.boost > 0 && !impact;
     look.glow.visible = look.jet.visible;
-    look.jet.scale.z = .95 + Math.sin(time*62)*.28 + Math.min(.4,car.speed*.008);
-    for (const pivot of look.pivots) pivot.rotation.y = -car.steer * .47;
-    if (race.elapsed >= racer.holdPoseUntil) for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .48;
+    if (look.jet.visible) {
+      look.flame.material.uniforms.time.value = time+racer.number*.29;
+      look.glow.material.opacity = .36 + Math.sin(time*46+racer.number)*.13;
+    }
+    look.pivots.forEach((pivot,i) => {
+      const side = i % 2 ? 1 : -1;
+      pivot.rotation.y = i < 2 ? -car.steer*.47 : 0;
+      pivot.position.y = .46*look.wheels[i].scale.y+motion.bank*side*.17 + motion.suspension*.21;
+    });
+    for (const wheel of look.wheels) wheel.rotation.x += car.speed*dt/(.48*wheel.scale.y);
 
     racer.view += wrapAngle(car.heading - racer.view) * (1 - Math.exp(-7 * dt));
     racer.cameraY += (car.ground + car.y - racer.cameraY) * (1 - Math.exp(-5 * dt));
@@ -104,14 +131,16 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
     }
     const grid = clamp((-race.elapsed+.55)/.8,0,1);
     const shake = Math.sin(time * 75) * clamp((racer.shakeUntil - race.elapsed)*.7,0,.27);
-    const backing = 6.25 + racer.cameraKick*1.35 + grid*1.55;
+    const dip = (impact?.recoil ?? 0) * .61;
+    const backing = 6.25 + racer.cameraKick*.84 + grid*1.55;
     const orbit = celebrating ? Math.min(age,1) * 2.18 : 0;
     const angle = racer.view + orbit + (presentation === 'hero' ? .55 : 0);
-    camera.position.set(car.x - Math.sin(angle)*backing + shake,3.05 + racer.cameraY + grid*1.62 + shake*.37,
+    camera.position.set(car.x - Math.sin(angle)*backing + shake,3.05 + racer.cameraY + grid*1.62 + shake*.37 - dip,
       car.z - Math.cos(angle)*backing);
     const ahead = celebrating || presentation === 'hero' ? .45 : 5.15;
     camera.lookAt(car.x+Math.sin(racer.view)*ahead,1.20+racer.cameraY+slope*2.6,car.z+Math.cos(racer.view)*ahead);
-    camera.fov = 54 + clamp(car.speed,0,44)*.19 + racer.cameraKick*14;
+    camera.rotateZ(dip*.078*(car.hitDir||1));
+    camera.fov = 54 + clamp(car.speed,0,44)*.19 + racer.cameraKick*4 + boostPunch(motion.boostAge);
   }
 
   const samples = [];

@@ -40,6 +40,14 @@ export function createPodium(scene,track) {
       racer.look.root.position.copy(stage.localToWorld(focus.set(side,.29+height,0)));
       racer.look.root.rotation.set(0,stage.rotation.y + [.13,.33,-.22][index] + Math.sin(time*1.8)*.075,0);
       racer.look.body.rotation.set(0,0,Math.sin(time*3+index)*.035);
+      const { torso,head,ears,arms } = racer.look.driver;
+      const hop = Math.max(0,Math.sin(time*5-index*.9)) ** 2 * (index === 0 && racer.finishedAt !== null ? .17 : .05);
+      torso.position.y = .87+hop;
+      torso.rotation.set(-hop*.8,0,Math.sin(time*3+index)*.11);
+      head.rotation.set(Math.sin(time*5-index*.9)*.10,Math.sin(time*2)*.16,0);
+      ears.forEach((ear,i) => ear.rotation.x = Math.sin(time*5-index*.9-i*.6)*.2);
+      arms[0].rotation.x = index === 0 && racer.finishedAt !== null ? -1.15 + Math.sin(time*7)*.36 : -hop;
+      arms[1].rotation.x = -hop;
       racer.look.jet.visible = racer.look.glow.visible = racer.look.guard.visible = false;
     });
     camera.position.copy(stage.localToWorld(focus.set(Math.sin(time*.37)*3.7,6.2,19)));

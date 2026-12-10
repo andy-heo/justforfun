@@ -3,6 +3,7 @@ import { upVector, wheelAngle } from '../../shared/steering.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { itemShake } from './item-gesture.js';
 import { ITEMS } from './items.js';
+import { mountRaceResults } from './race-results.js';
 import '../../platform/pixel.css';
 import './pedals.css';
 
@@ -12,6 +13,12 @@ const patterns = {
   strike:[36,68], miss:[63,18], cone:[71], wash:[72,35,26], time:[18,18,50],
   win:[47,47,165], silver:[56,56,82], bronze:[36,94], finish:[50,90], loss:[105,28]
 };
+const celebrations = {
+  pickup:['아이템 획득','#ffe785',510],
+  boost:['부스트!', '#63e9ff',510],
+  hit:['충돌!', '#ff785e',380],
+  finish:['결승!', '#ffdc81',680]
+};
 
 export function createPad(ctx) {
   const panel = document.createElement('section');
@@ -20,7 +27,8 @@ export function createPad(ctx) {
   panel.innerHTML = `<header class="drive-status pixel-panel"><strong class="drive-slot pixel-badge pixel-player"></strong>
     <span class="drive-position">출발을 기다려요</span><span class="drive-progress">
       <span class="drive-lap"></span><progress class="pixel-meter" max="1" value="0" aria-label="경주 진행률"></progress>
-    </span></header>
+    </span><div class="drive-speed"><span><strong>0</strong> km/h</span>
+      <meter min="0" max="169" value="0" aria-label="카트 속도"></meter></div></header>
     <div class="drive-buttons">
       <div class="drive-left">
         <div class="drive-tools">
@@ -40,12 +48,15 @@ export function createPad(ctx) {
       <p class="drive-hint"><span>⚡ 흔들기 ×2</span><span>⟲ 두 페달 꾹</span></p>
       <p class="drive-confirm" role="status" hidden></p>
     </div>
-    <div class="drive-finish" hidden role="status"><span></span><strong></strong><small></small></div>`;
+    <div class="drive-finish" hidden role="status"><span></span><strong></strong><small></small></div>
+    <div class="drive-event" aria-hidden="true"><span></span></div>`;
   const $ = selector => panel.querySelector(selector);
   const status = $('.drive-position'), lap = $('.drive-lap'), itemButton = $('.drive-item'), touch = $('.drive-touch');
   const progress = $('.pixel-meter'), glyph = $('.drive-item b'), label = $('.drive-item span');
   const aim = $('.drive-aim'), hint = $('.drive-hint'), confirmation = $('.drive-confirm');
   const finish = $('.drive-finish');
+  const eventLayer = $('.drive-event'), eventText = $('.drive-event span');
+  const speed = $('.drive-speed strong'), speedMeter = $('.drive-speed meter');
   const buttons = Object.fromEntries([...panel.querySelectorAll('[data-control]')].map(button => [button.dataset.control,button]));
   const pedals = { gas: BUTTON.B, brake: BUTTON.A, drift: BUTTON.CENTER };
   const pointers = new Map(), keys = new Set();
@@ -56,7 +67,29 @@ export function createPad(ctx) {
   let pendingUntil = 0, noteTimer, frame, previousRank = null, hintUntil = 0, podiumShown = false;
   let rankMark = '', rankUntil = 0;
   let buzzTimers = [], buzzPriority = 0, buzzUntil = 0;
-  $('.drive-slot').append(avatarIcon(ctx.player.avatar),document.createTextNode(`P${ctx.player.slot}`));
+  let eventAnimation, textAnimation;
+  const slot = $('.drive-slot');
+  slot.append(avatarIcon(ctx.player.avatar),document.createTextNode(`P${ctx.player.slot}`));
+  slot.setAttribute('aria-label',ctx.player.name);
+
+  function celebrate(action,item) {
+    const cue = celebrations[action];
+    if (!cue) return;
+    const [caption,color,duration] = cue;
+    const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
+    eventLayer.style.setProperty('--drive-flash',ITEMS[item]?.color ?? color);
+    eventLayer.dataset.event = action;
+    eventText.textContent = caption;
+    eventAnimation?.cancel();
+    textAnimation?.cancel();
+    eventAnimation = eventLayer.animate([
+      { opacity:reduced ? .22 : .82 },{ opacity:.34,offset:.29 },{ opacity:0 }
+    ],{ duration,easing:'ease-out' });
+    textAnimation = eventText.animate([
+      { transform:reduced ? 'none' : 'scale(.83)', opacity:.9 },
+      { transform:'none', opacity:1,offset:.42 },{ opacity:0 }
+    ],{ duration,easing:'ease-out' });
+  }
 
   function pulse(list, priority = 1) {
     const now = performance.now();
@@ -150,7 +183,7 @@ export function createPad(ctx) {
 
   panel.addEventListener('keydown',event => {
     const control = event.target.dataset.control;
-    if (!control || control === 'aim' || control === 'item' || !['Space','Enter'].includes(event.code)) return;
+    if (ctx.paused || !control || control === 'aim' || control === 'item' || !['Space','Enter'].includes(event.code)) return;
     event.preventDefault();
     if (event.repeat) return;
     keys.add(control);
@@ -208,12 +241,17 @@ export function createPad(ctx) {
   }
 
   const unsub = ctx.onMessage(message => {
+    if (message?.type === 'kart-results') {
+      mountRaceResults(message.summary,message.ownId);
+      return;
+    }
     if (message?.type === 'kart-feedback') {
+      celebrate(message.action,message.item);
       pulse(patterns[message.action],['hit','boost','pickup'].includes(message.action) ? 2 : 1);
       return;
     }
     if (message?.type === 'kart-finished') {
-      showFinish(message.place,message.time,message.record);
+      showFinish(message.place,message.time,message.record,message.lap,message.laps);
       return;
     }
     if (message?.type === 'kart-item-used') {
@@ -255,17 +293,21 @@ export function createPad(ctx) {
       message.phase === 'go' ? '출발!' : message.done ? `${position}로 완주했어요` : position+(now < rankUntil ? rankMark : '');
     lap.textContent = `${message.lap} / ${message.laps} 바퀴`;
     progress.value = message.progress ?? 0;
+    const kmh = Number.isFinite(message.speed) ? message.speed : 0;
+    speed.textContent = kmh;
+    speedMeter.value = kmh;
   });
 
-  function showFinish(place,time,record) {
+  function showFinish(place,time,record,lap,laps) {
     if (podiumShown) return;
     podiumShown = true;
     clearContacts();
     finish.dataset.medal = place <= 3 ? String(place) : '';
     finish.children[0].textContent = ['🏆','🥈','🥉'][place-1] ?? '⚑';
     finish.children[1].textContent = `${place}위`;
-    finish.children[2].textContent = time ? `${time}${record ? ' · 신기록!' : ''}` : '경주가 끝났어요';
+    finish.children[2].textContent = time ? `${time}${record ? ' · 신기록!' : ''}` : `미완주 · ${lap}/${laps}바퀴`;
     finish.hidden = false;
+    celebrate('finish');
     pulse(patterns[time ? ['win','silver','bronze'][place-1] ?? 'finish' : 'loss'],3);
   }
 
@@ -276,6 +318,8 @@ export function createPad(ctx) {
       cancelAnimationFrame(frame);
       clearTimeout(noteTimer);
       buzzTimers.forEach(clearTimeout);
+      eventAnimation?.cancel();
+      textAnimation?.cancel();
       clearContacts();
       ctx.setValues([]);
       unsub();

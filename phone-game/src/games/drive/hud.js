@@ -1,12 +1,9 @@
 import { ITEMS } from './items.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { viewLayout } from './view-layout.js';
+import { timeText } from './standings.js';
 
-export const timeText = seconds => {
-  const total = Math.round(seconds * 100);
-  const minutes = Math.floor(total / 6000);
-  return `${minutes}:${(total % 6000 / 100).toFixed(2).padStart(5, '0')}`;
-};
+export { timeText };
 
 export function createHud(parent, views, track, race, accent) {
   parent.dataset.views = views.length;
@@ -33,6 +30,8 @@ export function createHud(parent, views, track, race, accent) {
     });
     panel.style.setProperty('--player-color',racer.color);
     panel.innerHTML = `<div class="kart-haze"></div><div class="kart-wind"></div>
+      <div class="kart-boost-punch" data-field="punch" aria-hidden="true"></div>
+      <div class="kart-hit-flash" data-field="flash" aria-hidden="true"></div>
       <div class="kart-rank"><div class="kart-place"><strong data-field="rank"></strong><span>/${race.racers.length}</span></div>
       <div class="kart-identity"><span data-field="name"></span><small data-field="lap"></small>
       <span class="kart-pips" data-field="pips" aria-hidden="true">${'<i></i>'.repeat(race.laps)}</span></div></div>
@@ -61,12 +60,25 @@ export function createHud(parent, views, track, race, accent) {
       const position = document.createElement('b');
       tag.className = 'kart-tag';
       tag.style.setProperty('--rival-color',rival.color);
-      tag.append(position,document.createTextNode(rival.name));
+      tag.append(position,avatarIcon(rival.avatar),document.createTextNode(rival.name));
       tag.hidden = true;
       panel.append(tag);
       tags.set(rival,tag);
     }
-    racer.hud = { panel, fields, dots, obstacleDots, tags, lastItem:null };
+    const reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
+    function feedback(action) {
+      if (action === 'hit') {
+        fields.flash.animate([{ opacity:reduced ? .16 : .45 },{ opacity:0 }],{ duration:120, easing:'ease-out' });
+      } else if (action === 'boost' && !reduced) {
+        fields.punch.animate([
+          { opacity:0, transform:'scale(.82)' },{ opacity:1, transform:'scale(1)',offset:.25 },
+          { opacity:0, transform:'scale(1.14)' }
+        ],{ duration:300, easing:'ease-out' });
+        fields.speed.animate([{ transform:'translateX(-3px) skewX(-10deg)', letterSpacing:'.17em',color:'#a6efff' },
+          { transform:'translateX(0)', letterSpacing:'0', color:'#fff8ed' }],{ duration:300,easing:'ease-out' });
+      }
+    }
+    racer.hud = { panel, fields, dots, obstacleDots, tags, feedback, lastItem:null };
     parent.append(panel);
   }
 
@@ -97,7 +109,7 @@ export function createHud(parent, views, track, race, accent) {
         fields.note.dataset.tone = hasNote ? racer.noteTone : disconnected ? 'warning' : '';
       }
       panel.classList.toggle('mist', car.fog > 0);
-      panel.style.setProperty('--wind',String(car.boost > 0 ? 1 : Math.max(0,(car.speed*3.6-113)/85)));
+      panel.style.setProperty('--wind',String(Math.min(.68,Math.max(0,(car.speed*3.6-113)/85))));
       panel.dataset.drift = car.charge >= 1.18 ? '3' : car.charge >= .8 ? '2' : car.charge >= .55 ? '1' : '';
       if (fields.progress) fields.progress.value = Math.max(0,racer.progress/(track.size*race.laps));
       fields.clock.hidden = remaining > 30 || phase !== '';
