@@ -1,6 +1,7 @@
-import { BRANCH_HEIGHT, ROCK_HEIGHT, clamp, distanceAt, obstacleProgress, speedAt } from './course.js';
+import { BRANCH_HEIGHT, ROCK_HEIGHT, clamp, distanceAt, obstacleProgress, regionIndex, regions, speedAt } from './course.js';
 import { newRunner } from './run.js';
 import { drawDeer } from './deer.js';
+import { spectatorValues } from './motion.js';
 
 const WIDTH = 1440;
 const HEIGHT = 900;
@@ -8,6 +9,19 @@ const TAU = Math.PI * 2;
 const AMBER = '#ffd294';
 const MINT = '#9bfce7';
 const wrap = (x, width) => ((x % width) + width) % width;
+const HORIZON = 316;
+const PANORAMAS = [
+  new URL('./assets/aurora-valley.webp', import.meta.url).href,
+  new URL('./assets/lantern-village.webp', import.meta.url).href,
+  new URL('./assets/ice-lake.webp', import.meta.url).href,
+  new URL('./assets/dawn-ridge.webp', import.meta.url).href
+];
+const SNOW_PALETTE = [
+  ['#597c9c', '#6f9fba', '#557f9f', '#274962'],
+  ['#9f8bb9', '#8888b4', '#646996', '#433e6a'],
+  ['#5392ac', '#5fb5cc', '#4a8ead', '#214866'],
+  ['#b899b0', '#be9baa', '#8a8fb3', '#514e80']
+];
 
 function trace(g, points) {
   g.beginPath();
@@ -150,8 +164,7 @@ function grove(g, y, count, lift, spread, scale, far) {
 function scrollPlate(g, image, distance, y = 0) {
   const width = image.width;
   const offset = wrap(distance, width);
-  g.drawImage(image, -offset, y);
-  if (offset > 0) g.drawImage(image, width - offset, y);
+  for (let x = -offset; x < WIDTH; x += width) g.drawImage(image, x, y);
 }
 
 function obstacleShadow(g, x, y, width, height) {
@@ -216,16 +229,17 @@ function stampObstacle(kind, labeled) {
   });
 }
 
-function snowField(g, laneAt, widthAt, lanes) {
-  const shade = gradient(g, 0, 338, 0, HEIGHT, [[0, '#527f9d00'], [.09, '#527f9d96'], [.28, '#6f9fba'], [.78, '#557f9f'], [1, '#274962']]);
+function snowField(g, laneAt, widthAt, lanes, phase) {
+  const [haze, snow, shadow, edge] = SNOW_PALETTE[phase];
+  const shade = gradient(g, 0, HORIZON, 0, HEIGHT, [[0, haze+'00'], [.18, haze+'86'], [.48, snow+'ec'], [.82, shadow], [1, edge]]);
   g.fillStyle = shade;
-  g.fillRect(0, 338, WIDTH, HEIGHT - 338);
+  g.fillRect(0, HORIZON, WIDTH, HEIGHT - HORIZON);
   for (let lane = 0; lane < lanes; lane++) {
     const left = laneAt(lane, 0);
     const right = laneAt(lane, WIDTH);
     const depth = widthAt(lane);
     const bed = gradient(g, 0, right - depth * .88, 0, left + depth * .38, [
-      [0, '#5d8fae7a'], [.37, '#c7edf252'], [.73, '#dbf2f7cf'], [1, '#9acbd4aa']
+      [0, '#5d8fae09'], [.39, '#c7edf224'], [.76, phase === 2 ? '#dbfbff9a' : '#ebf6ff7a'], [1, '#bedfe39c']
     ]);
     poly(g, bed, [0, left - depth * .82], [WIDTH, right - depth * .68], [WIDTH, right + depth * .19], [0, left + depth * .39]);
     line(g, '#d5f7fd5e', 1.6, [0, left + depth * .34], [WIDTH, right + depth * .15]);
@@ -272,46 +286,43 @@ function stampExtra(type, kind) {
   });
 }
 
-function scenery(g, clock, distance) {
-  const phase = Math.min(3, Math.floor(clock / 55));
-  if (phase === 0) return;
-  const openness = clamp((clock - phase * 55) / 5);
-  g.save();
-  g.globalAlpha = openness;
-  if (phase === 1 || phase === 3) {
-    for (let i = 0; i < 11; i++) {
-      const x = wrap(i * 183 - distance * 1.9, WIDTH + 120) - 60;
-      const y = 375 + Math.sin(i * 2) * 8;
-      const w = 14 + i % 3 * 9;
-      poly(g, '#343451', [x - w,y],[x-w,y-26],[x+w,y-26],[x+w,y]);
-      poly(g, '#c6e3eb', [x-w-5,y-22],[x,y-50],[x+w+5,y-22]);
-      oval(g, halo(g, x, y-14, 30, '#ffb06180','#ffb06100'), x, y-14, 30, 30);
-      g.fillStyle = '#ffd88f';
-      g.fillRect(x-5,y-18,10,8);
+function ambientDetail(g, phase, clock, distance) {
+  if (phase === 1) {
+    // In panorama coordinates so the drifting smoke follows the chimney.
+    const pan = Math.sin(distance * .005) * 36;
+    for (const [cx, cy] of [[197,79],[471,150],[1272,166]]) {
+      const x = cx + pan;
+      for (let puff = 0; puff < 4; puff++) {
+        const age = (clock * .49 + puff / 4) % 1;
+        oval(g, 'rgba(230,191,220,' + .13 * (1-age) + ')', x + age * 28, cy - age * 59, 6 + age * 13, 3 + age * 8);
+      }
     }
-  }
-  if (phase === 2) {
-    g.fillStyle = '#9fe8fc31';
-    g.fillRect(0, 382, WIDTH, HEIGHT - 382);
-    for (let i = 0; i < 17; i++) {
-      const a = wrap(i * 94.7 - distance * 4.7, WIDTH+160) - 80;
-      const y = 406 + (i * 27.83) % 460;
-      line(g, '#c8f9f885', 1.7, [a,y], [a+27,y+6], [a+55,y-5]);
+    g.globalAlpha *= .60 + .22 * Math.sin(clock * 3.3);
+    const light = halo(g, 258 + pan, 215, 81, '#ffd89263', '#ffd89e00');
+    oval(g, light, 258 + pan, 215, 81, 59);
+  } else if (phase === 2) {
+    for (let i = 0; i < 28; i++) {
+      const y = 379 + (i * 43.38) % 498;
+      const depth = (y - 315) / 550;
+      const x = wrap(i * 191.97 - distance * (13 + depth * 34), WIDTH + 285) - 140;
+      const width = 22 + 118 * depth;
+      line(g, '#22678251', 3 * depth, [x,y], [x+width*.48,y-6*depth], [x+width*.74,y+8*depth], [x+width,y+3]);
+      line(g, '#c7fcff94', 1.3 + depth, [x,y-1], [x+width*.48,y-6*depth-1], [x+width*.74,y+8*depth], [x+width*.62,y+22*depth]);
+      if (i % 3 === 0) line(g, '#e3fffa57', 4*depth, [x-80,y+22], [x+width-35,y+21]);
     }
+    oval(g, halo(g, 1120, 614, 550, '#abffe653', '#abffe600'), 1120, 614, 550, 290);
+  } else if (phase === 3) {
+    oval(g, halo(g, 1280, 370, 680, '#ffb98c70', '#ffc29600'), 1280, 370, 650, 425);
   }
-  if (phase === 3) {
-    g.fillStyle = gradient(g,0,125,0,HEIGHT,[[0,'#ffbb9800'],[.36,'#ffc49636'],[.67,'#ffc8b610'],[1,'#ffc49600']]);
-    g.fillRect(0, 125, WIDTH, HEIGHT-125);
-  }
-  g.restore();
 }
 
-export function makeWinterTrack(canvas, lanes) {
+export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
   const g = canvas.getContext('2d', { alpha: false });
-  const sizes = [[1.54], [.97, 1.25], [.72, .89, 1.05], [.64,.76,.86,.97]][lanes-1];
-  const levels = [[620], [491,755], [437,602,783], [410,533,666,805]][lanes-1];
-  const lineX = (i) => lanes === 1 ? 441 : 459 - i * 55;
-  const laneAt = (i, x = lineX(i)) => levels[i] - (x - lineX(i)) * (.025 + i * .023);
+  const sizes = [[hero ? 2.02 : 1.66], [1.03, 1.21], [.80, .91, 1.04], [.73,.80,.89,.98]][lanes-1];
+  const levels = [[hero ? 593 : 577], [497,682], [431,602,773], [417,542,679,806]][lanes-1];
+  const lineX = (i) => lanes === 1 ? (hero ? 600 : 470) : 478 - i * 48;
+  const slope = (i) => .045 + i * .017;
+  const laneAt = (i, x = lineX(i)) => levels[i] - (x - lineX(i)) * slope(i);
   const distant = plate(WIDTH, 555, sky);
   const light = plate(WIDTH, 315, aurora);
   const haze = plate(WIDTH, 165, (p) => {
@@ -319,12 +330,20 @@ export function makeWinterTrack(canvas, lanes) {
       ['#517393','#315177','#52748c','#b6d4e1']);
     grove(p, 154, 37, 5, 1, .46, false);
   });
-  const image = new Image();
-  image.src = new URL('./assets/aurora-valley.webp', import.meta.url).href;
-  const trackLayer = plate(WIDTH, HEIGHT-338, (p) => {
-    p.translate(0,-338);
-    snowField(p, laneAt, (i) => lanes === 1 ? 164 : 68 + i * 10, lanes);
-  });
+  const images = [];
+  function loadPanorama(phase) {
+    if (!images[phase] && PANORAMAS[phase]) {
+      const painting = new Image();
+      painting.src = PANORAMAS[phase];
+      images[phase] = painting;
+    }
+    return images[phase];
+  }
+  loadPanorama(0);
+  const trackLayers = SNOW_PALETTE.map((_, phase) => plate(WIDTH, HEIGHT-HORIZON, (p) => {
+    p.translate(0,-HORIZON);
+    snowField(p, laneAt, (i) => lanes === 1 ? 193 : 81 + i * 8, lanes, phase);
+  }));
   const stamps = {
     rock: stampObstacle('jump',true), branch: stampObstacle('duck',true), stack: stampExtra('stack','jump'),
     owl: stampExtra('owl','duck'), giftJump: stampExtra('gift','jump'), giftDuck: stampExtra('gift','duck')
@@ -336,17 +355,36 @@ export function makeWinterTrack(canvas, lanes) {
       oval(p, i % 3 === 0 ? '#ebffff9e' : '#436b9c56', x, y, i % 5 + 2.4, .8 + i % 3 * .3);
     }
   });
-  const foreground = plate(960, 147, (p) => {
-    for (let i = 0; i < 8; i++) {
-      const x = (i * 127 + 29) % 945;
-      const y = 79 + i % 4 * 19;
-      oval(p, '#27476591', x, y+11, 24, 7);
+  const foreground = plate(960, 252, (p) => {
+    for (let i = 0; i < 21; i++) {
+      const x = 30 + (i * 127) % 895;
+      const y = 164 + (i * 23) % 74;
+      const width = 14 + (i * 15) % 43;
+      oval(p, '#173a62a4', x+6,y+6,width,8);
+      poly(p, '#82b5ccab',[x-width,y],[x-width*.52,y-14],[x+width*.33,y-16],[x+width,y]);
+      line(p, '#e4faffbe', 2, [x-width*.57,y-13],[x+width*.31,y-17],[x+width*.62,y-10]);
+    }
+    const posts = [[30,153],[135,171],[298,159],[428,191],[556,158],[703,185],[858,159]];
+    for (let i = 0; i < posts.length; i++) {
+      const [x,y] = posts[i];
+      if (i < posts.length-1) {
+        const [rx,ry] = posts[i+1];
+        line(p, '#28344f99', 6, [x,y-21],[(x+rx)/2,(y+ry)/2-4],[rx,ry-21]);
+        line(p, '#8ca5bc', 2, [x,y-23],[(x+rx)/2,(y+ry)/2-6],[rx,ry-23]);
+      }
+      oval(p, '#274765c8', x, y+11, 24, 7);
       poly(p, '#77607c', [x-7,y+8],[x-6,y-29],[x+5,y-33],[x+9,y+6]);
       poly(p, '#d3eef3', [x-9,y-26],[x-6,y-34],[x+8,y-35],[x+11,y-27]);
       line(p, '#c3dce8',1.5,[x-4,y-23],[x-3,y+6]);
-      oval(p, '#b2d4e79e', x+41, y+15, 17, 4);
+      if (i % 2 === 0) {
+        oval(p, halo(p,x+14,y-25,28,'#ffc269a8','#ffc26900'),x+14,y-25,28,28);
+        p.fillStyle = '#3c3657';
+        p.fillRect(x+8,y-31,12,13);
+        p.fillStyle = '#ffd8a0';
+        p.fillRect(x+10,y-29,8,8);
+      }
     }
-    for (const [x,y,s] of [[9,145,.82],[416,142,.75],[918,147,.76]]) spruce(p,x,y,s,false);
+    for (const [x,y,size] of [[21,257,.73],[232,240,.57],[477,260,.8],[765,239,.66],[935,263,.58]]) spruce(p,x,y,size,false);
   });
   const drifts = plate(960, 205, (p) => {
     for (let i=0;i<15;i++) {
@@ -364,22 +402,38 @@ export function makeWinterTrack(canvas, lanes) {
   const spectator = newRunner();
   let previous = -Infinity;
 
+  function drawEnvironment(phase, distance) {
+    const panorama = images[phase];
+    if (panorama?.complete && panorama.naturalWidth) {
+      const shift = Math.sin(distance * .005) * 36;
+      const { naturalWidth: width, naturalHeight: height } = panorama;
+      const fold = height * .82;
+      backing.drawImage(panorama, 0,0,width,fold,-37+shift,0,WIDTH+74,467);
+      backing.drawImage(panorama, 0,fold,width,height-fold,-37+shift,467,WIDTH+74,HEIGHT-467);
+    } else {
+      backing.drawImage(distant,0,0);
+      backing.drawImage(light,0,0);
+      scrollPlate(backing,haze,distance*1.2,213);
+      backing.fillStyle = SNOW_PALETTE[phase][2];
+      backing.fillRect(0, 546, WIDTH, HEIGHT-546);
+    }
+    backing.drawImage(trackLayers[phase],0,HORIZON);
+  }
+
   function drawBackdrop(now, clock, distance) {
     if (now < backdropAt || now - backdropAt >= 1 / 30 - .003) {
       backdropAt = now;
-      backing.drawImage(distant,0,0);
-      if (image.complete && image.naturalWidth) {
-        const shift = Math.sin(distance * .006) * 37;
-        backing.drawImage(image, -38+shift, 0, WIDTH+76, 568);
-      } else {
-        backing.drawImage(light,0,0);
-        scrollPlate(backing,haze,distance*1.2,255);
-      }
-      backing.fillStyle = '#527da2';
-      backing.fillRect(0, 563, WIDTH, HEIGHT-563);
-      backing.drawImage(trackLayer,0,338);
-      scrollPlate(backing,drifts,distance*43,HEIGHT-211);
-      scenery(backing, clock, distance);
+      const phase = regionIndex(clock);
+      loadPanorama(phase);
+      if (regions[phase+1]?.start - clock < 12) loadPanorama(phase+1);
+      const blend = phase ? clamp((clock - regions[phase].start) / 3.5) : 1;
+      if (blend < 1) drawEnvironment(phase-1, distance);
+      backing.save();
+      backing.globalAlpha = blend;
+      drawEnvironment(phase, distance);
+      ambientDetail(backing, phase, clock, distance);
+      backing.restore();
+      scrollPlate(backing,drifts,distance*43,HEIGHT-204);
     }
     g.drawImage(backdrop,0,0);
   }
@@ -418,46 +472,133 @@ export function makeWinterTrack(canvas, lanes) {
     }
   }
 
-  function burst(x,y,age, kind, color, strength=1) {
-    if (age < 0 || age > .92) return;
-    const heavy = kind === 'hit' || kind === 'out' || kind === 'cheer';
-    const sparkle = kind === 'gift' || kind === 'near' || kind === 'pass';
-    const duration = heavy ? .75 : .47;
-    if (age > duration) return;
+  function star(x, y, size, color) {
+    poly(g, color, [x,y-size], [x+size*.19,y-size*.25], [x+size*.85,y-size*.57], [x+size*.29,y-size*.06],
+      [x+size,y], [x+size*.27,y+size*.19], [x+size*.52,y+size*.65], [x+size*.06,y+size*.28],
+      [x-size*.07,y+size*.86], [x-size*.25,y+size*.22], [x-size*.91,y+size*.43], [x-size*.28,y+size*.01], [x-size*.93,y-size*.43], [x-size*.19,y-size*.23]);
+  }
+
+  function heart(x, y, size) {
     g.save();
-    g.globalAlpha = 1 - age/duration;
-    const count = heavy ? 14 : sparkle ? 6 : 9;
-    for (let i=0;i<count;i++) {
-      const drift = (i * 47 % 57 - 28);
-      const dx = (drift * 5 + (heavy ? 9 : -43)) * age * strength;
-      const dy = (i * 17 % 89 + 47) * age * strength - age*age*202;
-      g.fillStyle = i%3 === 0 ? color : i%4 === 1 && heavy ? '#a5c6e5' : '#fff8df';
-      g.fillRect(x+dx, y-dy, (2 + i%4)*strength, (2 + i%3)*strength);
+    g.translate(x,y);
+    g.scale(size,size);
+    g.beginPath();
+    g.moveTo(0, .78);
+    g.bezierCurveTo(-1.58,-.12,-.98,-1.24,0,-.62);
+    g.bezierCurveTo(.98,-1.24,1.58,-.12,0,.78);
+    g.fillStyle = '#ff7792';
+    g.fill();
+    g.lineWidth = .12;
+    g.strokeStyle = '#ffece4';
+    g.stroke();
+    line(g, '#fff4e7', .12, [-.17,-.51],[-.42,-.59],[-.58,-.37]);
+    g.restore();
+  }
+
+  function burst(x, y, age, kind, color, scale=1, obstacle) {
+    const shatter = kind === 'hit' || kind === 'out';
+    const jubilee = kind === 'gift' || kind === 'chain' || kind === 'cheer';
+    const snow = kind === 'land' || kind === 'jump';
+    const duration = shatter ? .68 : jubilee ? .92 : snow ? .51 : .35;
+    if (age < 0 || age > duration) return;
+    g.save();
+    g.translate(x,y);
+    g.scale(scale,scale);
+    g.globalAlpha = clamp((duration-age)/(duration*.49));
+    if (shatter && age < .23) {
+      const radius = 53 - 87 * age;
+      star(0,-5,radius,'#ff9aabd2');
+      star(0,-5,radius*.75,'#fffff8');
+    }
+    const amount = shatter ? 20 : jubilee ? 23 : snow ? 16 : 7;
+    for (let i=0;i<amount;i++) {
+      const spread = (i * 47 % 159 - 78) * (shatter || jubilee ? 2.95 : 3.55);
+      const rise = (i * 17 % 126 + (snow ? 38 : 92)) * (jubilee ? 1.55 : 1.13);
+      const flight = age + (shatter ? .025 : .009);
+      const dx = spread * flight - (snow ? 25 : 0) * age;
+      const dy = -rise * flight + age*age*(snow ? 142 : 213);
+      if (snow) {
+        const r = clamp(age * 30 + i%4 + 2, 2, 12);
+        oval(g, i % 3 ? '#e5f9feb7' : '#a5e2fa91', dx, dy, r*1.5, r*.68);
+      } else {
+        const palette = obstacle?.kind === 'duck' ? ['#734c66','#dcaaa1','#e2faff'] : ['#3e547d','#c5def2','#f8ffff'];
+        const streak = shatter ? 6 + i % 6 : jubilee ? 6 + i % 6 : 4;
+        const fill = shatter ? palette[i % 3] : [color,'#ffbd72','#fff8db','#84f7df'][i%4];
+        poly(g, fill, [dx-streak*.7,dy-6], [dx+streak*.76,dy-2], [dx+streak*.46,dy+5], [dx-streak*.49,dy+4+i%3]);
+      }
+    }
+    if (jubilee && age < .6) {
+      for (const [dx,dy,size] of [[-31,-33,17],[24,-57,21],[76,-28,12],[-57,-70,9]]) {
+        star(dx*(1+age),dy-14*age,size*(1-age*.7), '#fff7d3');
+      }
+    }
+    if (shatter && age < .63) {
+      const t = clamp(age/.63);
+      if (t < .77) heart(22+age*51, -18-143*age, 18 * (1+Math.sin(t*12)*.15));
+      else for (let i=0;i<7;i++) {
+        const angle = i*TAU/7;
+        const r = 10 + 89*(t-.77);
+        star(54+Math.cos(angle)*r,-93+Math.sin(angle)*r,5,'#ffd2dd');
+      }
     }
     g.restore();
   }
 
+  function owl(x,y,scale,clock,eta) {
+    const drop = 1-clamp(eta/.95);
+    const ease = drop*drop*(3-2*drop);
+    g.save();
+    g.translate(x,y-(196-79*ease)*scale);
+    g.scale(scale,scale);
+    const wings = 26*Math.sin(clock*16);
+    for (const side of [-1,1]) {
+      poly(g,'#302447',[side*8,-8],[side*41,-16+wings],[side*62,-8+wings*.78],[side*47,9+wings*.65],[side*20,12],[side*9,15]);
+      line(g,'#ba9ec1',2.8,[side*10,-8],[side*41,-16+wings],[side*58,-9+wings*.81]);
+    }
+    oval(g, '#504262', 0, 3, 19, 22);
+    oval(g, '#d1b9bc', 0, 9, 13, 14);
+    poly(g,'#6b5579',[-17,-9],[-15,-25],[-3,-15],[5,-15],[16,-25],[17,-7]);
+    oval(g, '#ffe893', -7, -5, 6.6, 6.6);
+    oval(g, '#ffe893', 7, -5, 6.6, 6.6);
+    oval(g, '#231e38', -6, -5, 3.5, 4);
+    oval(g, '#231e38', 6, -5, 3.5, 4);
+    poly(g,'#f49b56',[-4,1],[4,1],[0,9]);
+    marker(g, -48, false);
+    g.restore();
+  }
+
   function object(item, x, y, scale, clock) {
-    const stamp = stamps[item.type === 'gift' ? (item.kind === 'jump' ? 'giftJump' : 'giftDuck') : item.type];
-    const lift = item.type === 'owl' ? 5 * Math.sin(clock * 3.7) : 0;
-    g.drawImage(stamp,x-69*scale,y-(181+lift)*scale,137*scale,198*scale);
+    if (item.type === 'swoop') {
+      owl(x,y,scale,clock,item.at-clock);
+    } else {
+      const stamp = stamps[item.type === 'gift' ? (item.kind === 'jump' ? 'giftJump' : 'giftDuck') : item.type];
+      g.drawImage(stamp,x-69*scale,y-181*scale,137*scale,198*scale);
+    }
     if (item.pressure) {
-      const height = item.kind === 'jump' ? 59 : 100;
-      oval(g, '#512b5b', x+26*scale,y-height*scale,10*scale,10*scale);
-      oval(g, '#ffb3a4', x+26*scale,y-height*scale,5*scale,5*scale);
+      g.save();
+      g.translate(x+26*scale,y-(item.kind === 'jump' ? 55 : 92)*scale);
+      g.scale(scale,scale);
+      oval(g, halo(g,0,0,33,'#ffbfadb2','#ff9a8100'),0,0,33,33);
+      oval(g, '#642248', 0,0,18,18);
+      oval(g, '#fb936f', 0,0,15,15);
+      oval(g, '#ffe7d8', -3,-2,10,10);
+      poly(g,'#a43567',[-2,-13],[8,-15],[6,-8],[1,-5],[-3,-7]);
+      star(14,-17,9,'#fff4c3');
+      g.restore();
     }
   }
 
-  function flag(text, x, y, color) {
-    g.font = '700 15px "Galmuri 11", sans-serif';
-    g.textAlign = 'center';
-    const w = Math.min(125,g.measureText(text).width)+15;
-    g.fillStyle = '#191833e9';
-    g.fillRect(x-w/2,y-17,w,24);
+  function flag(text, x, y, color, { size = 15, width = 125, anchored = false } = {}) {
+    g.font = '700 '+size+'px "Galmuri 11", sans-serif';
+    g.textAlign = anchored ? 'left' : 'center';
+    const w = Math.min(width-12,g.measureText(text).width)+12;
+    const left = anchored ? x : x-w/2;
+    g.fillStyle = '#17142ee9';
+    g.fillRect(left,y-15,w,22);
     g.fillStyle = color;
-    g.fillRect(x-w/2,y+5,w,2);
+    g.fillRect(left,y+5,w,2);
     g.fillStyle = '#fff9ec';
-    g.fillText(text,x,y,125);
+    g.fillText(text,anchored ? x+6 : x,y,width-12);
   }
 
   function snowfall(now, distance, speed) {
@@ -477,25 +618,42 @@ export function makeWinterTrack(canvas, lanes) {
 
   function draw({ now, clock, racers, clean = false, recap = null }) {
     g.setTransform(canvas.width/WIDTH,0,0,canvas.height/HEIGHT,0,0);
+    const impactAge = Math.min(...racers.map(({ runner }) => clock-runner.hitAt));
+    const jolting = !reduced && impactAge >= 0 && impactAge < .23;
+    if (jolting) {
+      const knock = 1 - impactAge/.23;
+      const shake = Math.sin(impactAge * 124 + .8) * knock * (lanes === 1 ? 6 : 13);
+      const zoom = 1 + (lanes === 1 ? .052 : .024) * knock;
+      g.translate(WIDTH/2+shake,HEIGHT/2+Math.sin(impactAge*93)*knock*5);
+      g.scale(zoom,zoom);
+      g.translate(-WIDTH/2,-HEIGHT/2);
+    }
     const distance = distanceAt(clock);
     drawBackdrop(now,clock,distance);
     if (clock < previous) for (const track of prints) track.items.length = 0;
     previous = clock;
-    for (const [lane, { runner, player, course, next, effect, cheerAt }] of racers.entries()) {
+    for (const [lane, { runner, player, avatar, course, next, effects = [], cheerAt }] of racers.entries()) {
       const size = sizes[lane], x = lineX(lane), y = laneAt(lane);
       const color = player.color, out = runner.ended !== null;
       const sinceOut = out ? clock-runner.ended : Infinity;
       const sinceHit = clock-runner.hitAt;
-      const shake = reduced || sinceHit > .24 ? 0 : Math.sin(sinceHit*82)*(1-sinceHit/.24)*(lanes === 1 ? 8 : 5.5);
       g.save();
-      g.translate(shake,0);
       const tex = wrap(distance*(23+lane*4)+lane*109,packedSnow.width);
       g.save();
-      g.transform(1,-(.025+lane*.023),0,1,0,y+x*(.025+lane*.023));
+      g.transform(1,-slope(lane),0,1,0,y+x*slope(lane));
       g.globalAlpha = out ? .30 : .78;
       for (let i=-tex;i<WIDTH;i+=packedSnow.width) g.drawImage(packedSnow,i,-27);
       g.restore();
       line(g,out ? '#b2cce47b' : color+'86', 2.2, [0,laneAt(lane,0)+22*size],[WIDTH,laneAt(lane,WIDTH)+22*size]);
+      if (sinceHit >= 0 && sinceHit < .09) {
+        g.save();
+        g.globalAlpha = reduced ? .18 : .62*(1-sinceHit/.15);
+        const flash = gradient(g,x-330,0,x+460,0,[[0,'#ff8f9f00'],[.24,'#ff8fa2a0'],[.58,'#fff0de'],[1,'#ff8fa200']]);
+        poly(g,flash,[0,laneAt(lane,0)-37*size],[WIDTH,laneAt(lane,WIDTH)-37*size],
+          [WIDTH,laneAt(lane,WIDTH)+22*size],[0,laneAt(lane,0)+22*size]);
+        oval(g, halo(g,x,y-52*size,153*size,'#ffdbdaef','#ff8fa000'),x,y-52*size,153*size,120*size);
+        g.restore();
+      }
       if (!out) {
         const first = now >= -1.02;
         for (let i=Math.max(0,next-1);first && i<course.length;i++) {
@@ -509,7 +667,7 @@ export function makeWinterTrack(canvas, lanes) {
           const s = size*(1-.23*clamp(p));
           object(item,ox,screenY,s,clock);
         }
-        const imminent = course[next] && course[next].at-clock < .55;
+        const imminent = course[next] && course[next].at-clock < .60;
         if (imminent) {
           g.setLineDash([4,6]);
           line(g, '#efe6a3', 3,[x+8,y-18],[x-12,y+25]);
@@ -520,31 +678,39 @@ export function makeWinterTrack(canvas, lanes) {
         const localTime = now < 0 ? now : sinceHit < .085 ? runner.hitAt : clock - Math.max(0, .085*(1-(sinceHit-.085)/.21));
         const joints = drawDeer(g,x,y,size,runner,localTime,color,now<0,player.slot);
         if (now >= 0 && !out) hooves(lane,joints,clock,distance);
-        if (!clean && !out) flag(player.displayName ?? player.name,x-86*size,y-83*size,color);
+        if (!clean && !out) flag(avatar+' '+player.name,x-89*size,y-81*size,color);
       } else {
-        const idleTime = (clock-runner.ended)*1.5;
-        drawDeer(g,x-48,y, .73*size,spectator,idleTime,color,true,player.slot);
-        line(g,color,4,[x-113,y+1],[x-113,y-63]);
-        poly(g,color,[x-112,y-62],[x-76,y-61],[x-83,y-54],[x-77,y-46],[x-112,y-46]);
+        const sinceCheer = clock-cheerAt;
+        const sideline = x-58;
+        drawDeer(g,sideline,y,.77*size,spectator,sinceOut,color,true,player.slot,spectatorValues(sinceOut,sinceCheer));
+        const pole = sideline-73*size;
+        line(g,'#282843',5,[pole,y+3],[pole,y-70*size]);
+        line(g,'#d4e5ed',1.5,[pole,y+3],[pole,y-69*size]);
+        poly(g,color,[pole,y-70*size],[pole+35*size,y-68*size],[pole+28*size,y-60*size],[pole+33*size,y-54*size],[pole,y-55*size]);
+        if (!clean && sinceOut < 3) {
+          g.save();
+          g.globalAlpha = clamp((3-sinceOut)/.5);
+          flag(avatar+' '+player.name+' '+runner.ended.toFixed(1)+'초',pole+1,y-83*size,color,{width:113,size:13,anchored:true});
+          g.restore();
+        }
       }
-      if (effect) {
+      for (const effect of effects) {
         const age = clock-effect.at;
         const floor = effect.kind === 'land' || effect.kind === 'jump';
-        burst(x+20,y-(floor ? 0 : 48*size),age,effect.kind,color,size);
-        if ((effect.kind === 'hit' || effect.kind === 'out') && sinceHit < .085 && !reduced) {
-          const flash = halo(g,x,y-45*size,135*size,'#ffd1d94f','#fb567c00');
-          oval(g,flash,x,y-45*size,135*size,96*size);
-        }
-        if (!clean && age < .64 && ['near','gift','pass'].includes(effect.kind)) {
-          const label = effect.kind === 'near' ? '아슬아슬!' : effect.kind === 'gift' ? '선물 +1' : runner.combo > 1 ? `+${runner.combo} 연속` : '+';
-          flag(label,x+115*size,y-153*size-43*age,'#ffe49c');
+        const impact = effect.kind === 'hit' || effect.kind === 'out';
+        burst(x+(floor ? 27 : 13)*size,y-(floor ? 0 : impact ? 56*size : 81*size),age,effect.kind,color,size,effect.obstacle);
+        if (!clean && age >= 0 && age < .75 && ['near','gift','chain'].includes(effect.kind)) {
+          const label = effect.kind === 'near' ? '아슬아슬!' : effect.kind === 'gift' ? '선물 +1' : '하트 +1';
+          flag(label,x+121*size,y-151*size-43*age,effect.kind === 'chain' ? MINT : AMBER);
         }
       }
-      burst(x+26,y-108*size,clock-cheerAt,'cheer',color,size);
+      const cheerAge = clock-cheerAt;
+      burst(x-38,y-117*size,cheerAge,'cheer',color,1.26*size);
+      if (!clean && cheerAge >= 0 && cheerAge < .82) flag('응원해요!',x-37,y-170*size-cheerAge*22,color);
       g.restore();
     }
-    g.globalAlpha = .76;
-    scrollPlate(g,foreground,distance*57,HEIGHT-126);
+    g.globalAlpha = lanes <= 2 ? .90 : .76;
+    scrollPlate(g,foreground,distance*58,lanes <= 2 ? HEIGHT-252 : HEIGHT-145);
     g.globalAlpha = 1;
     snowfall(now,distance,speedAt(clock));
     if (recap !== null && recap < 3.4) {

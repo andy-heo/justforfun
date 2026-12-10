@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RUN_LIMIT, actionLead, applyPressure, clockText, courseFromSeed, distanceAt, resolveObstacle, newRunner,
-  obstacleProgress, runnerAction, runnerPose, raceOrder, scoreRank, scoreTime, setRunnerHold, speedAt, tempo
+  obstacleProgress, runnerAction, runnerPose, raceOrder, roundOutcome, scoreRank, scoreTime, setRunnerHold, speedAt, tempo, villageChain
 } from '../src/games/rudolph/run.js';
-import { BRANCH_HEIGHT, ROCK_HEIGHT, strideAt, clearanceHeight } from '../src/games/rudolph/course.js';
-import { EXIT_LENGTH, JUMP_LENGTH, animationValues, skeletonFor, verticalShape } from '../src/games/rudolph/motion.js';
+import { BRANCH_HEIGHT, ROCK_HEIGHT, strideAt, clearanceHeight, dailySeed, regionIndex, utcDay } from '../src/games/rudolph/course.js';
+import { EXIT_LENGTH, JUMP_LENGTH, animationValues, skeletonFor, spectatorValues, verticalShape } from '../src/games/rudolph/motion.js';
+import { rememberRun, roomPersonalBest } from '../src/games/rudolph/room-records.js';
 import { GestureDetector, gestureSettings } from '../src/games/rudolph/gesture.js';
 
 test('거리와 보폭은 빨라지고 시드마다 난도와 시야는 비슷해요', () => {
@@ -17,7 +18,8 @@ test('거리와 보폭은 빨라지고 시드마다 난도와 시야는 비슷�
   assert.ok(course[1].at - course[0].at >= 1.6 && course[1].at - course[0].at < 2.4);
   assert.ok(course.length > 135);
   assert.ok(course.at(-1).at < RUN_LIMIT);
-  assert.deepEqual(new Set(course.map(({ type }) => type)), new Set(['rock','branch','stack','owl','gift']));
+  assert.deepEqual(new Set(course.map(({ type }) => type)), new Set(['rock','branch','stack','owl','swoop','gift']));
+  assert.ok(course.filter(({ type }) => type === 'swoop').every(({ at }) => at >= 165));
   for (let t = 1; t < RUN_LIMIT; t++) {
     assert.ok(speedAt(t) > speedAt(t - 1));
     assert.ok(tempo(t) > tempo(t - 1));
@@ -49,7 +51,7 @@ test('네 코스는 70ms 빨리 또는 늦게 움직여도 눈폭탄까지 통�
       const runner = newRunner();
       for (const [i, item] of course.entries()) {
         const extra = i % 2 === 0 ? offset : -offset;
-        assert.ok(runnerAction(runner, item.kind, item.at - actionLead(item.kind) + extra));
+        assert.ok(runnerAction(runner, item.kind, item.at - actionLead(item.kind, item.at) + extra));
         const outcome = resolveObstacle(runner, { ...item, pressure: i % 4 === 0 });
         assert.ok(['pass','near','gift'].includes(outcome), `${outcome} · ${item.type} · ${seed}/${lane}`);
       }
@@ -59,6 +61,69 @@ test('네 코스는 70ms 빨리 또는 늦게 움직여도 눈폭탄까지 통�
   }
   assert.ok(triple);
   assert.ok(changes / transitions > .49 && changes / transitions < .62);
+});
+
+test('오늘의 코스는 UTC 날짜마다 바뀌고 그대로 재현돼요', () => {
+  const day = utcDay(new Date('2026-12-10T01:00:00+09:00'));
+  assert.equal(day, '2026-12-09');
+  assert.deepEqual(courseFromSeed(dailySeed(day)), courseFromSeed(dailySeed('2026-12-09')));
+  assert.notDeepEqual(courseFromSeed(dailySeed(day)), courseFromSeed(dailySeed('2026-12-10')));
+  assert.deepEqual([regionIndex(0), regionIndex(60), regionIndex(112), regionIndex(165)], [0,1,2,3]);
+  for (const kind of ['jump', 'duck']) {
+    const clear = 123;
+    const start = clear - actionLead(kind, clear);
+    const runner = newRunner();
+    assert.ok(runnerAction(runner, kind, start));
+    assert.ok(Math.abs(runner[kind + 'At'] - (start + .065)) < 1e-8);
+    assert.ok(['pass','near'].includes(resolveObstacle(runner,{kind, at:clear})));
+  }
+});
+
+test('마을에서 서로 다른 두 주자가 함께 통과하면 선물 연쇄가 열려요', () => {
+  const state = { playerId:null, at:-Infinity, awardedAt:-Infinity };
+  assert.equal(villageChain(state, 'Mint', 59.7), null);
+  assert.equal(villageChain(state, 'Gold', 60), null);
+  assert.equal(villageChain(state, 'Gold', 60.2), null);
+  assert.deepEqual(villageChain(state, 'Mint', 61), ['Gold', 'Mint']);
+  assert.equal(villageChain(state, 'Gold', 63), null);
+  assert.equal(villageChain(state, 'Mint', 65), null);
+  assert.equal(villageChain(state, 'Gold', 70), null);
+  assert.equal(villageChain(state, 'Mint', 71.3), null);
+  assert.deepEqual(villageChain(state, 'Gold', 71.5), ['Mint', 'Gold']);
+  assert.equal(villageChain(state, 'Mint', 113), null);
+  const runner = newRunner();
+  for (const at of [58, 60, 62, 64]) {
+    assert.ok(runnerAction(runner, 'jump', at - actionLead('jump', at)));
+    assert.equal(resolveObstacle(runner, { kind:'jump', at }), 'pass');
+  }
+  assert.equal(runner.villageStreak, 3);
+  assert.equal(resolveObstacle(runner, { kind:'jump', at:66 }), 'hit');
+  assert.equal(runner.villageStreak, 0);
+});
+
+test('혼자 달리면 기록, 여럿이면 순위를 표시하고 방 기록은 주자와 경주별로 나뉘어요', () => {
+  assert.equal(roundOutcome(1, 0, 7.65, 7.65), 'practice');
+  assert.equal(roundOutcome(1, 2, 9, 9), 'solo');
+  assert.equal(roundOutcome(4, 0, 9, 10), 'practice');
+  assert.equal(roundOutcome(4, 2, 9, 10), 'finish');
+  assert.equal(roundOutcome(4, 2, 10, 10), 'win');
+  const gold = { name:'Gold' };
+  const mint = { name:'Mint' };
+  rememberRun(gold, 'default', 210);
+  assert.deepEqual(rememberRun(mint,'default', 9), { best:9, improved:false });
+  assert.deepEqual(rememberRun(mint,'default', 11), { best:11, improved:true });
+  assert.equal(roomPersonalBest(gold, 'default'), 210);
+  assert.equal(roomPersonalBest(mint, 'default'), 11);
+  assert.equal(roomPersonalBest(mint, 'daily-2026-12-10'), null);
+});
+
+test('응원할 때 뒷발을 땅에 두고 앞발과 목을 들어요', () => {
+  const resting = skeletonFor(spectatorValues(0, Infinity));
+  const cheering = skeletonFor(spectatorValues(0, .45));
+  assert.deepEqual(resting.legs[1].toe, cheering.legs[1].toe);
+  assert.ok(cheering.legs[3].toe[1] > resting.legs[3].toe[1]);
+  assert.ok(cheering.poll[1] > resting.poll[1]);
+  assert.notDeepEqual(spectatorValues(0, Infinity), spectatorValues(.44, Infinity));
 });
 
 const jointsAt = (runner, at) => skeletonFor(animationValues(runner, at));

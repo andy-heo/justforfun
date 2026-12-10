@@ -119,6 +119,23 @@ export function animationValues(runner, time, idle = false) {
   return base;
 }
 
+export function spectatorValues(time, sinceCheer) {
+  const wave = Math.max(0, Math.sin(time * 3.6)) ** 1.8;
+  const cheer = sinceCheer >= 0 && sinceCheer < .9 ? Math.sin(sinceCheer / .9 * Math.PI) : 0;
+  const lift = wave * .37 + cheer * .63;
+  const values = grounded(time, 0, true);
+  values[1] += 11 * lift;
+  values[2] += .24 * lift;
+  values[3] += .34 * lift;
+  values[4] += .28 * lift + .06 * Math.sin(time * 7);
+  values[5] += .28 * Math.sin(time * 8);
+  values[10] -= 18 * lift;
+  values[11] += 23 * lift;
+  values[12] -= 24 * lift;
+  values[13] += 48 * lift;
+  return values;
+}
+
 function polar([x, y], angle, length) {
   return [x + Math.cos(angle) * length, y + Math.sin(angle) * length];
 }

@@ -1,3 +1,5 @@
+import { roomPersonalBest } from './room-records.js';
+import game from './game.js';
 import { glyph } from './ui.js';
 import cover from './cover.webp?url';
 import preview from './preview.webm?url';
@@ -22,15 +24,11 @@ export function createLobby(ctx) {
   clip.muted = true;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) clip.removeAttribute('autoplay');
   const best = panel.querySelector('.rd-lobby-best');
-  let seen = 0;
   function update() {
-    if (seen === ctx.players.length) return;
-    seen = ctx.players.length;
-    try {
-      const top = Math.max(0, ...ctx.players.map((player) => Number(localStorage.getItem(`quest-rudolph-best:${player.id}`))));
-      best.hidden = top <= 0;
-      if (top > 0) best.textContent = `이 방 최고 ${top.toFixed(2)}초`;
-    } catch {}
+    const variant = game.variant(ctx.options);
+    const top = Math.max(0, ...ctx.players.map((player) => roomPersonalBest(player, variant) ?? 0));
+    best.hidden = top <= 0;
+    if (top > 0) best.textContent = '이 방 최고 ' + top.toFixed(2) + '초';
   }
   ctx.root.append(panel);
   update();

@@ -148,8 +148,8 @@ export function paintDeer(g, joints, scarf, flutter, slot) {
   }
 }
 
-export function drawDeer(g, x, y, scale, runner, time, color, idle = false, slot = 0) {
-  const joints = skeletonFor(animationValues(runner, time, idle));
+export function drawDeer(g, x, y, scale, runner, time, color, idle = false, slot = 0, values = animationValues(runner, time, idle)) {
+  const joints = skeletonFor(values);
   const lifted = Math.max(0, joints.root[1] - 76);
   const leaving = runner.ended === null ? 0 : clamp((time - runner.ended - STUMBLE_LENGTH) / (EXIT_LENGTH - STUMBLE_LENGTH));
   g.save();
@@ -169,7 +169,12 @@ export function drawDeer(g, x, y, scale, runner, time, color, idle = false, slot
   g.stroke();
   g.translate(x, y + leaving * 27 * scale);
   g.scale(scale, -scale);
-  paintDeer(g, joints, color, Math.sin(time*10)*6 + Math.sin(strideAt(time)*6.28-1.4)*5, slot);
+  const landAge = time - runner.jumpAt - .66;
+  const hitAge = time - runner.hitAt;
+  const recoil = (age, amplitude) => age >= 0 && age < .66 ? Math.sin(age * 29) * Math.exp(-age * 6) * amplitude : 0;
+  const flutter = Math.sin(time * 10) * 6 + Math.sin(strideAt(time) * 6.28 - 1.4) * 5
+    + recoil(landAge, 14) + recoil(hitAge, 22);
+  paintDeer(g, joints, color, flutter, slot);
   g.restore();
   return joints;
 }

@@ -2,7 +2,6 @@ export function glyph(name) {
   return `<span class="rd-glyph" data-glyph="${name}" aria-hidden="true"></span>`;
 }
 
-export const regions = ['달빛 숲', '등불 마을', '얼어붙은 호수', '새벽 능선'];
 export const deerPortrait = new URL('./assets/deer-face.webp', import.meta.url).href;
 
 export const healthMeter = `
