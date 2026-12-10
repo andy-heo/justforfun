@@ -67,6 +67,7 @@ function robot(scene, art) {
   }
   const shield = sprite(ward, 1, .61, .68, -.13, .045, .11, false);
   shield.rotation.z = .17;
+  shield.visible = false;
   const styles = [null, crusher, swift, ward];
   const weapon = new T.Group();
   arms[1].extremity.add(weapon);
