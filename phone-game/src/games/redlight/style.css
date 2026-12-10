@@ -57,12 +57,15 @@ body:has(.party-hud) #play-tools{left:auto;right:18px;bottom:14px;transform:none
 .party-stop-sign[hidden] { display:none; }
 .party-nameplate.party-danger { background:#812435; animation: party-wobble .18s alternate infinite; }
 @keyframes party-wobble { from { margin-left:-3px } to { margin-left:3px } }
-.party-nameplate .room-avatar, .party-control .room-avatar { display:inline; margin-right:.3em; }
+.party-nameplate .room-avatar, .party-control .room-avatar { margin-right:.3em; }
 .party-hud .party-roster { bottom:max(14px, 3vh); }
 #stage:has(.party-hud) .party-roster { right:16px; left:auto; }
 
 .party-scene-loader{position:absolute;inset:0;z-index:3;background:#2a283d center/cover no-repeat;pointer-events:none}
 .party-control .room-avatar{vertical-align:middle}
+.party-nameplate{max-width:24%; overflow:hidden; text-overflow:ellipsis}
 
 .party-canvas { pointer-events:none; }
 body:has(.party-hud) #play-tools { z-index:5; }
+
+.log-stomp-ring{display:inline-block;width:1em;aspect-ratio:1;margin-right:.4em;vertical-align:middle;border-radius:50%;background:radial-gradient(circle,#25264a 49%,transparent 51%),conic-gradient(#f9d88c calc(var(--charge,1)*1turn),#646688 0)}

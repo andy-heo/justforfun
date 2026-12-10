@@ -18,11 +18,12 @@ export function chips(parent, entries) {
 
 let point, clip;
 
-export function projectChips(items, camera, visible = true) {
+export function projectChips(items, camera, visible = true, filter = () => true) {
   camera.updateMatrixWorld();
   const placed = [];
-  for (const { actor, node, height } of items) {
-    if (!actor || !visible || !actor.root.visible) { node.hidden = true; continue; }
+  for (const item of items) {
+    const { actor, node, height } = item;
+    if (!filter(item) || !actor || !visible || !actor.root.visible) { node.hidden = true; continue; }
     point ??= actor.root.position.clone();
     clip ??= point.clone();
     actor.root.getWorldPosition(point);
@@ -32,7 +33,7 @@ export function projectChips(items, camera, visible = true) {
     if (node.hidden) continue;
     const x = Math.min(92, Math.max(8, clip.x * 50 + 50));
     let y = 50 - clip.y * 50;
-    while (placed.some(p => Math.abs(p.x - x) < 13 && Math.abs(p.y - y) < 4)) y -= 4.2;
+    while (placed.some(p => Math.abs(p.x - x) < 20 && Math.abs(p.y - y) < 5.5)) y -= 5.7;
     node.hidden = y < 11;
     if (!node.hidden) placed.push({ x, y });
     node.style.left = x + '%';

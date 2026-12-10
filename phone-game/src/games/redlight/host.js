@@ -3,7 +3,7 @@ import { createWorld } from './world.js';
 import { createChant, words } from './chant.js';
 import { momentArt } from './art.js';
 import { dressYard } from './yard.js';
-import { MeshPhongMaterial, Vector3 } from 'three';
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, MeshPhongMaterial, Vector3 } from 'three';
 import { Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
 import game from './game.js';
 import { chips, nameOf, projectChips, raceStrip } from './broadcast.js';
@@ -67,7 +67,7 @@ export function createGame(ctx) {
   stopMark.textContent = '✋ 멈춰요!';
   hud.append(stopMark);
   if (world) {
-    const { scene, box, cylinder } = world;
+    const { scene, box, cylinder, mesh } = world;
     const track = box(12, .045, 48, '#c87a58', scene, 0, -.474, 0);
     track.material.dispose();
     track.material = new MeshPhongMaterial({ color: '#fff5e9', specular: '#161210', shininess: 5 });
@@ -91,6 +91,30 @@ export function createGame(ctx) {
         world.art.surface(apron.material, 'field', 2);
       }
     }
+    // Blend the painted track into turf outside the lane edge without a raised seam.
+    const apron = new BufferGeometry();
+    const position = [], color = [], uv = [], indices = [];
+    for (const side of [-1, 1]) for (let i=0;i<=24;i++) {
+      const z = -24 + i*2;
+      const inner = 6.03;
+      const outer = 10.8 + Math.sin(z * .37) * .71;
+      position.push(side*inner, -.466, z, side*outer, -.466, z);
+      uv.push(0,i*.19,1,i*.19);
+      color.push(.69,.77,.39,.91,.66,.73,.37,0);
+      if (i) {
+        const index = position.length/3-1;
+        indices.push(index-3,index-2,index-1,index-2,index,index-1);
+      }
+    }
+    apron.setAttribute('position', new Float32BufferAttribute(position,3));
+    apron.setAttribute('color', new Float32BufferAttribute(color,4));
+    apron.setAttribute('uv', new Float32BufferAttribute(uv,2));
+    apron.setIndex(indices);
+    apron.computeVertexNormals();
+    const turf = mesh(apron, '#f3efbc', scene, 0, 0, 0,
+      { vertexColors:true, side:DoubleSide, transparent:true, depthWrite:false });
+    world.art.surface(turf.material, 'field', 3, false);
+    turf.castShadow = false;
     const lastLane = box(11.6, .012, 2.15, '#ac5d48', scene, 0, -.445, -20.92);
     world.art.surface(lastLane.material, 'surface', 2);
     for (const x of [-4.8, 4.8]) cylinder(.14, .17, 3.65, '#41676c', scene, x, 1.32, -22.5);
@@ -250,12 +274,16 @@ export function createGame(ctx) {
     headline.hidden = speaking && !atLine;
     count = Math.max(0, Math.ceil(start - t));
     illustration(counting ? 'intro' : ending ? (winner ? 'winner' : 'result') : null);
-    headline.textContent = counting ? count : atLine ? '터치! 결승선이에요!' : ending || (caught && t - caught.catchAt < .93 ? caught.p.name + ' 잡혔어요!' : '멈춰요!');
+    headline.textContent = counting ? count : atLine ? '터치! 결승선이에요!' : ending || (caught && t - caught.catchAt < .93 ? caught.p.name + ' 잡혔어요!' + (human ? ' · +' + caught.catchBonus + '점' : '') : '멈춰요!');
     hint.textContent = counting ? '폰을 꽉 잡아요' : ending ? (winner ? '술래를 터치했어요!' : nameOf(distanceLeader.p) + ' · ' + distanceLeader.state.distance.toFixed(1) + ' m') : atLine ? '폰에서 터치해요!' : speaking ? '흔들어서 달려요 · ' + (next - changed).toFixed(1) + '초 박자' : '폰을 가만히 잡아요';
     if (world) {
       turnAngle += ((phase === 'go' ? Math.PI : 0) - turnAngle) * Math.min(1, dt * 12);
       tagger.root.rotation.y = turnAngle + (t < fakeUntil ? .62 * Math.sin((fakeUntil-t)*Math.PI/.38) : 0) + (phase === 'go' && Math.min(next,releaseAt) - t < .30 ? .31 * Math.sin(Math.max(0,Math.min(next,releaseAt)-t)*10.45) : 0);
-      tagger.pose(ending && !winner ? 'cheer' : 'brace', t, .48 * Math.sin(Math.max(0, Math.min(1, (t - changed) / .38)) * Math.PI));
+      if (ending && winner) {
+        tagger.root.position.set(3.45, -.43, finishZ + 2.9);
+        tagger.root.rotation.y = -.27;
+      }
+      tagger.pose(ending ? 'cheer' : 'brace', t, .48 * Math.sin(Math.max(0, Math.min(1, (t - changed) / .38)) * Math.PI));
     }
 
     for (const [i, r] of racers.entries()) {
@@ -273,7 +301,8 @@ export function createGame(ctx) {
       }
       if (!ending && !counting && stepRunner(state, moving, phase, t - changed, dt, ctx.options.caught === 'out')) {
         caughtThisRed++;
-        tagScore += 10 + streak * 3;
+        r.catchBonus = 10 + streak * 3;
+        tagScore += r.catchBonus;
         signal(p, 'hit');
         playCue(ctx.audio, 'hit');
         if (!caught || caught.catchAt !== t) caught = r;
@@ -304,6 +333,7 @@ export function createGame(ctx) {
         actor.root.visible = !state.out || state.flash > 0;
       }
       labels[i].value.textContent = state.out ? '탈락' : phase === 'red' ? '◌ ' + Math.round((1-effort)*100) + '%' : Math.floor(state.distance) + ' m';
+      if (human && phase === 'red' && t - r.catchAt < .93) labels[i].value.textContent = '+' + r.catchBonus + '점';
       if (ending && winner && r === winner) labels[i].value.textContent = '1위';
       labels[i].node.classList.toggle('party-danger', phase === 'red' && effort > rules.catchEnergy && !state.out);
       if (!ctx.demo && t >= nextSend) p.send({ type: 'status', count, phase, out: state.out, caught: phase === 'red' && state.flash > 0, energy: effort, ready: state.distance >= rules.distance, distance: state.distance, runners, ending });
@@ -332,6 +362,10 @@ export function createGame(ctx) {
         cameraGoal.set(caught.lane + 3.2, 1.8, caught.catchZ - 3.1);
         lookGoal.set(caught.lane, .75, caught.catchZ);
         nextShot = 'caught';
+      } else if (!ctx.presentation && phase === 'go' && leader.state.distance > rules.distance - 5 && spread < 11) {
+        cameraGoal.set(3.4, 2.2 + spread * .18, packZ - 7.8 - spread * .28);
+        lookGoal.set(0, .98, packZ);
+        nextShot = 'final-sprint';
       } else {
         const zoom = Math.min(7, spread * .39);
         cameraGoal.set(4.2 + zoom * .35, 3.9 + zoom * .35, packZ + 9.4 + zoom);
@@ -346,8 +380,9 @@ export function createGame(ctx) {
       look.lerp(lookGoal, mix);
       world.camera.lookAt(look);
       shot = nextShot;
-      labels.at(-1).value.textContent = chantHeld ? '♪ 노래 중' : phase === 'red' ? '● 보는 중' : '♪ 술래';
-      projectChips(labels, world.camera);
+      labels.at(-1).value.textContent = (chantHeld ? '♪ 노래 중' : phase === 'red' ? '● 보는 중' : '♪ 술래') +
+        (human ? ' · ' + tagScore + '점' : '');
+      projectChips(labels, world.camera, true, item => !(shot === 'caught' && item.actor === caught?.actor));
       if (ending && winner) labels.at(-1).node.hidden = true;
       world.render(dt);
     }
