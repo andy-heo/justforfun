@@ -14,6 +14,7 @@ export const WARMUP_SECONDS = 12;
 export const WEAK_HIT_STOP = .086;
 const SILENCE_SECONDS = 18;
 const MISSION_SECONDS = 330;
+const SOLO_DRONE_COOLDOWN = .6;
 
 export const FLOORS = [
   { label: '로비', level: '01', briefing: '방패가 열리면 주황색 렌즈를 노려요.' },
@@ -34,7 +35,7 @@ export function createMission(ids, options, warmup = false) {
   const difficulty = game.variant(options);
   const settings = DIFFICULTY[difficulty];
   return {
-    difficulty, settings, floor: 0, wave: 0,
+    difficulty, settings, soloNormal: difficulty === 'normal' && ids.length === 1, floor: 0, wave: 0,
     targets: warmup ? [{ id: -1, kind: 'practice', x: 0, y: 1.68, z: 5.7, hp: 1, victim: null, hitAt: -Infinity }] : [],
     phase: warmup ? 'practice' : 'travel', phaseAt: 0, clock: 0, operationAt: 0, readyAt: null,
     elapsed: 0, wipe: 0, wipeLimit: 0, silence: 0, result: null, nextVictim: 0, reserve: settings.reserve,
@@ -273,8 +274,10 @@ export function advance(mission, dt) {
       mission.phase = 'clear';
       mission.phaseAt = mission.clock;
       mission.zones++;
-      for (const player of standing) player.hp = Math.min(mission.settings.hp, player.hp + 1);
-      events.push({ type: 'zone' });
+      const floorSupply = mission.soloNormal && mission.wave === 1 && mission.floor < FLOORS.length - 1;
+      const shieldRecharge = floorSupply && standing.some(({ hp }) => hp <= mission.settings.hp - 2);
+      for (const player of standing) player.hp = Math.min(mission.settings.hp, player.hp + (floorSupply ? 2 : 1));
+      events.push({ type: 'zone', shieldRecharge });
       return events;
     }
     const available = standing.filter(({ connected, protectedUntil }) => connected && protectedUntil <= mission.elapsed);
@@ -293,7 +296,8 @@ export function advance(mission, dt) {
       } else if (t >= target.attack) {
         const picked = available.find(({ id, mode }) => id === target.victim && mode !== 'down');
         target.victim = null;
-        target.attack = t + mission.settings.attack * ENEMIES[target.archetype].attack;
+        const droneCooldown = mission.soloNormal && target.kind === 'core' ? SOLO_DRONE_COOLDOWN : 0;
+        target.attack = t + mission.settings.attack * ENEMIES[target.archetype].attack + droneCooldown;
         if (!picked) continue;
         target.firedAt = mission.clock;
         const victims = target.archetype === 'runner' ? available.filter(({ mode }) => mode !== 'down') : [picked];

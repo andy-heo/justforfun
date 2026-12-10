@@ -293,7 +293,7 @@ export function createPad(ctx) {
       }
       flash(message.effect);
       const text = message.unavailable ? '방향 센서를 사용할 수 없어요.'
-        : message.zone ? '구역 확보'
+        : message.zone ? (message.shieldRecharge ? '층 확보 · 실드 +2' : '구역 확보')
           : message.protectedSlot ? `P${message.protectedSlot} 엄호!`
             : message.combo >= 3 ? `콤보 ×${message.combo}` : message.weak ? '약점 명중!' : MESSAGES[message.effect];
       toast(text);
