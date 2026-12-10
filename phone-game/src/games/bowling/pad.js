@@ -55,13 +55,13 @@ export function createPad(ctx) {
 
   const simulated=document.body.hasAttribute('data-sim') || new URLSearchParams(location.search).has('sim');
   const skipped=ctx.player.calibration?.some(step=>step.skipped);
-  let touch=Boolean(skipped), modeChosen=Boolean(skipped), automatic=touch;
+  let touch=Boolean(skipped || simulated), modeChosen=Boolean(skipped || simulated), automatic=touch;
   let state, holding, reference, raf, lastSample=0, nextPreview=0, trace=[], pulseTimers=[];
   let lastPaused=false;
   let lock=false, error='', adjust=false, guess, mounted=performance.now(), vibrationPriority=0;
   try {
     const saved=JSON.parse(sessionStorage.getItem('bw-practice') ?? 'null');
-    if (saved?.player===ctx.player.id && Date.now()-saved.at<30*60_000) {
+    if (!simulated && saved?.player===ctx.player.id && Date.now()-saved.at<30*60_000) {
       touch=saved.touch; reference=saved.reference; modeChosen=saved.chosen;
     }
   } catch { /* 저장이 막혀도 플레이할 수 있어요. */ }
@@ -168,6 +168,10 @@ export function createPad(ctx) {
   }
   els.grip.onpointerdown=e=>{
     if(!ready() || holding || lock) return;
+    if (!modeChosen && !touch && !ctx.sensors.orientation) {
+      touch=true;
+      automatic=true;
+    }
     e.preventDefault();
     els.grip.setPointerCapture(e.pointerId);
     holding={id:e.pointerId,x:e.clientX,time:performance.now(),hook:0};
@@ -221,7 +225,7 @@ export function createPad(ctx) {
   function animate(now) {
     if(Boolean(ctx.paused)!==lastPaused) { lastPaused=Boolean(ctx.paused); cancel(); update(); }
     if(ctx.paused) { raf=requestAnimationFrame(animate); return; }
-    if(!modeChosen && !touch && now-mounted>3000 && (simulated || !ctx.sensors.orientation)) {
+    if(!holding && !modeChosen && !touch && now-mounted>3000 && !ctx.sensors.orientation) {
       touch=true; automatic=true; update(); preview(now,true);
     }
     if(holding && now-holding.time>=swing.maxHoldMs) {cancel();error='공을 다시 잡고 굴려요.';update();}

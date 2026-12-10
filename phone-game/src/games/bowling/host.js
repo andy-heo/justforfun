@@ -70,7 +70,9 @@ export function createGame(ctx) {
   replayPanel.append(replayScore,release);
   const podium=node('div','bw-podium');
   const reactions = node('div', 'bw-reactions');
-  feedback.append(result, podium, replayPanel);
+  const awards=node('div','bw-awards');
+  awards.append(result,podium);
+  feedback.append(awards,replayPanel);
   chrome.append(flood, title, status, feedback, reactions, ballTag, sheet);
   surface.append(world, chrome);
   ctx.stage.append(surface);
@@ -129,6 +131,8 @@ export function createGame(ctx) {
     const why = { strikes: '스트라이크 수', spares: '스페어 수', last: '마지막 프레임' }[reason];
     const name = tied.length === 1 ? winner.player.name : '';
     const didSetRecord = !early && !ctx.demo && !trick && winner.score > roomHigh;
+    finale.didSetRecord=didSetRecord;
+    finale.avatars=ordered.map(({player})=>avatarIcon(player.avatar).firstElementChild.src);
     if (didSetRecord) {
       roomHigh=winner.score;
       try { localStorage.setItem(roomKey,String(roomHigh)); } catch {}
@@ -148,7 +152,7 @@ export function createGame(ctx) {
     const award=node('strong','bw-finale-score',winner.score+(trick?'별':'점'));
     const accolade=didSetRecord ? '새 방 최고 기록!' : roomHigh && !trick ? '방 최고 '+roomHigh+'점' : '';
     result.replaceChildren(node('strong','bw-celebrate',cue),award,node('p','bw-finale-detail',
-      [tied.length>1 ? tied.map(row=>row.player.name).join(' · ') : '', why ? why+'로 앞섰어요' : '',
+      [why ? why+'로 앞섰어요' : '',
         !trick ? '스트라이크 '+winner.strikes+'개 · 스플릿 성공 '+winner.splits+'회' : '',accolade].filter(Boolean).join(' · ')));
     const chips=node('div','bw-victory-confetti');
     chips.setAttribute('aria-hidden','true');
@@ -158,7 +162,7 @@ export function createGame(ctx) {
       chips.append(chip);
     }
     feedback.prepend(chips);
-    podium.replaceChildren(...(ordered.length>1 ? ordered.slice(0,3) : []).map(row=>{
+    podium.replaceChildren(...ordered.map(row=>{
       const chip=node('div','bw-podium-chip');
       chip.style.setProperty('--team',row.player.color);
       chip.append(node('span','bw-mini-trophy',String(places.get(row))),avatarIcon(row.player.avatar),node('strong','',row.player.name));
@@ -181,7 +185,8 @@ export function createGame(ctx) {
     const why={strikes:'스트라이크 수',spares:'스페어 수',last:'마지막 프레임'}[finale.reason];
     ctx.finish(finishRows(entries,finale.places).map((result,index)=>{
       const row=entries[index];
-      return { ...result, detail:trick ? '트릭 샷 · 별 '+row.score+'개' : '볼링 · '+frameCount+' 프레임',
+      return { ...result, place: players.length>1 ? result.place : undefined,
+        detail:trick ? '트릭 샷 · 별 '+row.score+'개' : '볼링 · '+frameCount+' 프레임',
         recap:trick ? '별 '+row.score+'개' : [result.place<=2 && why ? why+'로 순위 결정' : '',
           '스트라이크 '+row.strikes+' · 스페어 '+row.spares+' · 최고 '+row.best+'점',
           row.splits ? '스플릿 성공 '+row.splits+'회' : '',row.turkey ? '🦃 터키' : ''].filter(Boolean).join(' · ')};
@@ -194,13 +199,18 @@ export function createGame(ctx) {
       const details=node('details','bw-result-entry');
       details.style.setProperty('--slot',row.player.color);
       const summary=node('summary','');
-      identity(summary,row.player,' · '+finale.places.get(row)+'위 · '+row.score+(trick?'별':'점'));
+      const rank=players.length>1 ? ' · '+finale.places.get(row)+'위' : '';
+      identity(summary,row.player,rank+' · '+row.score+(trick?'별':'점'));
       details.append(summary,node('div','',row.cells.map((cell,i)=>(i+1)+' | '+(cell.marks.join(' ')||'–')+' · '+row.totals[i]+(trick?'별':'점')).join('　')));
       panel.append(details);
     }
     const reconcile=()=>{
       const list=scene.querySelector('.result-list');
       if(list && list.nextElementSibling!==panel) list.after(panel);
+      if (players.length===1 && rows.length===1) {
+        const headline=scene.querySelector('.result-hero h1');
+        if(headline) headline.textContent=rows[0].score+(trick?'별':'점')+(finale.didSetRecord?' · 새 방 최고 기록!':'');
+      }
     };
     const observer=new MutationObserver(()=>{
       if(scene.dataset.scene!=='results') { observer.disconnect(); panel.remove(); return; }
@@ -408,7 +418,8 @@ export function createGame(ctx) {
 
   function botDelivery() {
     const row = current();
-    const target = rack.length === 10 ? (botShot++ % 5 === 4 ? -.85 : POCKET) : rack[0]?.x ?? 0;
+    const opening=[POCKET, .12, -.85, POCKET, -.045];
+    const target = rack.length === 10 ? opening[botShot++ % opening.length] : rack[0]?.x ?? 0;
     const aim = Math.atan2(target - row.x, HEAD);
     launch({ x: row.x, aim, speed: 8.05, hook: 0, path: [[0,0],[1,23],[2,42],[3,27],[4,1]] });
   }
@@ -575,7 +586,7 @@ export function createGame(ctx) {
       pocket: rack.length===10 ? Math.sign(guide?.at(-1)?.x || 1)*POCKET : rack[0]?.x ?? 0,
       color: finale?.ordered[0]?.player.color ?? color(), kind:resultKind, revealed, replayTime:revealed ? elapsed-celebrationAt : 0,
       contact:phase==='roll' && firstContact>=0, slow:elapsed<slowUntil, presentation:ctx.presentation, round,
-      ballColor:BALLS[row.ball].color, trophies:finale?.ordered.length ?? 0, finaleTime:playTimer,
+      ballColor:BALLS[row.ball].color, trophies:finale?.ordered.length ?? 0, avatars:finale?.avatars, finaleTime:playTimer,
       gutterAge: gutterAt < 0 ? -1 : elapsed-gutterAt }, actual);
     if (flat) {
       flat.querySelector('.bw-flat-ball').style.cssText = `left:${50 + image.ball.x * 67}%;bottom:${4 + clamp(image.ball.z / HEAD, 0, 1) * 80}%`;

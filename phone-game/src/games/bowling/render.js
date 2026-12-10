@@ -294,22 +294,41 @@ export function createLaneView(container, bumpers, neon = false) {
   dotPath.instanceMatrix.setUsage(T.DynamicDrawUsage);
   dotPath.frustumCulled = false;
   hall.add(dotPath);
-  const pocketMarker=mesh(new T.RingGeometry(.145,.193,4),
-    new T.MeshBasicMaterial({color:0x31e2ff,toneMapped:false,depthWrite:false,side:T.DoubleSide}),0,.24,HEAD-.53);
-  pocketMarker.rotation.z=Math.PI/4;
+  const pocketMarker=document.createElement('div');
+  pocketMarker.className='bw-pocket-marker';
+  pocketMarker.hidden=true;
+  pocketMarker.setAttribute('aria-hidden','true');
+  container.append(pocketMarker);
+  const pocketScreen=new T.Vector3();
+  const wedgeShape=new T.Shape().moveTo(0,-.46).lineTo(-.20,.31).lineTo(.20,.31).closePath();
+  const pocketWedge=mesh(new T.ShapeGeometry(wedgeShape),
+    new T.MeshBasicMaterial({color:0x31e2ff,transparent:true,opacity:.35,depthWrite:false,side:T.DoubleSide}),0,.024,HEAD-.31);
+  pocketWedge.rotation.x=Math.PI/2;
   const sweep=new T.SpotLight(0xffddab,0,5,.5,.6);
   sweep.visible=false;
   scene.add(sweep,sweep.target);
   const dotMatrix = new T.Matrix4();
   let previousGuide;
   const trophyStandGeo=new T.CylinderGeometry(.16,.21,.12,28);
-  const podium=Array.from({length:3},(_,index)=>{
-    const mat=new T.MeshPhysicalMaterial({map:art.brass,color:[0xffc87b,0xa8b9f5,0xcb855b][index],metalness:.70,roughness:.27,clearcoat:.6});
+  const podium=Array.from({length:4},(_,index)=>{
+    const mat=new T.MeshPhysicalMaterial({map:art.brass,color:[0xffc87b,0xa8b9f5,0xcb855b,0xafa8d6][index],metalness:.70,roughness:.27,clearcoat:.6});
     const award=mesh(pinGeo,mat,0,.16,18.7);
     const stand=mesh(trophyStandGeo,copper,0,.07,18.7);
     award.visible=stand.visible=false;
-    return {award,stand};
+    const portrait=new T.Sprite(new T.SpriteMaterial({transparent:true,depthWrite:false,toneMapped:false}));
+    portrait.visible=false;
+    scene.add(portrait);
+    return {award,stand,portrait};
   });
+  const avatarLoader=new T.TextureLoader();
+  const fireGeo=new T.BufferGeometry();
+  const firePositions=new Float32Array(78*3);
+  fireGeo.setAttribute('position',new T.BufferAttribute(firePositions,3).setUsage(T.DynamicDrawUsage));
+  const fireMaterial=new T.PointsMaterial({size:.045,color:0xffc878,transparent:true,depthWrite:false,depthTest:false,blending:T.AdditiveBlending});
+  const firework=new T.Points(fireGeo,fireMaterial);
+  firework.frustumCulled=false;
+  firework.visible=false;
+  scene.add(firework);
   const slotTint = new T.Color();
   const aimLine = box(cyan, 0, .012, 1, .013, .01, 2);
   const target = mesh(new T.RingGeometry(.043, .066, 24), cyan, 0, .014, 3);
@@ -366,14 +385,41 @@ export function createLaneView(container, bumpers, neon = false) {
     amber.color.set(0xffb268).lerp(slotTint,pulse).multiplyScalar(2.4+pulse);
     glints.uniforms.oilSide.value = [0,.22,-.18][state.round%3] ?? 0;
     if(state.ballColor) ballMaterial.color.set(state.ballColor);
-    for(const [i,{award,stand}] of podium.entries()) {
+    for(const [i,entry] of podium.entries()) {
+      const {award,stand,portrait}=entry;
       award.visible=stand.visible=finale && i<state.trophies;
+      portrait.visible=award.visible && Boolean(portrait.material.map);
       if(!award.visible)continue;
-      const x=state.trophies===1 ? -.63 : [-.53,-1,-.07][i];
+      const x=state.trophies===1 ? -.66 : state.trophies===4 ? [-.57,-.94,-.19,-1.28][i] : [-.53,-1,-.07][i];
       award.position.x=stand.position.x=x;
+      portrait.position.set(x,.15,-18.49);
+      portrait.scale.setScalar(state.trophies===4?.16:.21);
+      if (!entry.loaded && state.avatars?.[i]) {
+        entry.loaded=true;
+        avatarLoader.load(state.avatars[i],texture=>{
+          if(disposed) { texture.dispose(); return; }
+          texture.colorSpace=T.SRGBColorSpace;
+          portrait.material.map=texture;
+          portrait.material.needsUpdate=true;
+        });
+      }
       award.rotation.y+=delta*(i===0?2:1.15);
       award.rotation.z=.10;
       award.scale.setScalar(i===0?1.63:1.24);
+    }
+    firework.visible=finale;
+    if(finale) {
+      const beat=Math.max(0,state.finaleTime-.22)%1.42;
+      const radius=(1-Math.exp(-4*beat))*.68;
+      fireMaterial.opacity=state.finaleTime<.22 ? 0 : Math.max(0,1-beat/1.22);
+      for(let i=0;i<78;i++) {
+        const angle=i*2.39996;
+        const ray=radius*(.36+(i%13)*.051);
+        firePositions[i*3]=(i<39 ? -1.12 : .08)+Math.cos(angle)*ray;
+        firePositions[i*3+1]=1.15+Math.sin(angle)*ray-beat*beat*.13+(i<39?.04:.16);
+        firePositions[i*3+2]=-19.25+Math.sin(i*.7)*ray*.3;
+      }
+      fireGeo.attributes.position.needsUpdate=true;
     }
     sweep.visible=finale;
     if(finale) {
@@ -387,8 +433,8 @@ export function createLaneView(container, bumpers, neon = false) {
       state.guide?.forEach((position,i)=>dotPath.setMatrixAt(i,dotMatrix.makeTranslation(position.x,.043,position.z)));
       dotPath.instanceMatrix.needsUpdate = true;
     }
-    dotPath.visible = pocketMarker.visible = state.phase === 'ready' && Boolean(state.guide) && !state.presentation;
-    pocketMarker.position.x=state.pocket;
+    dotPath.visible = pocketWedge.visible = state.phase === 'ready' && Boolean(state.guide) && !state.presentation;
+    pocketWedge.position.x=state.pocket;
     const z = b.z;
     ball.position.set(b.x, b.gutter ? RADIUS - .115*Math.min(1,Math.max(0,state.gutterAge)*5) : RADIUS, z);
     ball.rotation.x = -z / RADIUS;
@@ -420,8 +466,9 @@ export function createLaneView(container, bumpers, neon = false) {
     contacts[10].visible = ball.visible && !b.gutter;
     contacts[10].position.set(b.x, .008, z);
     if (finale) {
-      cameraWant.set(.32,.89,-16.84);
-      lookWant.set(.34,.38,-18.72);
+      const angle=-.34+state.finaleTime*.20;
+      cameraWant.set(.22+Math.sin(angle)*.72,.93+Math.sin(angle)*.17,-18.65+Math.cos(angle)*2.05);
+      lookWant.set(.22,.51,-18.72);
     } else if (replay || state.contact || (state.presentation==='hero' && b.z>14)) {
       cameraWant.set(big ? 1.16 : 1.52, big ? .63 : .79, big ? -17.02 : -16.67);
       lookWant.set(0, .16, -HEAD - .38);
@@ -439,6 +486,13 @@ export function createLaneView(container, bumpers, neon = false) {
     camera.position.lerp(cameraWant, pace);
     cameraPivot.lerp(lookWant, pace);
     camera.lookAt(cameraPivot);
+    if (pocketWedge.visible) {
+      camera.updateMatrixWorld();
+      pocketScreen.set(state.pocket,.023,-HEAD+.53).project(camera);
+      pocketMarker.style.left=(50+pocketScreen.x*50)+'%';
+      pocketMarker.style.top=(50-pocketScreen.y*50)+'%';
+    }
+    pocketMarker.hidden=!pocketWedge.visible;
     if (tier >= 2 && frame++ % 3 === 0) renderer.shadowMap.needsUpdate = true;
     if (tier === 3) composer.render();
     else renderer.render(scene, camera);
@@ -465,6 +519,8 @@ export function createLaneView(container, bumpers, neon = false) {
   }
   function dispose() {
     disposed = true;
+    pocketMarker.remove();
+    for (const {portrait} of podium) portrait.material.map?.dispose();
     observer.disconnect();
     bloom.dispose();
     output.dispose();
