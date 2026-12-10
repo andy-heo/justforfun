@@ -2,6 +2,7 @@ import { CAR, bump, clamp, createCar, stepCar, wrapAngle } from './car.js';
 import { botControls } from './bot.js';
 import { applyCourseHazards, makeCourseHazards, moveCourseHazards } from './course-hazards.js';
 import { drawItem, stepHazards, useItem } from './items.js';
+import { onRaceTile, raceTiles } from './track-tiles.js';
 
 export const COUNTDOWN = 4;
 export const STEP = 1 / 60;
@@ -57,21 +58,7 @@ export function createRace(track, entrants, { laps = 3, random = Math.random, em
       lapStarted: null, timedLaps: 0, bestLap: null
     };
   });
-  const tiles = [];
-  const boxRows = track.course.boxes ?? [.065,.28,.51,.78].map(at => [at,[-5.15/7,0,5.15/7]]);
-  for (const [frac,lanes] of boxRows) {
-    const index = Math.round(track.size * frac);
-    for (const lane of lanes) {
-      const [x,z] = track.point(index,lane * track.width);
-      tiles.push({ kind: 'box', x, z, index, cooldown: 0 });
-    }
-  }
-  const padRows = track.course.pads ?? [[.17,-4/7,'boost'],[.40,4/7,'jump'],[.65,-4/7,'boost'],[.89,4/7,'boost']];
-  for (const [frac,lane,kind] of padRows) {
-    const index = Math.round(track.size * frac);
-    const [x,z] = track.point(index,lane * track.width);
-    tiles.push({ kind, x, z, index, cooldown: 0 });
-  }
+  const tiles = raceTiles(track);
   const courseHazards = makeCourseHazards(track);
   moveCourseHazards(track,courseHazards,0);
   return { track, racers, ordered: standings(racers), tiles, laps, random, emit, hazards: [], courseHazards, phase: 'grid', elapsed: -COUNTDOWN };
@@ -113,7 +100,7 @@ export function stepRace(race, inputs, dt = STEP) {
       }
       continue;
     }
-    if (control.use) useItem(racer, control.rear ?? racer.item === 'foam', race);
+    if (control.use) useItem(racer, control.rear ?? racer.item === 'foam', race,control.aimHeading);
     if (input) for (const action of ['gas', 'brake', 'drift']) {
       if (control[action] && !racer.lastInput?.[action]) emit(racer, action);
     }
@@ -157,7 +144,7 @@ export function stepRace(race, inputs, dt = STEP) {
       continue;
     }
     applyCourseHazards(racer,race.courseHazards,race.elapsed,emit);
-    const tile = car.y < .7 && tiles.find(({ x, z }) => Math.hypot(car.x - x, car.z - z) < 2.7);
+    const tile = car.y < .7 && tiles.find(tile => onRaceTile(track,tile,car));
     if (tile && tile !== racer.tile) {
       if (tile.kind === 'box' && !tile.cooldown && !racer.item) {
         const pos = race.ordered.indexOf(racer) + 1;

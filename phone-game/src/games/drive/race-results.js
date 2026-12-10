@@ -1,6 +1,6 @@
 import { avatarIcon } from '../../platform/player-avatar.js';
 import cover from './cover.webp?url';
-import { resultLine, resultNotes, timeText } from './standings.js';
+import { resultGroups, resultNotes, roomHeadline, timeText } from './standings.js';
 import './race-results.css';
 
 const storageKey = 'quest-spark-kart-results';
@@ -18,21 +18,29 @@ function createTable(summary,ownId) {
   const section = document.createElement('section');
   section.className = 'kart-result-board';
   addText(section,'h2','kart-result-title','전체 경기 순위');
-  const list = addText(section,'ol','kart-result-rows','');
-  for (const row of summary.rows) {
-    const card = addText(list,'li','kart-result-row','');
-    card.style.setProperty('--racer-color',row.color);
-    if (row.place === 1 && row.time !== null) card.dataset.winner = '';
-    if (row.id === ownId) card.dataset.own = '';
-    addText(card,'strong','kart-result-place',`${row.place}위`);
-    const name = addText(card,'div','kart-result-name','');
-    name.append(avatarIcon(row.avatar),document.createTextNode(row.name));
-    if (row.ai) addText(name,'small','kart-result-ai','AI');
-    addText(card,'b','kart-result-time',row.time === null ? `미완주 · ${row.lap}/${summary.laps}바퀴` : timeText(row.time));
-    const notes = resultNotes(row);
-    if (notes) addText(card,'small','kart-result-notes',notes);
+  const { humans,context,lead } = resultGroups(summary.rows);
+  const list = humans.length ? addText(section,'ol','kart-result-rows','') : null;
+  for (const row of humans) createRow(list,row,summary.laps,lead,ownId);
+  if (context.length) {
+    addText(section,'h3','kart-result-context-title','AI · 보조 주행');
+    const secondary = addText(section,'ol','kart-result-rows kart-result-context','');
+    for (const row of context) createRow(secondary,row,summary.laps,lead,ownId);
   }
   return section;
+}
+
+function createRow(list,row,laps,lead,ownId) {
+  const card = addText(list,'li','kart-result-row','');
+  card.style.setProperty('--racer-color',row.color);
+  if (row === lead && row.time !== null && !row.assisted && !row.ai) card.dataset.winner = '';
+  if (row.id === ownId) card.dataset.own = '';
+  addText(card,'strong','kart-result-place',`${row.place}위`);
+  const name = addText(card,'div','kart-result-name','');
+  name.append(avatarIcon(row.avatar),document.createTextNode(row.name));
+  if (row.ai || row.assisted) addText(name,'small','kart-result-ai',row.ai ? 'AI' : '보조');
+  addText(card,'b','kart-result-time',row.time === null ? `미완주 · ${row.lap}/${laps}바퀴` : timeText(row.time));
+  const notes = resultNotes(row);
+  if (notes) addText(card,'small','kart-result-notes',notes);
 }
 
 export function mountRaceResults(summary,ownId,{ store = true, recovering = false } = {}) {
@@ -56,9 +64,9 @@ export function mountRaceResults(summary,ownId,{ store = true, recovering = fals
     const title = banner?.querySelector('h1');
     if (!title || !banner.style.getPropertyValue('--scene-art').includes(cover) || root.querySelector('.kart-result-board')) return;
     const local = ownId == null ? summary.rows.filter(row => !row.ai) : summary.rows.filter(row => row.id === ownId);
-    const winner = summary.rows[0];
-    const heading = local.length === 1 ? resultLine(local[0],summary.laps) :
-      winner.time === null ? `${winner.name} · 종료 시 선두` : `1위 · ${winner.name}`;
+    const { lead } = resultGroups(summary.rows);
+    const personal = local.length === 1 && (ownId != null || local[0].time === null);
+    const heading = roomHeadline(personal ? local[0] : lead,summary.laps,personal);
     mounted = true;
     root.classList.add('kart-results-ready');
     title.textContent = heading;

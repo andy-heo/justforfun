@@ -24,3 +24,9 @@ The refreshed cover and Mesa lobby preview use actual captures from the game. Th
 `kart-comet.webp`, `kart-dart.webp` and `kart-spool.webp` are cropped WebP renders of the three actual in-game meshes from a lit off-track turntable. Spark Kart models each original chassis in `kart-bodies.js`. The tyre stacks, suspension, magnetic shield and flame sprites are generated in code.
 
 The round-three cover and Mesa still are cropped in-game frames from the hero camera with the replacement chassis and trackside scenery.
+
+## Mesa sand, round 4
+
+`mesa-sand.webp` was generated with the built-in ImageGen tool, reduced to 1024 × 1024, slightly desaturated and encoded as WebP. Ground vertices blend sienna, ochre and pale tan over a mirrored world-space sample. The same paint runs across the shoulder and surrounding ground.
+
+> A seamless square top-down orthographic ground albedo tile for a stylized realistic toy-scale desert kart race, illustrated with restrained hand-painted detail. Entire frame only ground with NO horizon, scenery, stones bigger than a shoe, buildings, cacti, edges, borders, lettering, markings, shadow direction or depth of field. A believable even-scale dusty desert surface mixing broad warm amber ochre and toasted terracotta sand patches with quiet pale gold dust in shallow fans; draw sinuous rain wash traces, irregular parallel wheel tracks worn into the dirt, and irregular clusters of tiny angular pale sandstone pebbles and grit with no baked shadows. Speckled mineral pigment with calm low-contrast surface detail, subtle fine ripples between changing sand tones, no single prominent groove or repeating motif. The physical scale for the square is 20 by 20 metres. Top down PBR texture intent, even ambient flat illumination, ochre leather and burnt sienna predominant, restrained sandy light tan, avoid pink/purple and orange saturation. Opposite edges match closely and no graphic seam. Original terrain art.

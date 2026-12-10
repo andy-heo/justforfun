@@ -1,6 +1,32 @@
 import * as T from 'three';
 import { labelTexture, randomSource, surface } from './materials.js';
-import { instances } from './scenery.js';
+import { courseTexture, instances } from './scenery.js';
+
+export function paintMesaGround(material) {
+  material.map.dispose();
+  material.map = courseTexture('mesa','sand');
+  material.map.wrapS = material.map.wrapT = T.MirroredRepeatWrapping;
+  material.map.anisotropy = 4;
+  material.vertexColors = true;
+}
+
+export function mesaGroundUV(geometry) {
+  const positions = geometry.getAttribute('position');
+  const uv = geometry.getAttribute('uv');
+  const tints = new Float32Array(positions.count*3);
+  const pale = new T.Color(1.25,1.18,1.09);
+  const ochre = new T.Color(1.07,.95,.80);
+  const sienna = new T.Color(.78,.57,.48);
+  const tint = new T.Color();
+  for (let i=0;i<positions.count;i++) {
+    const x = positions.getX(i), z = positions.getZ(i);
+    const field = .5+.27*Math.sin(x*.039+z*.024)+.23*Math.cos(z*.052-x*.013);
+    uv.setXY(i,x/20,z/20);
+    tint.copy(sienna).lerp(ochre,T.MathUtils.smoothstep(field,.07,.52)).lerp(pale,T.MathUtils.smoothstep(field,.48,.92));
+    tint.toArray(tints,i*3);
+  }
+  geometry.setAttribute('color',new T.BufferAttribute(tints,3));
+}
 
 function dustDevils(scene,track) {
   const random = randomSource(90613);

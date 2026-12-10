@@ -4,6 +4,7 @@ import { createEffects } from './effects.js';
 import { createKartModel, createWheelSet, kartMaterials } from './kart.js';
 import { boostPunch, createMotion, stepMotion } from './motion.js';
 import { createPodium } from './podium.js';
+import { podiumRacers } from './standings.js';
 import { viewLayout, viewportRect } from './view-layout.js';
 import { createWorld } from './world.js';
 
@@ -22,7 +23,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
   renderer.shadowMap.autoUpdate = false;
   renderer.info.autoReset = false;
   renderer.autoClear = false;
-  const world = createWorld(renderer,track,key,race.tiles,race.courseHazards);
+  const world = createWorld(renderer,track,key,race.tiles,race.courseHazards,race.pace,race.laps);
   const podium = createPodium(world.scene,track);
   const fx = createEffects(world.scene, world, key === 'frost');
   const mats = kartMaterials();
@@ -45,10 +46,15 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
   function simplifyMaterials() {
     world.scene.traverse(mesh => {
       const original = mesh.material;
-      if (!original?.isMeshStandardMaterial || originalMaterials.has(mesh)) return;
-      const { color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite, side, fog } = original;
-      mesh.material = new MeshLambertMaterial({ color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite, side, fog });
-      originalMaterials.set(mesh,original);
+      if (!original?.isMeshStandardMaterial) return;
+      if (!originalMaterials.has(original)) {
+        const { color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite, side, fog, vertexColors } = original;
+        originalMaterials.set(original,new MeshLambertMaterial({
+          color,map,emissive,emissiveMap,emissiveIntensity,transparent,opacity,depthWrite,side,fog,vertexColors
+        }));
+        originalMaterials.get(original).onBeforeCompile = original.onBeforeCompile;
+      }
+      mesh.material = originalMaterials.get(original);
     });
   }
   const updateTier = () => {
@@ -69,7 +75,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
   resize.observe(stage);
   updateTier();
 
-  function pose(racer, dt, time) {
+  function pose(racer, dt, time, winner) {
     const { car, look, camera } = racer;
     const motion = racer.motion;
     if (!motion.impact && car.hit) racer.hud?.feedback('hit');
@@ -84,7 +90,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
     look.root.visible = true;
     const celebrating = racer.finishedAt !== null;
     const elapsed = celebrating ? race.elapsed - racer.finishedAt : 0;
-    const age = celebrating && race.ordered[0] === racer ? elapsed-Math.min(1,elapsed)*.5 : elapsed;
+    const age = celebrating && winner === racer ? elapsed-Math.min(1,elapsed)*.5 : elapsed;
     look.root.rotation.y = car.heading + spin + (celebrating ? Math.min(age,1.12)*Math.PI*2/1.12 : 0);
     look.root.rotation.x = -Math.atan(slope) * (1 - Math.min(1,car.y));
     const idle = Math.sin(time*5+racer.number)*.02;
@@ -146,7 +152,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
   const samples = [];
   const point = new Vector3(), worldPoint = new Vector3();
   let phase = race.phase, layout = viewLayout(phase,views.length), renderCount = 0, podiumStart = 0;
-  let slowWindows = 0, podiumBurst = 0;
+  let slowWindows = 0, podiumBurst = 0, leaders;
   function markers(racer) {
     const hud = racer.hud;
     if (!hud) return;
@@ -177,25 +183,28 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
       phase = race.phase;
       layout = viewLayout(phase,views.length);
       samples.length = 0;
-      if (phase === 'podium') { podiumStart = time; podiumBurst = 0; }
+      if (phase === 'podium') { podiumStart = time; podiumBurst = 0; leaders = podiumRacers(race.ordered); }
     }
     const { shared, boxes } = layout;
     if (!boxes.length) return;
-    const focused = shared ? race.ordered[0] : views[0];
+    const focused = shared ? (leaders ??= podiumRacers(race.ordered))[0] : views[0];
     podium.stage.visible = shared;
     if (shared) {
       const age = time - podiumStart;
-      podium.pose(race,age);
-      if (age >= podiumBurst * .48 && podiumBurst < 3 && focused.finishedAt !== null) {
+      podium.pose(race.racers,leaders,age);
+      if (age >= podiumBurst * .48 && podiumBurst < 3 && focused.finishedAt !== null && !focused.assisted) {
         const { x,y,z } = focused.look.root.position;
         fx.burst({ car:{ x,z,y:0,ground:y,heading:podium.stage.rotation.y } },34,'confetti');
         podiumBurst++;
       }
     }
-    else for (const racer of race.racers) pose(racer,dt,time);
+    else {
+      const winner = race.ordered.find(racer => !racer.assisted && (presentation || !racer.bot) && racer.finishedAt !== null);
+      for (const racer of race.racers) pose(racer,dt,time,winner);
+    }
     poseWheels(race.racers);
     const setting = tiers[quality];
-    world.animate(time,setting.effects);
+    world.animate(time,setting.effects,race.elapsed);
     fx.draw(race,dt,setting.effects,time);
     if (setting.shadow && renderCount++ % 2 === 0) {
       const center = shared ? podium.stage.position : focused.car;
@@ -216,6 +225,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
       const camera = shared ? podium.camera : racer.camera;
       camera.aspect = w / Math.max(1,h);
       camera.updateProjectionMatrix();
+      world.pickupView(camera,time,setting.effects);
       renderer.render(world.scene,camera);
       if (!shared && !presentation) markers(racer);
     }
@@ -248,7 +258,7 @@ export function createRenderer(stage, canvas, track, key, race, views, presentat
       resources.add(material);
     }
     for (const mat of Object.values(mats)) cleanupMaterial(mat);
-    for (const mat of originalMaterials.values()) cleanupMaterial(mat);
+    for (const mat of originalMaterials.keys()) cleanupMaterial(mat);
     world.scene.traverse(({ geometry, material }) => {
       if (geometry) resources.add(geometry);
       if (material) cleanupMaterial(material);

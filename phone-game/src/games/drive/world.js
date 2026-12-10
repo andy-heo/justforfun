@@ -1,7 +1,10 @@
 import * as T from 'three';
 import { canvasTexture, contactTexture, haloTexture, labelTexture, makeSky, randomSource, surface } from './materials.js';
 import { courseBackdrop, courseTexture, decorateCourse, hazardModels, instances, palettes } from './scenery.js';
-import { mesaTrackside } from './mesa.js';
+import { mesaGroundUV, mesaTrackside, paintMesaGround } from './mesa.js';
+import { createPadDecals } from './pad-decals.js';
+import { createPickups } from './pickups-view.js';
+import { courierProgress } from './courier.js';
 
 function ribbon(track, a, b, height, mat, repeat = 4) {
   const xyz = [], uv = [], faces = [];
@@ -26,7 +29,7 @@ function ribbon(track, a, b, height, mat, repeat = 4) {
   return result;
 }
 
-export function createWorld(renderer, track, key, tiles, hazards) {
+export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
   const cold = key === 'frost';
   const palette = palettes[key];
   const scene = new T.Scene();
@@ -62,6 +65,7 @@ export function createWorld(renderer, track, key, tiles, hazards) {
   const box = new T.BoxGeometry();
   const stone = surface(cold ? '#b5c9d6' : '#bb907c', { type: cold ? 'snow' : 'stone', seed: 32 });
   const terrain = surface(palette?.ground ?? (cold ? '#b8dbed' : '#b88064'),{ type: cold ? 'snow' : 'stone', seed:23 });
+  if (key === 'mesa') paintMesaGround(terrain);
   const asphalt = surface(palette?.road ?? (cold ? '#495c6d' : '#524e50'),{ seed:54, roughness:palette?.roughness });
   const roadMap = courseTexture(key,'surface');
   if (roadMap) {
@@ -74,14 +78,19 @@ export function createWorld(renderer, track, key, tiles, hazards) {
   const paper = surface('#e2d6b7', { type: 'metal', roughness: .69 });
   const foliage = surface(cold ? '#7b9fb0' : '#6a866b', { seed: 235 });
   const stripe = new T.MeshStandardMaterial({ color: '#ddd2ac', roughness: .92 });
-  const base = new T.PlaneGeometry(2000, 2000).rotateX(-Math.PI / 2);
+  const base = (key === 'mesa' ? new T.PlaneGeometry(2000,2000,64,64) : new T.PlaneGeometry(2000,2000)).rotateX(-Math.PI/2);
   const uv = base.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 210, uv.getY(i) * 210);
   const ground = new T.Mesh(base, terrain);
   ground.position.y = -.19;
   ground.receiveShadow = true;
   const edge = side => i => side * (track.wall + .4 + track.shortcutWidth(i,side));
-  scene.add(ground,ribbon(track,edge(-1),edge(1),-.11,stone,7),ribbon(track,-track.width,track.width,0,asphalt,roadMap ? 8 : 4));
+  const shoulder = ribbon(track,edge(-1),edge(1),-.11,key === 'mesa' ? terrain : stone,7);
+  if (key === 'mesa') {
+    mesaGroundUV(base);
+    mesaGroundUV(shoulder.geometry);
+  }
+  scene.add(ground,shoulder,ribbon(track,-track.width,track.width,0,asphalt,roadMap ? 8 : 4));
   if (track.course.shortcut) {
     const { side } = track.course.shortcut;
     const branch = i => side * (track.width + track.shortcutWidth(i,side));
@@ -289,71 +298,48 @@ export function createWorld(renderer, track, key, tiles, hazards) {
 
   const halo = haloTexture();
   const contact = contactTexture();
-  const itemGlass = surface('#9edce1', { type: 'metal', roughness: .28, metalness: .34, clearcoat: 1 });
-  itemGlass.emissive.set('#37dbe6');
-  itemGlass.emissiveIntensity = .89;
-  const itemGold = new T.MeshStandardMaterial({ color: '#ffeca8', metalness: .6, roughness: .36, emissive: '#eb8d26', emissiveIntensity: .65 });
-  const diamond = new T.OctahedronGeometry(1.12);
-  const icon = canvasTexture(64,64, ctx => {
-    ctx.fillStyle = '#283b51';
-    ctx.fillRect(0,0,64,64);
-    ctx.textAlign = 'center';
-    ctx.font = '900 49px system-ui';
-    ctx.fillStyle = '#edffed';
-    ctx.fillText('?',32,49);
-  });
-  const face = new T.MeshBasicMaterial({ map: icon });
-  const pickupEffects = [];
-  const tileMap = canvasTexture(128,128, (ctx) => {
-    ctx.fillStyle = '#0b2336';
-    ctx.fillRect(0,0,128,128);
-    ctx.strokeStyle = '#bceffc';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3,3,122,122);
-    ctx.strokeStyle = '#41dfeb';
-    ctx.lineWidth = 9;
-    for(let i=19;i<113;i+=29) {
-      ctx.beginPath(); ctx.moveTo(19,i-8); ctx.lineTo(64,i+9); ctx.lineTo(109,i-8); ctx.stroke();
-    }
-  });
-  const padMaterial = new T.MeshStandardMaterial({ map: tileMap, emissiveMap: tileMap,
-    emissive: '#5eaaff', emissiveIntensity: .64, roughness: .42, metalness: .3 });
-  for (const tile of tiles) {
-    if (tile.kind !== 'box') {
-      const pad = new T.Mesh(box, padMaterial);
-      pad.position.set(tile.x,track.y[tile.index]+.065,tile.z);
-      pad.rotation.y = track.heading(tile.index);
-      pad.scale.set(4.2,tile.kind === 'jump' ? .21 : .13,4.1);
-      scene.add(pad);
-      continue;
-    }
-    const model = new T.Group();
-    const crystal = new T.Mesh(diamond,itemGlass);
-    const belt = new T.Mesh(new T.TorusGeometry(.82,.075,6,16),itemGold);
-    belt.rotation.x = Math.PI / 2;
-    model.add(crystal,belt);
-    const card = new T.Mesh(new T.PlaneGeometry(.9,.9),face);
-    card.position.z = .68;
-    model.add(card);
-    const glow = new T.Sprite(new T.SpriteMaterial({map:halo,color:'#4beeff',transparent:true,
-      blending:T.AdditiveBlending,opacity:.47,depthWrite:false}));
-    glow.scale.set(4.2,4.2,1);
-    model.add(glow);
-    scene.add(model);
-    pickupEffects.push({model,glow,tile});
+  let courier;
+  if (pace) {
+    const map = canvasTexture(80,144,(ctx,w,h) => {
+      ctx.strokeStyle = '#a9f8ff';
+      ctx.fillStyle = '#326c83a9';
+      ctx.lineWidth = 4;
+      ctx.shadowColor = '#3addff';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(w*.5,13); ctx.lineTo(w*.88,57); ctx.lineTo(w*.80,104);
+      ctx.lineTo(w*.20,104); ctx.lineTo(w*.12,57); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(w*.27,56); ctx.lineTo(w*.73,56); ctx.lineTo(w*.5,74); ctx.closePath();
+      ctx.stroke();
+      ctx.globalAlpha = .4;
+      ctx.fillStyle = '#36d8ff';
+      ctx.fillRect(w*.24,110,4,h-116);
+      ctx.fillRect(w*.71,110,4,h-116);
+    });
+    courier = new T.Mesh(new T.PlaneGeometry(1.8,3.1).rotateX(-Math.PI/2),
+      new T.MeshBasicMaterial({map,transparent:true,opacity:.84,depthWrite:false,toneMapped:false}));
+    scene.add(courier);
   }
+  const animatePads = createPadDecals(scene,track,tiles);
+  const pickupView = createPickups(scene,track,tiles,halo);
 
   const animateHazards = hazardModels(scene,hazards);
-  function animate(time, effects) {
+  function animate(time, effects, elapsed) {
+    animatePads(time);
     animateHazards(time);
     animateMesa?.(time,effects);
-    for (const { model, glow, tile } of pickupEffects) {
-      model.visible = tile.cooldown <= 0;
-      model.position.set(tile.x,track.y[tile.index]+1.27+Math.sin(time*3+tile.x)*.22,tile.z);
-      model.rotation.y = time * 1.35 + tile.x;
-      glow.visible = effects;
+    if (courier) {
+      courier.visible = elapsed < pace;
+      const position = courierProgress(track,laps,pace,elapsed)%track.size;
+      const index = Math.floor(position), next = (index+1)%track.size;
+      const t = position-index;
+      const [x,z] = track.point(index,-.83), [nx,nz] = track.point(next,-.83);
+      courier.position.set(x+(nx-x)*t,track.y[index]+(track.y[next]-track.y[index])*t+.07,z+(nz-z)*t);
+      courier.rotation.y = track.heading(index)+Math.PI;
     }
   }
 
-  return { scene, sun, followSun, animate, halo, contact, sky, environment };
+  return { scene, sun, followSun, animate, pickupView, halo, contact, sky, environment };
 }
