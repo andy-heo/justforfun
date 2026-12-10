@@ -29,8 +29,8 @@ export function makeField(scene, art) {
   const beam = new T.BoxGeometry(11.55, .045, .061);
   const flags = [];
   const boundaries = [];
-  const safetyPaint = new T.MeshBasicMaterial({ color: '#fff5bd', toneMapped: false });
-  const dangerPaint = new T.MeshBasicMaterial({ color: '#e79543', transparent: true, opacity: .29, depthWrite: false });
+  const safetyBacking = new T.MeshBasicMaterial({ color: '#241a19', toneMapped: false });
+  const dangerPaint = new T.MeshBasicMaterial({ color: '#ff9e3d', transparent: true, opacity: .44, depthWrite: false });
   const wavePaint = new T.MeshBasicMaterial({ map: art.ripple, color: '#81faff', blending: T.AdditiveBlending,
     transparent: true, depthWrite: false, toneMapped: false });
   const waves = [];
@@ -42,14 +42,20 @@ export function makeField(scene, art) {
   for (const side of [-1, 1]) {
     const edge = mesh(deck, stripe, tread, side * 5.42, .023, 0);
     edge.rotation.x = -Math.PI / 2;
-    const safety = mesh(deck, new T.PlaneGeometry(.15, 3.76), safetyPaint, 0, .043, 0);
+    const rail = new T.Group();
+    deck.add(rail);
+    const color = side < 0 ? '#ffd34e' : '#61fff1';
+    const safetyPaint = new T.MeshBasicMaterial({ color, toneMapped: false });
+    mesh(rail, new T.BoxGeometry(.32, .025, 3.84), safetyBacking, 0, .045, 0);
+    const safety = mesh(rail, new T.PlaneGeometry(.18, 3.80), safetyPaint, 0, .062, 0);
     safety.rotation.x = -Math.PI / 2;
-    const danger = mesh(deck, new T.PlaneGeometry(1, 3.76), dangerPaint, 0, .035, 0);
+    mesh(rail, new T.BoxGeometry(.31, .115, .055), safetyPaint, 0, -.008, 1.94);
+    const danger = mesh(deck, new T.PlaneGeometry(1, 3.79), dangerPaint, 0, .051, 0);
     danger.rotation.x = -Math.PI / 2;
     const wave = mesh(deck, new T.PlaneGeometry(1.25, 3.7), wavePaint, 0, .051, 0);
     wave.rotation.x = -Math.PI / 2;
     wave.renderOrder = 2;
-    boundaries.push({ side, safety, danger });
+    boundaries.push({ side, rail, danger, safetyPaint, color });
     waves.push({ side, wave });
     mesh(deck, beam, brass, 0, -.17, side * 2.02);
     mesh(deck, new T.CylinderGeometry(.044, .094, 2.16, 10), hull, side * 5.65, 1.07, -1.87);
@@ -70,17 +76,20 @@ export function makeField(scene, art) {
     mesh(deck, new T.CylinderGeometry(.072, .072, .15, 8), glow, side * 5.68, .36, -1.59);
     mesh(deck, new T.ConeGeometry(.105, .09, 8), brass, side * 5.68, .46, -1.59);
   }
-  return { flags, boundaries, safetyPaint, waves, wavePaint, deck };
+  return { flags, boundaries, waves, wavePaint, deck };
 }
 
 export function drawBoundaries(field, round, phase) {
-  const closing = round.current === 1 && round.time % 8 > 6.65;
-  field.safetyPaint.color.set(closing && Math.floor(round.time * 7) % 2 ? '#ff943e' : '#fff5bd');
-  for (const { side, safety, danger } of field.boundaries) {
-    safety.position.x = side * round.edge;
-    const width = Math.max(.05, 5.81 - round.edge);
+  const sinceStep = round.time % 8;
+  const moving = round.current === 1 && round.time >= 8 && sinceStep < .5;
+  const progress = moving ? 1 - (1 - sinceStep / .5) ** 3 : 1;
+  const edge = round.edge + (1 - progress) * .45;
+  for (const { side, rail, danger, safetyPaint, color } of field.boundaries) {
+    safetyPaint.color.set(moving && Math.floor(sinceStep * 12) % 2 === 0 ? '#ffffff' : color);
+    rail.position.x = side * edge;
+    const width = Math.max(.05, 5.81 - edge);
     danger.scale.x = width;
-    danger.position.x = side * (round.edge + width / 2);
+    danger.position.x = side * (edge + width / 2);
   }
   const cycle = (round.time + 1) % 6;
   const showWave = phase === 'fight' && round.current === 2 && cycle < 1.25 && round.time >= 5;

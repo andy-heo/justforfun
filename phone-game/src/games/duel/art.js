@@ -68,7 +68,7 @@ export function flatImage(key) {
   return image;
 }
 
-export function decorateResults(winner, mode, portraitUrl) {
+export function decorateResults(winner, mode, portraitUrl, tiebreak) {
   const screen = document.querySelector('[data-scene="results"]:has(.result-hero)');
   if (!screen) return;
   const decorate = () => {
@@ -76,17 +76,28 @@ export function decorateResults(winner, mode, portraitUrl) {
     const list = screen.querySelector('.podium-list');
     if (!hero || !list || hero.classList.contains('duel-score-art')) return;
     hero.classList.add('duel-score-art');
-    const card = list.querySelector('[data-winner]');
-    if (card) {
+    if (list.querySelector('[data-winner]')) {
       const portrait = document.createElement('img');
       portrait.src = portraitUrl ?? podiumArt[sheetFor(winner?.color ?? '#35c9a5')];
       portrait.alt = '';
-      portrait.className = 'duel-result-portrait';
-      card.append(portrait);
-      const heroPortrait = portrait.cloneNode();
-      heroPortrait.className = 'duel-hero-portrait';
-      hero.append(heroPortrait);
+      portrait.className = 'duel-hero-portrait';
+      hero.append(portrait);
     }
+    if (tiebreak) {
+      const notes = document.createElement('p');
+      notes.className = 'duel-tiebreak';
+      const badge = document.createElement('strong');
+      badge.textContent = `공동 ${tiebreak.points}점`;
+      const labels = { wins: '승수', counters: '반격', hits: '유효타' };
+      const reason = tiebreak.metric === 'seat' ? '모든 기록이 같아 먼저 입장한 선수가 앞서요.' :
+        `${labels[tiebreak.metric]} ${tiebreak.winnerValue} 대 ${tiebreak.runnerValue}로 순위를 정했어요.`;
+      const rule = document.createElement('small');
+      rule.textContent = '승수 → 반격 → 유효타 → 입장 순으로 정해요.';
+      notes.append(badge, document.createTextNode(reason), rule);
+      hero.querySelector('.intro').append(notes);
+    }
+    const actions = screen.querySelector('.result-actions');
+    if (actions) hero.after(actions);
     for (const item of list.children) {
       if (!item.querySelector('.podium-rank')) item.classList.add('duel-unranked');
     }

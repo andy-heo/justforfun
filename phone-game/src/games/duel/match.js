@@ -10,7 +10,14 @@ export function scheduleRounds(players) {
 
 export const leaguePoints = entry => entry.stats.wins * 3 + (entry.predictions ?? 0);
 export const leagueOrder = (a, b) => leaguePoints(b) - leaguePoints(a) ||
-  b.stats.wins - a.stats.wins || b.stats.hits - a.stats.hits;
+  b.stats.wins - a.stats.wins || b.stats.counters - a.stats.counters || b.stats.hits - a.stats.hits;
+
+export function leagueTiebreak([winner, runnerUp]) {
+  if (!runnerUp || leaguePoints(winner) !== leaguePoints(runnerUp)) return null;
+  const metric = ['wins', 'counters', 'hits'].find(key => winner.stats[key] !== runnerUp.stats[key]);
+  return { points: leaguePoints(winner), metric: metric ?? 'seat',
+    winnerValue: winner.stats[metric], runnerValue: runnerUp.stats[metric] };
+}
 export const currents = [
   { name: '잔물결', hint: '가드를 읽고 밀어내요' },
   { name: '좁아지는 갑판', hint: '8초마다 안전선이 안쪽으로 와요' },

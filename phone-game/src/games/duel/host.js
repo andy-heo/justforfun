@@ -1,7 +1,7 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { bladeSample, detectSlash, glyphs, guardAngle, labels, lineAngle, newDetector, quantize, slashThreshold } from './motion.js';
-import { blockedBy, charged, currents, dodge, holdGuard, kits, leagueOrder, leaguePoints, makeRound, modeFor, points, scheduleRounds, stats, stepRound, swing } from './match.js';
+import { blockedBy, charged, currents, dodge, holdGuard, kits, leagueOrder, leaguePoints, leagueTiebreak, makeRound, modeFor, points, scheduleRounds, stats, stepRound, swing } from './match.js';
 import { combat, motion } from './tuning.js';
 import { setAutomaticMode } from './game.js';
 import { arena } from './arena.js';
@@ -12,7 +12,7 @@ import './duel.css';
 
 const modeLabel = { solo: '연승 도전', duel: '선승제 대결', ladder: '라운드 로빈' };
 const botNames = ['솔', '파도', '해무'];
-const events = { hit: '명중', block: '방어', counter: '반격!', power: '강타!', miss: '회피!' };
+const events = { hit: '명중', block: '막았다!', counter: '반격!', power: '강타!', miss: '회피!' };
 const tip = '막는 칼과 나란히 휘둘러요 · 막힌 상대의 빈틈을 노려요';
 const lineOf = fighter => fighter?.guard == null ? null : quantize(fighter.guard);
 const calibration = () => ({ step: 0, peaks: [], noise: 0, touch: false, fallback: false });
@@ -134,7 +134,7 @@ export function createGame(ctx) {
           mode === 'solo' ? `${record.wins}연승 · 반격 ${record.counters}회` : `${record.wins}승 · 반격 ${record.counters}회`
       };
     }));
-    if (!ctx.demo) decorateResults(overall ?? ranked[0], mode, portrait);
+    if (!ctx.demo) decorateResults(overall ?? ranked[0], mode, portrait, mode === 'ladder' ? leagueTiebreak(ranked) : null);
   }
 
   function finale(now) {
@@ -254,7 +254,7 @@ export function createGame(ctx) {
     message.dataset.impact = kind;
     audio.play(kind, attacker.entry.stats.hits + Math.floor(round.time));
     display.impact(kind, defender, attacker.attack?.line);
-    if (kind !== 'miss') holdUntil = performance.now() + combat.hitStopMs;
+    if (kind !== 'miss') holdUntil = performance.now() + (kind === 'block' ? combat.blockStopMs : combat.hitStopMs);
     if (kind === 'power') slowUntil = holdUntil + 250;
     pulse(attacker.entry, kind === 'hit' ? 'landed' : kind);
     if (kind !== 'miss') pulse(defender.entry, kind === 'block' ? 'block' : 'hit');

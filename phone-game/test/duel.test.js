@@ -2,7 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { upVector } from '../src/shared/steering.js';
 import { bladeSample, detectSlash, guardAngle, lineAngle, newDetector, quantize, slashThreshold } from '../src/games/duel/motion.js';
-import { blockedBy, dodge, holdGuard, leagueOrder, leaguePoints, makeRound, modeFor, points, scheduleRounds, stats, stepRound, swing } from '../src/games/duel/match.js';
+import { blockedBy, dodge, holdGuard, leagueOrder, leaguePoints, leagueTiebreak, makeRound, modeFor, points, scheduleRounds, stats, stepRound, swing } from '../src/games/duel/match.js';
+
+test('tied league scores use wins, counters, clean hits and then original room order', () => {
+  const a = { stats: { ...stats(), wins: 2, hits: 3, counters: 1 } };
+  const b = { stats: { ...stats(), wins: 2, hits: 5 } };
+  assert.deepEqual([b, a].sort(leagueOrder), [a, b]);
+  assert.deepEqual(leagueTiebreak([a, b]), { points: 6, metric: 'counters', winnerValue: 1, runnerValue: 0 });
+  b.stats.counters = 1;
+  assert.equal(leagueTiebreak([b, a]).metric, 'hits');
+  b.stats.hits = 3;
+  assert.equal(leagueTiebreak([b, a].sort(leagueOrder)).metric, 'seat');
+  b.stats.wins = 1;
+  assert.equal(leagueTiebreak([a, b]), null);
+  b.predictions = 3;
+  assert.equal(leagueTiebreak([a, b]).metric, 'wins');
+});
 
 function trace(samples) {
   let state = newDetector();

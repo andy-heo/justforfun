@@ -12,6 +12,7 @@ import { combat } from './tuning.js';
 const V = (x, y, z) => new T.Vector3(x, y, z);
 const Y = V(0, 1, 0);
 const silver = new T.Color(0xffffff);
+const blockBlue = new T.Color(.22, 2.3, 4.5);
 const limit = (n, l = 0, h = 1) => Math.max(l, Math.min(h, n));
 
 function part(parent, geometry, material, x = 0, y = 0, z = 0, shadow = true) {
@@ -71,6 +72,7 @@ function robot(scene, art) {
     fin.scale.x = side;
   }
   const shield = part(body, new T.PlaneGeometry(.44, .525), equipment[2]);
+  const shieldPaint = new T.Color();
   const styles = [null, crusher, swift, shield];
   const weapon = new T.Group();
   arms[1].extremity.add(weapon);
@@ -80,6 +82,14 @@ function robot(scene, art) {
   function paint(color) {
     armor.map = art[sheetFor(color)];
     for (const material of equipment) material.color.set(color).lerp(silver, .19);
+    shieldPaint.copy(equipment[2].color);
+  }
+
+  function flashBlock(strength, position) {
+    equipment[2].color.copy(shieldPaint).lerp(blockBlue, strength);
+    if (!strength) return;
+    (shield.visible ? shield : weapon).getWorldPosition(position);
+    position.z += .22;
   }
 
   const jointBasis = new T.Matrix4();
@@ -190,7 +200,7 @@ function robot(scene, art) {
     }
     arms[1].extremity.quaternion.setFromUnitVectors(Y, V(dir * Math.cos(theta), Math.sin(theta), .10).normalize());
   }
-  return { root, paint, pose, armor, id: null };
+  return { root, paint, pose, flashBlock, armor, id: null };
 }
 
 export function arena(canvas, presentation) {
@@ -216,6 +226,14 @@ export function arena(canvas, presentation) {
         const floor = h * .62;
         if (deckEdge.naturalWidth) flat.drawImage(deckEdge, (w - deck) / 2, floor, deck, h * .075);
         if (deckArt.naturalWidth) flat.drawImage(deckArt, (w - deck) / 2, floor - h * .031, deck, h * .045);
+        for (const side of [-1, 1]) {
+          const x = w / 2 + side * deck * ((round?.edge ?? combat.edge) / 11.5);
+          const edge = w / 2 + side * deck / 2;
+          flat.fillStyle = '#ff9e3d70';
+          flat.fillRect(Math.min(x, edge), floor - h * .031, Math.abs(edge - x), h * .045);
+          flat.fillStyle = side < 0 ? '#ffd34e' : '#61fff1';
+          flat.fillRect(x - 5, floor - h * .031, 10, h * .047);
+        }
         for (const fighter of round?.fighters ?? []) {
           const sheet = sheets[sheetFor(fighter.entry.color)];
           if (!sheet.naturalWidth) continue;
@@ -283,6 +301,12 @@ export function arena(canvas, presentation) {
     blot.rotation.x = -Math.PI / 2;
     return blot;
   });
+  const dangerRings = models.map(() => {
+    const ring = part(deck, new T.RingGeometry(.56, .63, 32),
+      new T.MeshBasicMaterial({color: '#ff434f', toneMapped: false}), 0, .073, 0, false);
+    ring.rotation.x = -Math.PI / 2;
+    return ring;
+  });
   const effectMaterial = map => new T.SpriteMaterial({
     map, blending: T.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false
   });
@@ -309,6 +333,7 @@ export function arena(canvas, presentation) {
   let froze = false;
   let previousAnchors;
   const screen = new T.Vector3();
+  const shieldContact = new T.Vector3();
   const foam = part(scene, new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial({
     map: art.ripple, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false
   }), 0, -1.28, 0, false);
@@ -392,7 +417,7 @@ export function arena(canvas, presentation) {
       effectKind = kind;
       impactSide = receiver.side;
       impactAngle = lineAngle(line);
-      holdPoseAt = effectAt + (kind === 'miss' ? 0 : combat.hitStopMs);
+      holdPoseAt = effectAt + (kind === 'miss' ? 0 : kind === 'block' ? combat.blockStopMs : combat.hitStopMs);
       froze = false;
       canvas.dataset.impact = kind;
       spark.material.map = kind === 'block' ? art.block : art.hit;
@@ -456,6 +481,7 @@ export function arena(canvas, presentation) {
         const fighter = round?.fighters[i];
         model.root.visible = Boolean(fighter);
         blots[i].visible = Boolean(fighter);
+        dangerRings[i].visible = Boolean(fighter && fighter.depth >= round.edge - .015 && phase !== 'finale');
         if (!fighter) return;
         const kit = kits[fighter.entry.kit] ?? kits[0];
         model.root.scale.set(1.12 * kit.width, 1.12 * kit.height, 1.12);
@@ -471,7 +497,9 @@ export function arena(canvas, presentation) {
             round.winner === fighter && (phase === 'replay' || phase === 'finale'), entrance, phase === 'finale' && i === 1);
           model.root.position.y += deck.position.y + Math.sin(deck.rotation.z) * model.root.position.x;
         }
-        model.armor.color.setScalar(stop && fighter.side === impactSide ? 4.5 : 1);
+        const blocking = effectKind === 'block' && fighter.side === impactSide && effect < 1;
+        model.flashBlock(blocking ? (1 - effect) ** 2 : 0, shieldContact);
+        model.armor.color.setScalar(stop && fighter.side === impactSide && !blocking ? 4.5 : 1);
         screen.set(model.root.position.x, 2.62 * kit.height + model.root.position.y, model.root.position.z).project(camera);
         anchors.push([(screen.x + 1) * 50, (1 - screen.y) * 50]);
         const trail = trails[i];
@@ -485,11 +513,14 @@ export function arena(canvas, presentation) {
         }
         blots[i].position.x = model.root.position.x;
         blots[i].visible = drop < .33;
+        dangerRings[i].visible &&= drop < .33;
+        dangerRings[i].position.x = model.root.position.x;
       });
       shownRound = round;
       spark.visible = effect < 1 && effectKind !== 'miss';
       if (spark.visible) {
-        spark.position.set(effectX, 1.56, .35);
+        if (effectKind === 'block') spark.position.copy(shieldContact);
+        else spark.position.set(effectX, 1.56, .35);
         spark.scale.setScalar((effectKind === 'power' ? 3.75 : effectKind === 'counter' ? 2.9 : 1.44) + effect * 1.8);
         spark.material.opacity = .95 * (1 - effect ** 2);
         spark.material.rotation = .18 + effect * .47;
