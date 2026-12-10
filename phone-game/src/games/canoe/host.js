@@ -1,7 +1,8 @@
+import './style.css';
 import * as T from 'three';
 import { round } from '../logroll/round.js';
 import { Impulse } from '../logroll/impulse.js';
-import { rules, boatState, center, halfWidth, crews, drift, paddleSide, courses, hazardsFor, raceScore, stroke } from './logic.js';
+import { rules, boatState, center, halfWidth, crews, drift, paddleSide, courses, hazardsFor, raceScore, stroke, compareBoats, boostGates } from './logic.js';
 import game from './game.js';
 import { dressBanks } from './banks.js';
 import { makeHull } from './hull.js';
@@ -17,6 +18,13 @@ export function createGame(ctx) {
     let ghost, record;
     try { if (!ctx.demo) record = JSON.parse(localStorage.getItem(ghostKey)); } catch {}
     let trailAt = 0;
+    let impactAt = -100;
+    let drawImpact = false;
+    const screen = document.createElement('div');
+    screen.className = 'canoe-speed-lines';
+    screen.hidden = true;
+    hud.append(screen);
+    const cameraAim = new T.Vector3(), fitPoint = new T.Vector3();
     const selected = entries.every(e => e.p.role === 'teal' || e.p.role === 'gold')
       ? ['teal', 'gold'].map(role => entries.filter(e => e.p.role === role)).filter(team => team.length)
       : crews(entries);
@@ -72,6 +80,11 @@ export function createGame(ctx) {
     if (world) {
       const { scene, box, mesh, cylinder } = world;
       dressBanks(world, course);
+      if (course === courses.canyon) for (const [s, x] of boostGates) {
+        const gate = world.mesh(new T.TorusGeometry(1.48, .085, 8, 32, Math.PI), '#79ffd6', scene,
+          riverX(s) + x, -.36, 54-s, { emissive: '#2d9676' });
+        gate.castShadow = false;
+      }
       if (record?.points?.length) {
         ghost = mesh(new T.RingGeometry(.48, .61, 24), '#d9ffe2', scene, 0, -.43, 0,
           { side: T.DoubleSide, transparent: true, opacity: .7, depthWrite: false });
@@ -137,6 +150,7 @@ export function createGame(ctx) {
       } else { tone(245 + side * 42, .08); signal(e.p, 'input'); }
     }
 
+    const placeOf = boat => 1 + boats.filter(other => compareBoats(other.state, boat.state) < 0).length;
     return {
       reset() {
         for (const b of boats) b.state = boatState(b.x);
@@ -197,12 +211,18 @@ export function createGame(ctx) {
             if (boat.finishRibbon) boat.finishRibbon.visible = false;
           }
           if (impact) {
+            impactAt = t;
+            drawImpact = true;
             for (const e of boat.crew) signal(e.p, 'hit');
             cue('hit');
             const b = boat.state;
             world?.effects.burst(riverX(b.s) + b.x, -.42, 54 - b.s, 'water', 43);
           }
           boat.progress.textContent = b.score === null ? Math.ceil(rules.length-b.s) + ' m 남음' : b.score.toFixed(1) + '초';
+          if (b.boostAt === t) {
+            cue('sync');
+            for (const e of boat.crew) signal(e.p, 'sync');
+          }
           if (boat.hull) {
             const b = boat.state;
             if (b.score !== null) b.x += (boat.finishLane - b.x) * Math.min(1, dt * 7);
@@ -248,22 +268,41 @@ export function createGame(ctx) {
           world.camera.position.set(x + Math.sin(t * 36)*shake, 4.1 + lift, 54 - s + 10.6 + spread*.38);
           world.camera.fov = 43 + Math.min(8, lead.state.velocity * 2.2);
           world.camera.updateProjectionMatrix();
-          world.camera.lookAt(x, .25, 54 - s - 1.6);
+          for (const boat of boats) boat.hull.updateWorldMatrix(true, false);
+          cameraAim.set(x, .25, 54 - s);
+          world.camera.lookAt(cameraAim);
+          // Fit the visible hull footprint, including a trailing boat close to the camera.
+          for (let pass = 0; pass < 5; pass++) {
+            world.camera.updateMatrixWorld();
+            let frame = 0;
+            for (const boat of boats) for (const side of [-1, 1]) for (const end of [-1, 1]) {
+              fitPoint.set(side * 1.13, -.24, end * 2.5).applyMatrix4(boat.hull.matrixWorld).project(world.camera);
+              frame = Math.max(frame, Math.abs(fitPoint.x) / .78, Math.abs(fitPoint.y) / .77);
+            }
+            if (frame <= 1) break;
+            world.camera.position.lerp(cameraAim, -Math.min(.5, (frame - .97) * .65));
+          }
           plaques.forEach((plate, i) => plate.value.textContent = boats[i] === lead ? '▲' : '');
           projectChips(plaques, world.camera, spread < 24);
         }
-        const combo = boats.find(b => t - b.state.comboAt < 1.25);
+        const combo = boats.find(b => t - Math.max(b.state.comboAt, b.state.boostAt) < 1.25);
+        screen.hidden = !combo || ctx.presentation === 'hero' || ctx.presentation === 'clean';
         view(lead.state.score !== null ? '도착!' : combo ? '박자가 맞아요!' : '카누를 저어요', '반대쪽으로 번갈아 저어요');
         return boats.every(b => b.state.score !== null);
+      },
+      holdFrame(t) {
+        if (drawImpact) { drawImpact = false; return false; }
+        return !ctx.presentation && t - impactAt < .07;
       },
       podiumDuration: () => playback.length > 10 && boats.every(b => b.state.score !== null) ? 5.4 : 2.45,
       podiumHint: (stars, age) => playback.length > 10 && boats.every(b => b.state.score !== null) && age < 2.85 ?
         '마지막 3초를 다시 봐요' : '카누 순위를 확인해요',
       podium(stars, age, dt) {
         if (!world) return;
-        const first = stars[0]?.boat ?? boats.reduce((a, b) => a.state.s >= b.state.s ? a : b);
+        screen.hidden = true;
+        const ranks = [...boats].sort((a,b) => compareBoats(a.state,b.state));
+        const first = ranks[0];
         const focus = first.hull.position.clone();
-        const ranks = [...boats].sort((a,b) => raceScore(b.state) - raceScore(a.state));
         const finish = ranks.every(boat => boat.state.score !== null);
         if (finish && playback.length > 10 && age < 2.85) {
           if (boats[0].finishRibbon) boats[0].finishRibbon.visible = age < 2.63;
@@ -288,7 +327,7 @@ export function createGame(ctx) {
             boat.hull.rotation.y *= Math.exp(-dt * 5);
           });
         }
-        ranks.forEach((boat,i) => { plaques[boats.indexOf(boat)].value.textContent = (i+1) + '위'; });
+        ranks.forEach(boat => { plaques[boats.indexOf(boat)].value.textContent = placeOf(boat) + '위'; });
         const target = new T.Vector3(focus.x + 1.25, 4.5, focus.z - 8.6);
         world.camera.position.lerp(target, 1 - Math.exp(-dt * 3));
         world.camera.lookAt(focus.x, .68, focus.z);
@@ -302,8 +341,8 @@ export function createGame(ctx) {
       },
       result(e) {
         const b = e.boat.state;
-        const detail = e.boat.crew.map(m => nameOf(m.p)).join(' + ') + ' · ' + (b.score === null ? b.s.toFixed(1) + ' m' : b.score.toFixed(2) + '초') + ' · 박자 ' + Math.round(200*b.combos/Math.max(1,b.strokes)) + '%';
-        const place = 1 + boats.filter(boat => raceScore(boat.state) > raceScore(b)).length;
+        const detail = e.boat.crew.map(m => nameOf(m.p)).join(' + ') + ' · ' + (b.score === null ? b.s.toFixed(1) + ' m' : b.score.toFixed(2) + '초') + ' · 맞춰 젓기 ' + b.combos + '회';
+        const place = placeOf(e.boat);
         return { score: raceScore(b), detail, place, recap: detail };
       },
       status(e, t) { return { remaining: Math.ceil(rules.length - e.boat.state.s), next: e.lastStroke < 0 ? (e.seat ? 1 : -1) : -e.side, sync: Math.min(1, 2*e.boat.state.combos / Math.max(1,e.boat.state.strokes)), teammate: e.boat.crew.find(m => m !== e)?.p && nameOf(e.boat.crew.find(m => m !== e).p), progress: e.boat.state.s / rules.length, pair: e.boat.crew.length === 2, arrived: e.boat.state.score !== null, combo: t - e.boat.state.comboAt < .75, side: paddleSide(e.p.input?.state?.o, e.zero) }; }

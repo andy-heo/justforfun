@@ -13,13 +13,20 @@ export const hazardsFor = (course, seed = 0) => rocks.map(([s, x], i) => [
   x + (i % 2 ? 1 : -1) * course.offset + (seed ? Math.sin(seed * 2 + i * 5.14) * .48 : 0)
 ]);
 export const raceScore = boat => Math.round(boat.s * 10) + (boat.score === null ? 0 : 1000 + Math.max(0, Math.round((rules.duration - boat.score) * 10)));
+export function compareBoats(a, b) {
+  if (a.score !== null && b.score !== null) return a.score - b.score;
+  if (a.score !== null || b.score !== null) return a.score !== null ? -1 : 1;
+  return b.s - a.s;
+}
+
+export const boostGates = [[22, 0], [43, -1.05], [56, 1.05]];
 export const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
 export const center = (s, course = courses.river) => {
   const bend = 5.4 * Math.sin(s * .074) + 1.8 * Math.sin(s * .14);
-  return bend + course.offset * 2.6 * Math.sin(s * .103);
+  return bend + course.offset * 2.6 * Math.sin(s * .103) + (course === courses.canyon ? 2.5 * Math.sin(s * .18) : 0);
 };
 export const halfWidth = (s, course = courses.river) =>
-  7.1 - (course === courses.canyon ? 1.55 * Math.sin(Math.PI * s / rules.length) ** 2 : 0);
+  7.1 - (course === courses.canyon ? 1.15 + .95 * Math.sin(s * .19) ** 2 : 0);
 
 export function paddleSide(o, zero) {
   if (!o) return 0;
@@ -33,7 +40,7 @@ export function crews(players) {
   return Array.from({ length: Math.ceil(players.length / 2) }, (_, i) => players.slice(i * 2, i * 2 + 2));
 }
 
-export const boatState = x => ({ x, s: 0, velocity: 0, yaw: 0, spin: 0, score: null, recent: null, strokes: 0, combos: 0, comboAt: -100, hitAt: -100 });
+export const boatState = x => ({ x, s: 0, velocity: 0, yaw: 0, spin: 0, score: null, recent: null, strokes: 0, combos: 0, comboAt: -100, hitAt: -100, boostAt: -100, gates: 0 });
 
 export function stroke(boat, side, player, t, pair) {
   if (boat.score !== null || Math.abs(side) !== 1) return false;
@@ -84,6 +91,13 @@ export function drift(boat, t, dt, course = courses.river, obstacles = rocks) {
     boat.spin -= away * .48;
     boat.velocity *= .48;
     collision = true;
+  }
+  if (course === courses.canyon) for (const [s, x] of boostGates) {
+    if (old < s && boat.s >= s && Math.abs(boat.x - x) < 1.45) {
+      boat.velocity = Math.min(5, boat.velocity + 1.8);
+      boat.boostAt = t;
+      boat.gates++;
+    }
   }
   if (boat.s >= rules.length) boat.score = t;
   return collision;

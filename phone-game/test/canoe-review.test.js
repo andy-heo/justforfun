@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boatState,courses,drift,hazardsFor,raceScore,rules,stroke} from '../src/games/canoe/logic.js';
+import {boatState,compareBoats,courses,drift,hazardsFor,raceScore,rules,stroke} from '../src/games/canoe/logic.js';
 
 test('a crew keeping a moderate alternating rhythm can finish before time', () => {
   for (const course of Object.values(courses)) {
@@ -26,4 +26,12 @@ test('rock contact separates the occupied hull even during impact cooldown', () 
   boat.hitAt = 1;
   assert.equal(drift(boat, 1.05, 1 / 60, courses.river, [[16, 0]]), false);
   assert.ok(Math.abs(boat.x) >= 1.66);
+});
+
+test('crew place uses finish order even when two leaderboard scores round to the same number', () => {
+  const first = { s: rules.length, score: 40.123 };
+  const second = { s: rules.length, score: 40.139 };
+  assert.equal(raceScore(first), raceScore(second));
+  assert.ok(compareBoats(first, second) < 0);
+  assert.ok(compareBoats(second, {s: rules.length, score: null}) < 0);
 });

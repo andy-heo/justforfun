@@ -1,0 +1,2 @@
+.canoe-speed-lines{position:absolute;inset:0;pointer-events:none;background:repeating-conic-gradient(from 1deg at 50% 51%,transparent 0 8deg,#eefff57d 8.2deg 8.4deg,transparent 8.6deg 14deg);mask-image:radial-gradient(ellipse at center,transparent 0 58%,#0009 83%,#000 100%)}
+.canoe-speed-lines[hidden]{display:none}
