@@ -6,9 +6,9 @@ export default {
   pose: 'upright',
   roles: [{ id: 'runner', name: '달려요' }, { id: 'tagger', name: '술래', limit: 1 }],
   options: [{ id: 'caught', name: '움직이면', default: 'reset', choices: [
-    { id: 'reset', name: '출발선으로 돌아가요' }, { id: 'out', name: '탈락해요' }
+    { id: 'reset', name: '지난 표지로 돌아가요' }, { id: 'out', name: '탈락해요' }
   ] }],
   calibration: [{ kind: 'hold', seconds: 1 }, { kind: 'shake', count: 3 }],
-  score: { label: '도착 시간', unit: 's', better: 'lower' },
-  variant: options => options.caught === 'out' ? 'out' : 'reset'
+  score: { label: '달리기 점수', unit: 'pts', better: 'higher' },
+  variant: options => options.caught === 'out' ? 'yard-out' : 'yard-reset'
 };

@@ -68,7 +68,7 @@ export function createWorld(canvas, water, game) {
     const actor = illustratedActor(scene, camera, art, { root, hips, chest, head, arms, legs }, color, style);
     figures.push(actor);
     function pose(mode, t, power = 1) {
-      const stride = Math.sin(t * 12);
+      const stride = Math.sin(t * (mode === 'run' ? 9 + 8 * power : 12));
       const run = mode === 'run' ? power : 0;
       const balance = mode === 'balance' ? power : 0;
       const paddle = mode === 'paddle' ? power : 0;
@@ -79,6 +79,7 @@ export function createWorld(canvas, water, game) {
       const sad = mode === 'sad' ? 1 : 0;
       hips.position.y = paddle ? .61 : .81 + .07 * (run + cheer) * Math.abs(stride) - .17 * landing;
       head.rotation.x = .32 * sad - .12 * cheer;
+      hips.scale.set(1 + .075 * landing - .025 * run, 1 - .12 * landing + .05 * run * Math.abs(stride), 1);
       actor.mood(mode);
       chest.rotation.x = .23 * run + .18 * paddle + .35 * landing + .2 * sad;
       chest.rotation.z = balance * .29 + .26 * panic * stride;

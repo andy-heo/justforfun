@@ -45,7 +45,7 @@ export function illustratedActor(scene, camera, art, rig, color, style) {
   }
 
   const headArt = piece(head, style % 4, .58, .61, [0, .025, .028], '#ffffff', .05);
-  const jacket = piece(chest, 8, .64, .62, [0, .27, .023], jersey, .025);
+  const jacket = piece(chest, 8, .66, .62, [0, .27, .023], jersey, .025);
   piece(hips, 12, .57, .31, [0, -.013, .01], '#ffffff', .02);
   for (const [shoulder, elbow] of arms) {
     piece(shoulder, 10, .245, .3, [0, -.119, .014], jersey, .003);
@@ -80,10 +80,17 @@ export function illustratedActor(scene, camera, art, rig, color, style) {
 
     const expression = !back && !!art.expressions?.image && emotion !== 0;
     tile(headArt, style % 4 + (back || expression && emotion === 2 ? 4 : 0), expression);
-    tile(jacket, back ? 9 : 8);
+    if (art.vest?.image) {
+      const key = back ? 1 : 0;
+      if (jacket.tile !== key) {
+        jacket.tile = key;
+        jacket.mesh.material.map = art.vest;
+        panelUV(jacket.mesh.geometry, key, 2, 1);
+      }
+    } else tile(jacket, back ? 9 : 8);
     right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    root.getWorldScale(neutral);
+    hips.getWorldScale(neutral);
     for (const { bone, mesh, center, layer } of parts) {
       const basis = bone.matrixWorld.elements;
       mesh.position.copy(center).applyMatrix4(bone.matrixWorld);
@@ -92,7 +99,7 @@ export function illustratedActor(scene, camera, art, rig, color, style) {
       const angle = Math.atan2(direction.dot(right), -direction.dot(up));
       mesh.quaternion.copy(camera.quaternion).multiply(turn.setFromAxisAngle(spinAxis, angle));
       mesh.position.addScaledVector(view, layer);
-      mesh.scale.setScalar(Math.max(neutral.x, .01));
+      mesh.scale.set(Math.max(neutral.x,.01), Math.max(neutral.y,.01), Math.max(neutral.z,.01));
     }
   }
   return {

@@ -103,6 +103,7 @@ export function sceneArt(game, scene) {
   const expressions = texture('expressions', 1, false, 'redlight');
   const vegetation = texture('trees', 1, false, 'redlight');
   const particles = texture('particles');
+  const vest = game === 'canoe' ? texture('vest') : null;
 
   function tree(x, y, z, width, height, cell) {
     if (!vegetation) return;
@@ -133,7 +134,7 @@ export function sceneArt(game, scene) {
   }
 
   return {
-    texture, surface, dress, sign, characters, expressions, particles, tree, frame,
+    texture, surface, dress, sign, characters, expressions, particles, vest, tree, frame,
     dispose() {
       disposed = true;
       for (const map of textures.values()) map.dispose();
