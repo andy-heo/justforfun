@@ -22,6 +22,29 @@ const SNOW_PALETTE = [
   ['#5392ac', '#5fb5cc', '#4a8ead', '#214866'],
   ['#b899b0', '#be9baa', '#8a8fb3', '#514e80']
 ];
+const DEER_LIGHT = [
+  { rim: '#c3f3ff', bounce: '#729bc5' },
+  { rim: '#ffddaa', bounce: '#af83bd' },
+  { rim: '#c0fcff', bounce: '#67bdca' },
+  { rim: '#ffe0aa', bounce: '#c098ba' }
+];
+
+function mixTint(a, b, amount) {
+  return '#' + [1, 3, 5].map((i) => {
+    const from = parseInt(a.slice(i,i+2),16);
+    const to = parseInt(b.slice(i,i+2),16);
+    return Math.round(from + (to-from)*amount).toString(16).padStart(2,'0');
+  }).join('');
+}
+
+function deerLightAt(clock) {
+  const phase = regionIndex(clock);
+  const next = DEER_LIGHT[phase];
+  const mix = clamp((clock-regions[phase].start)/3.5);
+  if (!phase || mix === 1) return next;
+  const prev = DEER_LIGHT[phase-1];
+  return { rim:mixTint(prev.rim,next.rim,mix), bounce:mixTint(prev.bounce,next.bounce,mix) };
+}
 
 function trace(g, points) {
   g.beginPath();
@@ -588,17 +611,20 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
     }
   }
 
-  function flag(text, x, y, color, { size = 15, width = 125, anchored = false } = {}) {
+  function flag(text, x, y, color, { size = 15, width = 125, anchored = false, avatar } = {}) {
     g.font = '700 '+size+'px "Galmuri 11", sans-serif';
-    g.textAlign = anchored ? 'left' : 'center';
-    const w = Math.min(width-12,g.measureText(text).width)+12;
+    g.textAlign = 'left';
+    const iconWidth = avatar ? 20 : 0;
+    const textWidth = Math.min(width-12-iconWidth,g.measureText(text).width);
+    const w = textWidth+12+iconWidth;
     const left = anchored ? x : x-w/2;
     g.fillStyle = '#17142ee9';
     g.fillRect(left,y-15,w,22);
     g.fillStyle = color;
     g.fillRect(left,y+5,w,2);
+    if (avatar?.complete && avatar.naturalWidth) g.drawImage(avatar,left+4,y-13,16,16);
     g.fillStyle = '#fff9ec';
-    g.fillText(text,anchored ? x+6 : x,y,width-12);
+    g.fillText(text,left+6+iconWidth,y,textWidth);
   }
 
   function snowfall(now, distance, speed) {
@@ -629,6 +655,7 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
       g.translate(-WIDTH/2,-HEIGHT/2);
     }
     const distance = distanceAt(clock);
+    const lighting = deerLightAt(clock);
     drawBackdrop(now,clock,distance);
     if (clock < previous) for (const track of prints) track.items.length = 0;
     previous = clock;
@@ -676,13 +703,15 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
       }
       if (!out || sinceOut < .98) {
         const localTime = now < 0 ? now : sinceHit < .085 ? runner.hitAt : clock - Math.max(0, .085*(1-(sinceHit-.085)/.21));
-        const joints = drawDeer(g,x,y,size,runner,localTime,color,now<0,player.slot);
+        const joints = drawDeer(g,x,y,size,runner,localTime,color,{ slot:player.slot, lighting, idle:now<0 });
         if (now >= 0 && !out) hooves(lane,joints,clock,distance);
-        if (!clean && !out) flag(avatar+' '+player.name,x-89*size,y-81*size,color);
+        if (!clean && !out) flag(player.name,x-89*size,y-81*size,color,{ avatar });
       } else {
         const sinceCheer = clock-cheerAt;
         const sideline = x-58;
-        drawDeer(g,sideline,y,.77*size,spectator,sinceOut,color,true,player.slot,spectatorValues(sinceOut,sinceCheer));
+        drawDeer(g,sideline,y,.77*size,spectator,sinceOut,color,{
+          slot:player.slot, lighting, values:spectatorValues(sinceOut,sinceCheer)
+        });
         const pole = sideline-73*size;
         line(g,'#282843',5,[pole,y+3],[pole,y-70*size]);
         line(g,'#d4e5ed',1.5,[pole,y+3],[pole,y-69*size]);
@@ -690,7 +719,7 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
         if (!clean && sinceOut < 3) {
           g.save();
           g.globalAlpha = clamp((3-sinceOut)/.5);
-          flag(avatar+' '+player.name+' '+runner.ended.toFixed(1)+'초',pole+1,y-83*size,color,{width:113,size:13,anchored:true});
+          flag(player.name+' '+runner.ended.toFixed(1)+'초',pole+1,y-83*size,color,{width:113,size:13,anchored:true,avatar});
           g.restore();
         }
       }

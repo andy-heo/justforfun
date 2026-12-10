@@ -2,13 +2,13 @@ import { playerColors } from '../../platform/catalog.js';
 import { avatarForSlot, avatarIcon } from '../../platform/player-avatar.js';
 import { RUN_LIMIT, dailySeed, regionIndex, regions, utcDay } from './course.js';
 import {
-  EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, newRunner, raceOrder,
+  EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, landingInputTime, newRunner, raceOrder,
   resolveObstacle, roundOutcome, runnerAction, runnerPose, scoreRank, scoreTime, setRunnerHold, speedText, villageChain
 } from './run.js';
 import { makeWinterTrack } from './winter.js';
 import { winterBeat } from './beat.js';
-import { healthMeter, paintHearts } from './ui.js';
 import { rememberRun } from './room-records.js';
+import { makeRankStrip } from './rank-strip.js';
 import '../../platform/pixel.css';
 import './rudolph.css';
 
@@ -50,26 +50,19 @@ export function createGame(ctx) {
     }
   }
   const daily = !ctx.demo && ctx.options?.route === 'daily';
-  const soloChain = daily || entries.length === 1;
+  const solo = entries.length === 1;
+  if (solo) board.setAttribute('aria-label', '주자 상태');
+  const soloChain = daily || solo;
   const day = utcDay();
   const variant = daily ? `daily-${day}` : 'default';
   const seed = daily ? dailySeed(day) : ctx.demo ? (hero ? 2 : DEMO_SEED) : crypto.getRandomValues(new Uint32Array(1))[0];
   const courseFor = (lane) => courseFromSeed(seed, daily ? 0 : lane);
-  const racers = entries.map((player, lane) => {
-    const card = document.createElement('section');
-    const avatar = avatarIcon(player.avatar);
-    card.className = 'rd-lane pixel-panel';
-    card.style.setProperty('--player-color', player.color);
-    card.innerHTML = `<span class="rd-place"></span><div class="rd-lane-main"><div class="rd-identity"><strong></strong></div>${healthMeter}</div><small></small>`;
-    card.querySelector('strong').textContent = player.name;
-    card.querySelector('.rd-identity').prepend(avatar);
-    board.append(card);
-    return {
-      player, lane, card, avatar: avatar.textContent, meter: card.querySelector('progress'),
-      runner: newRunner(), course: courseFor(lane), next: 0, bot: 0, cheerAt: -Infinity,
-      rank: lane + 1, effects: [], landAt: Infinity
-    };
-  });
+  const racers = entries.map((player, lane) => ({
+    player, lane, avatar: avatarIcon(player.avatar).querySelector('img'),
+    runner: newRunner(), course: courseFor(lane), next: 0, bot: 0, cheerAt: -Infinity,
+    rank: lane + 1, effects: [], landAt: Infinity, buffered: null
+  }));
+  const strip = makeRankStrip(board, racers);
   const track = makeWinterTrack(canvas, racers.length, { hero });
   const beat = winterBeat(ctx.audio);
   const chain = { at: -Infinity, playerId: null, awardedAt: -Infinity };
@@ -83,6 +76,7 @@ export function createGame(ctx) {
   let result = null;
   let done = false;
   let frame;
+  let ranking = racers;
   let order = [...racers];
   const summaries = new Map();
 
@@ -96,7 +90,7 @@ export function createGame(ctx) {
       cue: target && eta <= .67 && eta >= 0 ? {
         direction: target.kind, gift: target.type === 'gift', pressure: Boolean(target.pressure), eta
       } : null,
-      rank: racer.rank, solo: racers.length === 1, count: Math.max(0, Math.ceil((began - sample) / 1000))
+      rank: solo ? null : racer.rank, solo, count: Math.max(0, Math.ceil((began - sample) / 1000))
     };
   }
 
@@ -117,6 +111,22 @@ export function createGame(ctx) {
     } else effect(racer, type, at);
   }
 
+  function land(racer, until) {
+    if (racer.landAt > until) return;
+    effect(racer, 'land', racer.landAt);
+    notify(racer, 'land');
+    racer.landAt = Infinity;
+  }
+
+  function playBuffered(racer, until) {
+    const queued = racer.buffered;
+    if (queued && queued.at <= until) {
+      racer.buffered = null;
+      land(racer, queued.at);
+      action(racer, queued.type, queued.at);
+    }
+  }
+
   const offEvent = ctx.onPadEvent((player, event) => {
     const racer = racers.find((entry) => entry.player === player);
     if (!racer || !event || done) return;
@@ -135,7 +145,9 @@ export function createGame(ctx) {
       }
       return;
     }
-    action(racer, event.type, clock);
+    const landing = landingInputTime(racer.runner, event.type, clock);
+    if (landing !== null) racer.buffered = { type: event.type, at: landing };
+    else action(racer, event.type, clock);
   });
 
   function stepBots(racer, until) {
@@ -167,12 +179,16 @@ export function createGame(ctx) {
     for (const racer of racers) {
       while (racer.next < racer.course.length && racer.course[racer.next].at <= until) {
         const item = racer.course[racer.next++];
+        playBuffered(racer, item.at);
         if (ctx.demo) stepBots(racer, item.at);
         clock = item.at;
         const outcome = resolveObstacle(racer.runner, item);
         item.resolved = outcome;
         if (outcome === 'ignored') continue;
-        if (outcome === 'hit' || outcome === 'out') racer.landAt = Infinity;
+        if (outcome === 'hit' || outcome === 'out') {
+          racer.landAt = Infinity;
+          racer.buffered = null;
+        }
         effect(racer, outcome, item.at, item);
         notify(racer, outcome);
         if (outcome === 'pass' || outcome === 'near') {
@@ -186,11 +202,8 @@ export function createGame(ctx) {
         if (outcome === 'out') dropped.push(item.at);
       }
       if (ctx.demo) stepBots(racer, until);
-      if (racer.landAt <= until) {
-        effect(racer, 'land', racer.landAt);
-        notify(racer, 'land');
-        racer.landAt = Infinity;
-      }
+      playBuffered(racer, until);
+      land(racer, until);
       setRunnerHold(racer.runner, !ctx.demo && racer.player.input.alive && racer.player.input.values[0] === 1, until);
     }
     clock = until;
@@ -226,18 +239,26 @@ export function createGame(ctx) {
     const first = scoreRank(order[0].runner, clock);
     let place = 0;
     let previous;
-    result = order.map(({ player, runner }, index) => {
+    result = order.map(({ player, runner, course }, index) => {
       const score = scoreRank(runner, clock);
       if (score !== previous) place = index + 1;
       previous = score;
       const seconds = scoreTime(runner, clock);
       const record = rememberRun(player, variant, seconds);
       const prior = priorRanks.get(player);
-      const delta = prior === undefined ? 0 : prior - place;
-      priorRanks.set(player, place);
+      const delta = solo || prior === undefined ? 0 : prior - place;
+      if (!solo) priorRanks.set(player, place);
       const outcome = roundOutcome(racers.length, runner.clears, score, first);
       const detail = `통과 ${runner.clears}개 · 아슬아슬 ${runner.near}번 · 선물 ${runner.gifts}개${delta ? ` · 순위 ${delta > 0 ? '↑' : '↓'}${Math.abs(delta)}` : ''}`;
-      summaries.set(player.id, { rank: place, best: record.improved, personalBest: record.best, outcome, detail });
+      const coach = outcome === 'practice'
+        ? course[0].kind === 'jump' ? '첫 바위에서 ↑ 뛰어 봐요' : '첫 가지에서 ↓ 숙여 봐요'
+        : '';
+      const comparison = record.previous === null
+        ? '첫 기록을 세웠어요' : `이전 최고 ${record.previous.toFixed(2)}초${record.improved ? ' · 새 기록!' : ''}`;
+      summaries.set(player.id, {
+        rank: solo ? null : place, best: record.improved, personalBest: record.best, outcome, detail, coach, comparison, seconds
+      });
+      if (solo) return { playerId: player.id, score: seconds, detail, recap: [`통과 ${runner.clears}개`, coach, comparison].filter(Boolean).join(' · ') };
       return { playerId: player.id, score, detail, recap: detail, place };
     });
     const lead = order[0];
@@ -249,12 +270,13 @@ export function createGame(ctx) {
 
     const tied = result.filter((row) => row.place === 1).length > 1;
     recap.innerHTML = '<h2></h2><p></p><div class="rd-recap-rows"></div>';
-    recap.querySelector('h2').textContent = racers.length === 1
+    recap.querySelector('h2').textContent = solo
       ? `${lead.player.name} 님이 ${scoreTime(lead.runner, clock).toFixed(2)}초 달렸어요`
       : leader.outcome === 'win' ? (tied ? '공동 우승이에요!' : `${lead.player.name} 님이 이겼어요!`) : '첫 눈길을 달렸어요';
     const roomBest = Math.max(...Array.from(summaries.values(), ({ personalBest }) => personalBest));
-    recap.querySelector('p').textContent = leader.outcome === 'practice'
-      ? '다음 판엔 첫 장애물을 넘어 봐요'
+    recap.querySelector('p').textContent = solo
+      ? [leader.coach, leader.comparison].filter(Boolean).join(' · ')
+      : leader.outcome === 'practice' ? '다음 판엔 첫 장애물을 넘어 봐요'
       : `이 방 최고 ${roomBest.toFixed(2)}초 · 시간이 같으면 통과 수와 아슬아슬 횟수로 순위를 정해요`;
     for (const [index, row] of result.entries()) {
       const { player, runner } = order[index];
@@ -263,14 +285,14 @@ export function createGame(ctx) {
       card.className = 'rd-recap-row pixel-panel';
       card.style.setProperty('--player-color', player.color);
       card.innerHTML = '<strong class="rd-recap-rank"></strong><div class="rd-identity"><span class="rd-recap-name"></span></div><time></time><small></small>';
-      card.querySelector('strong').textContent = racers.length === 1 ? '기록' : `${row.place}위`;
+      card.querySelector('strong').textContent = solo ? '기록' : `${row.place}위`;
       card.querySelector('.rd-recap-name').textContent = player.name;
       card.querySelector('.rd-identity').prepend(avatarIcon(player.avatar));
-      card.querySelector('time').textContent = clockText(scoreTime(runner, clock));
-      card.querySelector('small').textContent = row.detail + (summary.best ? ' · 새 기록!' : '');
+      card.querySelector('time').textContent = solo ? `${summary.seconds.toFixed(2)}초` : clockText(scoreTime(runner, clock));
+      card.querySelector('small').textContent = row.detail + (!solo && summary.best ? ' · 새 기록!' : '');
       card.toggleAttribute('data-best', summary.best);
       recap.querySelector('.rd-recap-rows').append(card);
-      Object.assign(summary, { roomBest, solo: racers.length === 1 });
+      Object.assign(summary, { roomBest, solo });
       notify(order[index], 'result', summary);
     }
     recap.hidden = false;
@@ -289,27 +311,9 @@ export function createGame(ctx) {
   });
 
   function updateBoard() {
-    const ranking = [...racers].sort((a, b) => raceOrder(a.runner, b.runner, clock));
-    const changed = ranking.some((racer, index) => racer !== order[index]);
-    if (changed) {
-      const before = new Map(order.map(({ card }) => [card, card.offsetLeft]));
-      for (const { card } of ranking) board.append(card);
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        for (const { card } of ranking) {
-          const dx = before.get(card) - card.offsetLeft;
-          if (dx) card.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], { duration: 230, easing: 'steps(4,end)' });
-        }
-      }
-      order = ranking;
-    }
-    order.forEach((racer, index) => {
-      const { runner, card, meter } = racer;
+    ranking = [...racers].sort((a, b) => raceOrder(a.runner, b.runner, clock));
+    ranking.forEach((racer, index) => {
       racer.rank = index + 1;
-      const place = card.querySelector('.rd-place');
-      place.textContent = racers.length === 1 ? '' : `${index + 1}위`;
-      paintHearts(meter, runner.hearts);
-      card.dataset.out = String(runner.ended !== null);
-      card.querySelector('small').textContent = runner.ended !== null ? clockText(runner.ended) : `통과 ${runner.clears}`;
       notify(racer, 'status');
     });
   }
@@ -322,7 +326,7 @@ export function createGame(ctx) {
       finishedAt = null;
       clock = 0;
       for (const racer of racers) Object.assign(racer, { runner: newRunner(), next: 0, bot: 0,
-        course: courseFor(racer.lane), effects: [], landAt: Infinity });
+        course: courseFor(racer.lane), effects: [], landAt: Infinity, buffered: null });
       beat.reset();
     }
     const startsIn = (began - sample) / 1000;
@@ -338,10 +342,6 @@ export function createGame(ctx) {
       while (effects.length && clock - effects[0].at > 1.1) effects.shift();
     });
     track.draw({ now: -startsIn, clock, racers, clean, recap: recapAt === null ? null : (sample - recapAt) / 1000 });
-    racers.forEach(({ card, runner }) => {
-      const impact = clock - runner.hitAt < .105;
-      if (card.hasAttribute('data-impact') !== impact) card.toggleAttribute('data-impact', impact);
-    });
     const chapter = regionIndex(clock);
     if (chapter !== currentRegion) {
       currentRegion = chapter;
@@ -357,6 +357,7 @@ export function createGame(ctx) {
       speed.textContent = speedText(finishedAt ?? clock);
       updateBoard();
     }
+    if (!clean) strip.render(result ? order : ranking, clock, now);
     frame = requestAnimationFrame(draw);
   }
   frame = requestAnimationFrame(draw);

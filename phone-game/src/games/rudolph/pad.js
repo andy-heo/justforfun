@@ -65,6 +65,7 @@ export function createPad(ctx) {
   const options = { signal: events.signal };
   const pointers = new Map();
   let out = false;
+  let solo = false;
   let ready = false;
   let held = false;
   let frame;
@@ -163,13 +164,14 @@ export function createPad(ctx) {
     if (!['status','hit','out','pass','near','gift','miss','land','pressure','result','cheered','chain'].includes(event.type) || result) return;
     ready = event.count === 0;
     out = event.out;
+    solo = event.solo;
     hostPose = event.pose;
     incoming = event.cue;
     paintHearts(hearts, event.hearts);
     clock.textContent = clockText(event.time);
     speed.textContent = event.speed;
     position.textContent = [event.solo ? '' : event.rank + '위', event.combo >= 2 ? event.combo + '연속' : ''].filter(Boolean).join(' · ');
-    cheer.hidden = !out;
+    cheer.hidden = !out || solo;
     controls.hidden = out;
     if (event.type === 'result') {
       result = true;
@@ -179,9 +181,11 @@ export function createPad(ctx) {
       position.textContent = event.solo ? '생존 기록' : event.rank + '위';
       summary.textContent = event.detail;
       summary.hidden = false;
-      records.textContent = '내 최고 ' + event.personalBest.toFixed(2) + '초 · 이 방 최고 ' + event.roomBest.toFixed(2) + '초';
+      if (event.solo) clock.textContent = event.seconds.toFixed(2) + '초';
+      records.textContent = event.solo ? event.comparison
+        : '내 최고 ' + event.personalBest.toFixed(2) + '초 · 이 방 최고 ' + event.roomBest.toFixed(2) + '초';
       records.hidden = false;
-      const headline = event.outcome === 'practice' ? '첫 장애물에 다시 도전해요'
+      const headline = event.outcome === 'practice' ? (event.coach || '첫 장애물에 다시 도전해요')
         : event.outcome === 'win' ? '우승했어요!' : event.best ? '내 기록을 넘었어요!' : '경주를 마쳤어요';
       show('result', headline, 'snow');
       flash(event.best || event.outcome === 'win' ? 'gold' : 'mint');
@@ -247,7 +251,8 @@ export function createPad(ctx) {
       }
       else show(hostPose);
     }
-    const message = out ? '친구에게 눈꽃을 보내요' : ctx.sensors.motion ? '폰을 위아래로 움직이거나 화면을 밀어요' : '화면을 위아래로 밀어도 돼요';
+    const message = out ? (solo ? '기록을 확인하고 있어요' : '친구에게 눈꽃을 보내요')
+      : ctx.sensors.motion ? '폰을 위아래로 움직이거나 화면을 밀어요' : '화면을 위아래로 밀어도 돼요';
     if (hint.textContent !== message) hint.textContent = message;
     frame = requestAnimationFrame(animate);
   }

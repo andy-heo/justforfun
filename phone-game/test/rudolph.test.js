@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RUN_LIMIT, actionLead, applyPressure, clockText, courseFromSeed, distanceAt, resolveObstacle, newRunner,
+  RUN_LIMIT, actionLead, applyPressure, clockText, courseFromSeed, distanceAt, landingInputTime, resolveObstacle, newRunner,
   obstacleProgress, runnerAction, runnerPose, raceOrder, roundOutcome, scoreRank, scoreTime, setRunnerHold, speedAt, tempo, villageChain
 } from '../src/games/rudolph/run.js';
 import { BRANCH_HEIGHT, ROCK_HEIGHT, strideAt, clearanceHeight, dailySeed, regionIndex, utcDay } from '../src/games/rudolph/course.js';
@@ -110,8 +110,8 @@ test('혼자 달리면 기록, 여럿이면 순위를 표시하고 방 기록은
   const gold = { name:'Gold' };
   const mint = { name:'Mint' };
   rememberRun(gold, 'default', 210);
-  assert.deepEqual(rememberRun(mint,'default', 9), { best:9, improved:false });
-  assert.deepEqual(rememberRun(mint,'default', 11), { best:11, improved:true });
+  assert.deepEqual(rememberRun(mint,'default', 9), { best:9, previous:null, improved:false });
+  assert.deepEqual(rememberRun(mint,'default', 11), { best:11, previous:9, improved:true });
   assert.equal(roomPersonalBest(gold, 'default'), 210);
   assert.equal(roomPersonalBest(mint, 'default'), 11);
   assert.equal(roomPersonalBest(mint, 'daily-2026-12-10'), null);
@@ -128,6 +128,19 @@ test('응원할 때 뒷발을 땅에 두고 앞발과 목을 들어요', () => {
 
 const jointsAt = (runner, at) => skeletonFor(animationValues(runner, at));
 const shapeAt = (runner, at) => verticalShape(jointsAt(runner, at));
+
+test('착지 200ms 안에 누른 동작은 끝까지 기다렸다가 이어갈 수 있어요', () => {
+  const runner = newRunner();
+  const start = 10;
+  assert.ok(runnerAction(runner, 'jump', start));
+  assert.equal(landingInputTime(runner, 'duck', start + .50), null);
+  assert.equal(landingInputTime(runner, 'sync', start + .71), null);
+  const buffered = landingInputTime(runner, 'duck', start + .71);
+  assert.equal(buffered, start + JUMP_LENGTH);
+  assert.equal(runnerAction(runner, 'duck', start + .71), false);
+  assert.equal(runnerAction(runner, 'duck', buffered), true);
+  assert.ok(['pass','near'].includes(resolveObstacle(runner, { at: start + 1.03, kind:'duck' })));
+});
 
 test('점프 준비와 착지는 바위에 걸리고 네 발을 올리면 통과해요', () => {
   const jump = () => {

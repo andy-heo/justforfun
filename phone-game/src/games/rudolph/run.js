@@ -6,6 +6,7 @@ export { EXIT_LENGTH, JUMP_LENGTH, STUMBLE_LENGTH } from './motion.js';
 
 export const DUCK_LENGTH = .55;
 export const INVULNERABILITY = .96;
+const LANDING_BUFFER = .20;
 export const actionLead = (kind, contact = 0) => {
   const lead = kind === 'jump' ? .36 : .28;
   return lead + iceLag(contact - lead);
@@ -44,6 +45,13 @@ export function runnerAction(runner, action, time) {
     return true;
   }
   return false;
+}
+
+export function landingInputTime(runner, action, time) {
+  if (runner.ended !== null || (action !== 'jump' && action !== 'duck')) return null;
+  const landing = runner.jumpAt + JUMP_LENGTH;
+  const remaining = landing - time;
+  return remaining > 0 && remaining <= LANDING_BUFFER ? landing : null;
 }
 
 export function runnerPose(runner, time) {

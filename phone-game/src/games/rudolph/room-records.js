@@ -9,5 +9,5 @@ export function rememberRun(player, variant, seconds) {
   const previous = roomPersonalBest(player, variant);
   const best = Math.max(previous ?? 0, seconds);
   records.get(player).set(variant, best);
-  return { best, improved: previous !== null && best > previous };
+  return { best, previous, improved: previous !== null && best > previous };
 }
