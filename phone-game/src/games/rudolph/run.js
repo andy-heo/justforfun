@@ -1,4 +1,4 @@
-import { RUN_LIMIT, clamp, clearanceHeight, speedAt } from './course.js';
+import { RUN_LIMIT, clamp, clearanceHeight, iceLag, regionIndex, speedAt } from './course.js';
 import { JUMP_LENGTH, STUMBLE_LENGTH, animationValues, duckLevel, skeletonFor, verticalShape } from './motion.js';
 
 export { RUN_LIMIT, courseFromSeed, obstacleProgress, tempo, speedAt, distanceAt } from './course.js';
@@ -6,18 +6,21 @@ export { EXIT_LENGTH, JUMP_LENGTH, STUMBLE_LENGTH } from './motion.js';
 
 export const DUCK_LENGTH = .55;
 export const INVULNERABILITY = .96;
-export const actionLead = (kind) => kind === 'jump' ? .36 : .28;
+export const actionLead = (kind, contact = 0) => {
+  const lead = kind === 'jump' ? .36 : .28;
+  return lead + iceLag(contact - lead);
+};
 
 export function newRunner() {
   return {
     hearts: 3, ended: null, jumpAt: -Infinity, duckAt: -Infinity, duckFrom: 0, duckUntil: -Infinity,
-    releaseAt: -Infinity, hitAt: -Infinity, held: false, clears: 0, near: 0, gifts: 0, combo: 0
+    releaseAt: -Infinity, hitAt: -Infinity, held: false, clears: 0, near: 0, gifts: 0, combo: 0, villageStreak: 0
   };
 }
 
 function startDuck(runner, time) {
   runner.duckFrom = duckLevel(runner, time);
-  runner.duckAt = time;
+  runner.duckAt = time + iceLag(time);
 }
 
 export function setRunnerHold(runner, held, time) {
@@ -31,13 +34,13 @@ export function runnerAction(runner, action, time) {
   if (runner.ended !== null || time < runner.hitAt + STUMBLE_LENGTH || time < runner.jumpAt + JUMP_LENGTH) return false;
   if (action === 'jump') {
     runner.jumpFrom = animationValues(runner, time);
-    runner.jumpAt = time;
+    runner.jumpAt = time + iceLag(time);
     runner.duckUntil = -Infinity;
     return true;
   }
   if (action === 'duck') {
     if (!runner.held && time >= runner.duckUntil) startDuck(runner, time);
-    runner.duckUntil = time + DUCK_LENGTH;
+    runner.duckUntil = time + iceLag(time) + DUCK_LENGTH;
     return true;
   }
   return false;
@@ -66,6 +69,7 @@ export function resolveObstacle(runner, obstacle) {
   if (margin >= 0) {
     runner.clears++;
     runner.combo++;
+    if (regionIndex(at) === 1) runner.villageStreak++;
     if (margin < 6) {
       runner.near++;
       return 'near';
@@ -73,6 +77,7 @@ export function resolveObstacle(runner, obstacle) {
     return 'pass';
   }
   runner.combo = 0;
+  runner.villageStreak = 0;
   runner.hitFrom = impact;
   runner.hitAt = at;
   runner.jumpAt = -Infinity;
@@ -104,6 +109,23 @@ export function applyPressure(course, next, time) {
   const obstacle = course.slice(next).find((item) => item.at >= time + 2.4 && item.kind === 'jump' && item.type !== 'gift' && !item.pressure);
   if (obstacle) obstacle.pressure = true;
   return obstacle;
+}
+
+export function villageChain(chain, playerId, time) {
+  if (regionIndex(time) !== 1 || time - chain.awardedAt < 6) return null;
+  const partner = chain.playerId;
+  const connected = partner !== playerId && time >= chain.at && time - chain.at <= 1.05;
+  chain.at = time;
+  chain.playerId = playerId;
+  if (!connected) return null;
+  chain.awardedAt = time;
+  return [partner, playerId];
+}
+
+export function roundOutcome(count, clears, score, leadingScore) {
+  if (count === 1) return clears ? 'solo' : 'practice';
+  if (!clears) return 'practice';
+  return score === leadingScore ? 'win' : 'finish';
 }
 
 export function clockText(time) {

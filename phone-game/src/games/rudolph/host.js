@@ -1,29 +1,20 @@
 import { playerColors } from '../../platform/catalog.js';
+import { avatarForSlot, avatarIcon } from '../../platform/player-avatar.js';
+import { RUN_LIMIT, dailySeed, regionIndex, regions, utcDay } from './course.js';
 import {
-  RUN_LIMIT, EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, newRunner, raceOrder,
-  resolveObstacle, runnerAction, runnerPose, scoreRank, scoreTime, setRunnerHold, speedText
+  EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, newRunner, raceOrder,
+  resolveObstacle, roundOutcome, runnerAction, runnerPose, scoreRank, scoreTime, setRunnerHold, speedText, villageChain
 } from './run.js';
 import { makeWinterTrack } from './winter.js';
 import { winterBeat } from './beat.js';
-import { deerPortrait, healthMeter, paintHearts, regions } from './ui.js';
+import { healthMeter, paintHearts } from './ui.js';
+import { rememberRun } from './room-records.js';
 import '../../platform/pixel.css';
 import './rudolph.css';
 
 const COUNT_IN = 2.5;
 const DEMO_SEED = 726951;
-const priorRanks = new Map();
-
-function personalBest(player, seconds) {
-  const key = `quest-rudolph-best:${player.id}`;
-  try {
-    const stored = localStorage.getItem(key);
-    if (seconds <= Number(stored)) return false;
-    localStorage.setItem(key, String(seconds));
-    return stored !== null;
-  } catch {
-    return false;
-  }
-}
+const priorRanks = new WeakMap();
 
 export function createGame(ctx) {
   const canvas = document.createElement('canvas');
@@ -34,7 +25,8 @@ export function createGame(ctx) {
   overlay.innerHTML = `
     <div class="rd-clock pixel-panel"><strong>00:00.0</strong><small>29 km/h</small></div>
     <div class="rd-board" aria-label="실시간 순위"></div>
-    <span class="rd-region pixel-badge">달빛 숲</span>
+    <span class="rd-region pixel-badge"></span>
+    <div class="rd-stage-change pixel-toast" role="status" hidden><strong></strong><p></p></div>
     <div class="rd-start pixel-toast" role="status"><strong>3</strong><p>↑ 바위를 넘어요 &nbsp; ↓ 가지 아래로 숙여요</p></div>
     <section class="rd-recap pixel-panel" hidden></section>
   `;
@@ -43,51 +35,56 @@ export function createGame(ctx) {
   const speed = overlay.querySelector('.rd-clock small');
   const board = overlay.querySelector('.rd-board');
   const region = overlay.querySelector('.rd-region');
+  const stageChange = overlay.querySelector('.rd-stage-change');
   const count = overlay.querySelector('.rd-start');
   const countValue = count.querySelector('strong');
   const countLabel = count.querySelector('p');
   const recap = overlay.querySelector('.rd-recap');
-  const entries = [...ctx.players];
-  if (ctx.demo && entries.length === 1) {
+  const hero = ctx.presentation === 'hero';
+  const clean = hero || ctx.presentation === 'clean';
+  overlay.hidden = clean;
+  const entries = hero ? ctx.players.slice(0, 1) : [...ctx.players];
+  if (ctx.demo && entries.length === 1 && !hero) {
     for (let slot = 2; slot <= 3; slot++) {
-      entries.push({ id: -slot, name: `P${slot}`, slot, color: playerColors[slot - 1] });
+      entries.push({ id: -slot, name: `봇 ${slot}`, avatar: avatarForSlot(slot), slot, color: playerColors[slot - 1] });
     }
   }
-  const seed = ctx.demo ? DEMO_SEED : crypto.getRandomValues(new Uint32Array(1))[0];
+  const daily = !ctx.demo && ctx.options?.route === 'daily';
+  const soloChain = daily || entries.length === 1;
+  const day = utcDay();
+  const variant = daily ? `daily-${day}` : 'default';
+  const seed = daily ? dailySeed(day) : ctx.demo ? (hero ? 2 : DEMO_SEED) : crypto.getRandomValues(new Uint32Array(1))[0];
+  const courseFor = (lane) => courseFromSeed(seed, daily ? 0 : lane);
   const racers = entries.map((player, lane) => {
     const card = document.createElement('section');
+    const avatar = avatarIcon(player.avatar);
     card.className = 'rd-lane pixel-panel';
     card.style.setProperty('--player-color', player.color);
-    card.innerHTML = `<span class="rd-place"></span><div class="rd-lane-main"><div class="rd-identity"><img src="${deerPortrait}" alt=""><strong></strong></div>${healthMeter}</div><small></small>`;
-    card.querySelector('strong').textContent = player.displayName ?? player.name;
+    card.innerHTML = `<span class="rd-place"></span><div class="rd-lane-main"><div class="rd-identity"><strong></strong></div>${healthMeter}</div><small></small>`;
+    card.querySelector('strong').textContent = player.name;
+    card.querySelector('.rd-identity').prepend(avatar);
     board.append(card);
-    const laneNote = document.createElement('p');
-    laneNote.className = 'rd-out-note pixel-toast';
-    laneNote.style.setProperty('--player-color', player.color);
-    laneNote.hidden = true;
-    overlay.append(laneNote);
     return {
-      player, lane, card, laneNote, meter: card.querySelector('progress'),
-      runner: newRunner(), course: courseFromSeed(seed, lane), next: 0, bot: 0, cheerAt: -Infinity,
-      rank: lane + 1, effect: null, landAt: Infinity
+      player, lane, card, avatar: avatar.textContent, meter: card.querySelector('progress'),
+      runner: newRunner(), course: courseFor(lane), next: 0, bot: 0, cheerAt: -Infinity,
+      rank: lane + 1, effects: [], landAt: Infinity
     };
   });
-  const track = makeWinterTrack(canvas, racers.length);
-  const clean = ctx.presentation === 'clean' || ctx.presentation === 'hero';
-  if (clean) overlay.hidden = true;
-  racers.forEach(({ laneNote }, i) => { laneNote.style.top = `${track.laneAt(i) / 9}%`; });
-
+  const track = makeWinterTrack(canvas, racers.length, { hero });
   const beat = winterBeat(ctx.audio);
-  let began = performance.now() + (ctx.demo ? .55 : COUNT_IN) * 1000;
+  const chain = { at: -Infinity, playerId: null, awardedAt: -Infinity };
+  let began = performance.now() + (ctx.demo ? .42 : COUNT_IN) * 1000;
   let clock = 0;
   let sample = performance.now();
   let nextStatus = 0;
+  let currentRegion = -1;
   let finishedAt = null;
   let recapAt = null;
   let result = null;
   let done = false;
   let frame;
   let order = [...racers];
+  const summaries = new Map();
 
   function stateOf(racer) {
     const { runner } = racer;
@@ -96,8 +93,10 @@ export function createGame(ctx) {
     return {
       type: 'status', hearts: runner.hearts, time: scoreTime(runner, clock), combo: runner.combo,
       pose: runnerPose(runner, clock), out: runner.ended !== null, speed: speedText(runner.ended ?? clock),
-      cue: target && eta <= .67 && eta >= 0 ? { direction: target.kind, gift: target.type === 'gift', pressure: Boolean(target.pressure) } : null,
-      rank: racer.rank, count: Math.max(0, Math.ceil((began - sample) / 1000))
+      cue: target && eta <= .67 && eta >= 0 ? {
+        direction: target.kind, gift: target.type === 'gift', pressure: Boolean(target.pressure), eta
+      } : null,
+      rank: racer.rank, solo: racers.length === 1, count: Math.max(0, Math.ceil((began - sample) / 1000))
     };
   }
 
@@ -105,15 +104,17 @@ export function createGame(ctx) {
     if (!ctx.demo) racer.player.send({ ...stateOf(racer), ...extra, type });
   }
 
-  const effect = (racer, kind, at) => {
-    racer.effect = { kind, at };
+  function effect(racer, kind, at, obstacle) {
+    racer.effects.push({ kind, at, obstacle });
     beat.play(kind);
-  };
+  }
 
   function action(racer, type, at) {
     if (!runnerAction(racer.runner, type, at)) return;
-    if (type === 'jump') racer.landAt = at + .66;
-    effect(racer, type, at);
+    if (type === 'jump') {
+      racer.landAt = racer.runner.jumpAt + .66;
+      effect(racer, type, racer.runner.jumpAt + .11);
+    } else effect(racer, type, at);
   }
 
   const offEvent = ctx.onPadEvent((player, event) => {
@@ -122,7 +123,7 @@ export function createGame(ctx) {
     tick(performance.now());
     if (done) return;
     if (event.type === 'sync') {
-      if (result) notify(racer, 'result', result.find(({ playerId }) => playerId === player.id)?.recap);
+      if (result) notify(racer, 'result', summaries.get(player.id));
       else notify(racer, 'status');
     }
     if (sample < began || ctx.paused || result) return;
@@ -140,7 +141,7 @@ export function createGame(ctx) {
   function stepBots(racer, until) {
     while (racer.bot < racer.course.length) {
       const item = racer.course[racer.bot];
-      const at = item.at - actionLead(item.kind) + Math.sin(racer.bot * 2.1 + racer.lane) * .06;
+      const at = item.at - actionLead(item.kind, item.at) + Math.sin(racer.bot * 2.1 + racer.lane) * .06;
       if (at > until) break;
       racer.bot++;
       if ((racer.bot + racer.lane * 3) % 13 !== 8) action(racer, item.kind, at);
@@ -148,6 +149,7 @@ export function createGame(ctx) {
   }
 
   function tick(now) {
+    now = Math.max(sample, now);
     if (ctx.paused) {
       began += now - sample;
       if (recapAt !== null) recapAt += now - sample;
@@ -161,6 +163,7 @@ export function createGame(ctx) {
     }
     const until = Math.max(0, Math.min(RUN_LIMIT, (now - began) / 1000));
     const dropped = [];
+    const cleared = [];
     for (const racer of racers) {
       while (racer.next < racer.course.length && racer.course[racer.next].at <= until) {
         const item = racer.course[racer.next++];
@@ -170,25 +173,46 @@ export function createGame(ctx) {
         item.resolved = outcome;
         if (outcome === 'ignored') continue;
         if (outcome === 'hit' || outcome === 'out') racer.landAt = Infinity;
-        effect(racer, outcome, item.at);
+        effect(racer, outcome, item.at, item);
         notify(racer, outcome);
+        if (outcome === 'pass' || outcome === 'near') {
+          const streak = racer.runner.villageStreak;
+          if (soloChain && regionIndex(item.at) === 1 && streak % 3 === 0) {
+            racer.runner.hearts = Math.min(3, racer.runner.hearts + 1);
+            effect(racer, 'chain', item.at);
+            notify(racer, 'chain', { soloChain });
+          } else cleared.push([item.at, racer.player.id]);
+        }
         if (outcome === 'out') dropped.push(item.at);
       }
       if (ctx.demo) stepBots(racer, until);
       if (racer.landAt <= until) {
-        if (racer.effect?.at < racer.landAt) effect(racer, 'land', racer.landAt);
-        else beat.play('land');
+        effect(racer, 'land', racer.landAt);
         notify(racer, 'land');
         racer.landAt = Infinity;
       }
       setRunnerHold(racer.runner, !ctx.demo && racer.player.input.alive && racer.player.input.values[0] === 1, until);
     }
     clock = until;
+    if (!soloChain) {
+      for (const [at, who] of cleared.sort((a,b) => a[0] - b[0])) {
+        const pair = villageChain(chain, who, at);
+        if (!pair) continue;
+        for (const racer of racers.filter((r) => pair.includes(r.player.id) && r.runner.ended === null)) {
+          racer.runner.hearts = Math.min(3, racer.runner.hearts + 1);
+          effect(racer, 'chain', at);
+          notify(racer, 'chain');
+        }
+      }
+    }
     if (dropped.length && racers.every(({ runner }) => runner.ended !== null)) finishedAt = Math.max(...dropped);
-    else if (racers.filter(({ runner }) => runner.ended === null).length > 1) {
+    else if (!daily && racers.filter(({ runner }) => runner.ended === null).length > 1) {
       for (const at of dropped) {
         for (const racer of racers) {
-          if (racer.runner.ended === null && applyPressure(racer.course, racer.next, at)) notify(racer, 'pressure');
+          if (racer.runner.ended === null && applyPressure(racer.course, racer.next, at)) {
+            beat.play('pressure');
+            notify(racer, 'pressure');
+          }
         }
       }
     }
@@ -200,37 +224,54 @@ export function createGame(ctx) {
     recapAt = now;
     order = [...racers].sort((a, b) => scoreRank(b.runner, clock) - scoreRank(a.runner, clock));
     const first = scoreRank(order[0].runner, clock);
-    let rank = 0;
+    let place = 0;
     let previous;
-    result = order.map((racer, index) => {
-      const { player, runner } = racer;
+    result = order.map(({ player, runner }, index) => {
       const score = scoreRank(runner, clock);
-      if (score !== previous) rank = index + 1;
+      if (score !== previous) place = index + 1;
       previous = score;
-      const best = personalBest(player, scoreTime(runner, clock));
-      const prior = priorRanks.get(player.id);
-      const delta = prior === undefined ? 0 : prior - rank;
-      priorRanks.set(player.id, rank);
-      const detail = `넘은 장애물 ${runner.clears}개 · 아슬아슬 ${runner.near}번 · 선물 ${runner.gifts}개${delta ? ` · 순위 ${delta > 0 ? '↑' : '↓'}${Math.abs(delta)}` : ''}${best ? ' · 새 기록!' : ''}`;
-      return { playerId: player.id, score, detail, recap: { rank, best, win: score === first, detail } };
+      const seconds = scoreTime(runner, clock);
+      const record = rememberRun(player, variant, seconds);
+      const prior = priorRanks.get(player);
+      const delta = prior === undefined ? 0 : prior - place;
+      priorRanks.set(player, place);
+      const outcome = roundOutcome(racers.length, runner.clears, score, first);
+      const detail = `통과 ${runner.clears}개 · 아슬아슬 ${runner.near}번 · 선물 ${runner.gifts}개${delta ? ` · 순위 ${delta > 0 ? '↑' : '↓'}${Math.abs(delta)}` : ''}`;
+      summaries.set(player.id, { rank: place, best: record.improved, personalBest: record.best, outcome, detail });
+      return { playerId: player.id, score, detail, recap: detail, place };
     });
-    beat.play('win');
-    if (result.some((row) => !row.recap.win)) beat.play('loss', (ctx.audio?.currentTime ?? 0) + .38);
+    const lead = order[0];
+    const leader = summaries.get(lead.player.id);
+    beat.play(leader.outcome === 'win' ? 'win' : leader.outcome === 'practice' ? 'land' : 'pass');
+    if (racers.length > 1 && result.some(({ playerId }) => summaries.get(playerId).outcome !== 'win')) {
+      beat.play('loss', (ctx.audio?.currentTime ?? 0) + .38);
+    }
 
-    recap.innerHTML = '<h2>눈길 결승</h2><p>시간이 같으면 통과 수, 아슬아슬 순이에요</p><div class="rd-recap-rows"></div>';
+    const tied = result.filter((row) => row.place === 1).length > 1;
+    recap.innerHTML = '<h2></h2><p></p><div class="rd-recap-rows"></div>';
+    recap.querySelector('h2').textContent = racers.length === 1
+      ? `${lead.player.name} 님이 ${scoreTime(lead.runner, clock).toFixed(2)}초 달렸어요`
+      : leader.outcome === 'win' ? (tied ? '공동 우승이에요!' : `${lead.player.name} 님이 이겼어요!`) : '첫 눈길을 달렸어요';
+    const roomBest = Math.max(...Array.from(summaries.values(), ({ personalBest }) => personalBest));
+    recap.querySelector('p').textContent = leader.outcome === 'practice'
+      ? '다음 판엔 첫 장애물을 넘어 봐요'
+      : `이 방 최고 ${roomBest.toFixed(2)}초 · 시간이 같으면 통과 수와 아슬아슬 횟수로 순위를 정해요`;
     for (const [index, row] of result.entries()) {
       const { player, runner } = order[index];
+      const summary = summaries.get(player.id);
       const card = document.createElement('article');
       card.className = 'rd-recap-row pixel-panel';
       card.style.setProperty('--player-color', player.color);
-      card.innerHTML = `<strong class="rd-recap-rank"></strong><div class="rd-identity"><img src="${deerPortrait}" alt=""><span class="rd-recap-name"></span></div><time></time><small></small>`;
-      card.querySelector('strong').textContent = `${row.recap.rank}위`;
-      card.querySelector('span').textContent = player.displayName ?? player.name;
+      card.innerHTML = '<strong class="rd-recap-rank"></strong><div class="rd-identity"><span class="rd-recap-name"></span></div><time></time><small></small>';
+      card.querySelector('strong').textContent = racers.length === 1 ? '기록' : `${row.place}위`;
+      card.querySelector('.rd-recap-name').textContent = player.name;
+      card.querySelector('.rd-identity').prepend(avatarIcon(player.avatar));
       card.querySelector('time').textContent = clockText(scoreTime(runner, clock));
-      card.querySelector('small').textContent = row.detail;
-      card.toggleAttribute('data-best', row.recap.best);
+      card.querySelector('small').textContent = row.detail + (summary.best ? ' · 새 기록!' : '');
+      card.toggleAttribute('data-best', summary.best);
       recap.querySelector('.rd-recap-rows').append(card);
-      notify(order[index], 'result', row.recap);
+      Object.assign(summary, { roomBest, solo: racers.length === 1 });
+      notify(order[index], 'result', summary);
     }
     recap.hidden = false;
   }
@@ -262,17 +303,13 @@ export function createGame(ctx) {
       order = ranking;
     }
     order.forEach((racer, index) => {
-      const { runner, card, laneNote, meter } = racer;
+      const { runner, card, meter } = racer;
       racer.rank = index + 1;
       const place = card.querySelector('.rd-place');
-      place.textContent = `${index + 1}위`;
+      place.textContent = racers.length === 1 ? '' : `${index + 1}위`;
       paintHearts(meter, runner.hearts);
       card.dataset.out = String(runner.ended !== null);
       card.querySelector('small').textContent = runner.ended !== null ? clockText(runner.ended) : `통과 ${runner.clears}`;
-      if (runner.ended !== null) {
-        laneNote.hidden = false;
-        laneNote.textContent = clock - runner.ended < EXIT_LENGTH ? '다음 기회에!' : `다음 판에 만나요 · ${clockText(runner.ended)}`;
-      }
       notify(racer, 'status');
     });
   }
@@ -281,10 +318,11 @@ export function createGame(ctx) {
     tick(now);
     if (done) return;
     if (ctx.demo && clock >= 28) {
-      began = sample + 550;
+      began = sample + 420;
       finishedAt = null;
       clock = 0;
-      for (const racer of racers) Object.assign(racer, { runner: newRunner(), next: 0, bot: 0, course: courseFromSeed(seed, racer.lane), effect: null });
+      for (const racer of racers) Object.assign(racer, { runner: newRunner(), next: 0, bot: 0,
+        course: courseFor(racer.lane), effects: [], landAt: Infinity });
       beat.reset();
     }
     const startsIn = (began - sample) / 1000;
@@ -296,17 +334,27 @@ export function createGame(ctx) {
     }
     const time = clockText(finishedAt ?? clock);
     if (headsUp.textContent !== time) headsUp.textContent = time;
+    racers.forEach(({ effects }) => {
+      while (effects.length && clock - effects[0].at > 1.1) effects.shift();
+    });
     track.draw({ now: -startsIn, clock, racers, clean, recap: recapAt === null ? null : (sample - recapAt) / 1000 });
     racers.forEach(({ card, runner }) => {
       const impact = clock - runner.hitAt < .105;
       if (card.hasAttribute('data-impact') !== impact) card.toggleAttribute('data-impact', impact);
     });
+    const chapter = regionIndex(clock);
+    if (chapter !== currentRegion) {
+      currentRegion = chapter;
+      region.textContent = `${regions[chapter].name} · 난이도 ${chapter + 1}/4`;
+      stageChange.querySelector('strong').textContent = regions[chapter].name;
+      stageChange.querySelector('p').textContent = soloChain && chapter === 1
+        ? '세 번 연속으로 통과하면 하트를 받아요' : regions[chapter].rule;
+    }
+    stageChange.hidden = chapter === 0 || clock - regions[chapter].start > 2 || Boolean(result);
     if (!ctx.paused && startsIn <= 0 && !result) beat.tick(clock);
     if (now >= nextStatus && !result) {
       nextStatus = now + 85;
       speed.textContent = speedText(finishedAt ?? clock);
-      const label = regions[Math.min(3, Math.floor(clock / 55))];
-      if (region.textContent !== label) region.textContent = label;
       updateBoard();
     }
     frame = requestAnimationFrame(draw);
