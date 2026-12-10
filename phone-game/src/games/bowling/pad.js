@@ -1,206 +1,223 @@
-import '../../platform/pixel.css';
 import './style.css';
-import { addSample, clamp, readSwing } from './swing.js';
+import { addSample, angle, clamp, readSwing } from './swing.js';
 import { swing } from './tuning.js';
+import { reactions, vibration, SWEET_POWER } from './round.js';
 
+const powerAt = ms => 1 - Math.abs((ms % 2100) / 1050 - 1);
+const labels = { strike: '스트라이크!', turkey: '터키!', spare: '스페어!', gutter: '공이 지름길로 갔어요!', miss: '아슬아슬했어요!' };
 export function createPad(ctx) {
-  const panel = document.createElement('section');
-  panel.className = 'pixel-ui bw-pad';
-  panel.style.setProperty('--own', ctx.player.color);
-  panel.innerHTML = `
-    <header class="pixel-panel bw-pad-top"><div><small>미드나이트 볼링</small><strong data-bw="name">레인에 연결해요…</strong></div><span class="pixel-badge" data-bw="frame"></span></header>
-    <p class="pixel-panel bw-pad-guide" data-bw="guide" role="status">폰을 꽉 잡아요. 앞에 공간을 비워요.</p>
-    <div class="bw-practice" data-bw="practice" hidden>
-      <div class="bw-phone-diagram" aria-hidden="true"><span></span><b>↶ ↗</b></div>
-      <progress class="pixel-meter" data-bw="progress" aria-label="연습 스윙" value="0" max="1"></progress>
-      <button class="pixel-button" data-bw="confirm" data-tone="primary" hidden>준비됐어요</button>
+  const panel=document.createElement('section');
+  panel.className='bw-remote';
+  panel.style.setProperty('--own',ctx.player.color);
+  panel.innerHTML=`
+    <header class="bw-remote-head"><strong data-bw="name">레인에 연결해요…</strong><span data-bw="frame"></span></header>
+    <div class="bw-hero-control" data-bw="control" hidden>
+      <svg class="bw-swing-arc" viewBox="0 0 300 235" aria-hidden="true">
+        <path d="M39 183 Q138 8 265 100" pathLength="100"/>
+        <circle cx="39" cy="183" r="5"/><circle cx="265" cy="100" r="5"/><circle class="bw-arc-dot" r="8"><animateMotion dur="2s" repeatCount="indefinite" path="M39 183 Q138 8 265 100 L265 100" keyPoints="0;0.08;1;1" keyTimes="0;.25;.73;1" calcMode="linear"/></circle>
+        <polyline data-bw="trace" fill="none" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <span class="bw-lift" data-bw="lift">엄지를 떼요!</span>
+      <button class="bw-orb" data-bw="grip" aria-label="엄지로 공 잡기"><span class="bw-orb-holes" aria-hidden="true"></span><span data-bw="gripLabel">공 잡기</span></button>
+      <div class="bw-power-track" data-bw="power" role="meter" aria-label="속도" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></div>
+      <p class="bw-remote-hint" data-bw="guide"></p>
+      <div class="bw-pad-actions"><button type="button" data-bw="mode">터치로 굴리기</button><button type="button" data-bw="settings" aria-expanded="false">조정</button></div>
+      <section class="bw-pad-settings" data-bw="adjust" hidden>
+        <div>시작 위치 <button data-axis="x" data-step="-1" aria-label="왼쪽으로 이동">◀</button><output data-bw="x"></output><button data-axis="x" data-step="1" aria-label="오른쪽으로 이동">▶</button></div>
+        <div>조준 방향 <button data-axis="aim" data-step="-1" aria-label="왼쪽 조준">◀</button><output data-bw="aim"></output><button data-axis="aim" data-step="1" aria-label="오른쪽 조준">▶</button></div>
+      </section>
     </div>
-    <div class="bw-adjust" data-bw="adjust" hidden>
-      <div><span>시작 위치</span><div><button class="pixel-button" data-axis="x" data-step="-1" aria-label="왼쪽으로 이동">◀</button><output data-bw="x">가운데</output><button class="pixel-button" data-axis="x" data-step="1" aria-label="오른쪽으로 이동">▶</button></div></div>
-      <div><span>조준 방향</span><div><button class="pixel-button" data-axis="aim" data-step="-1" aria-label="왼쪽 조준">◀</button><output data-bw="aim">정면</output><button class="pixel-button" data-axis="aim" data-step="1" aria-label="오른쪽 조준">▶</button></div></div>
-    </div>
-    <div class="bw-control" data-bw="control" hidden>
-      <div class="bw-power" data-bw="power" hidden><label for="bw-speed">속도</label><progress id="bw-speed" class="pixel-meter" value="0" max="1"></progress></div>
-      <button class="pixel-button bw-grip" data-bw="grip" data-tone="primary">엄지로 공 잡기</button>
-      <button class="pixel-button bw-mode" data-bw="mode">터치로 굴리기</button>
-    </div>
-    <button class="pixel-button bw-cheer" data-bw="cheer" hidden>♥ 응원해요</button>
-    <div class="bw-pin-grid" data-bw="pins" aria-hidden="true"></div>
-    <small class="bw-pad-note" data-bw="note">폰은 손에서 놓지 않아요.</small>
+    <div class="bw-reaction-card" data-bw="reaction" hidden><strong data-bw="cue"></strong><span data-bw="cueDetail"></span></div>
+    <aside class="bw-room-board" data-bw="room" hidden>
+      <div class="bw-room-turn"><span data-bw="queue"></span><strong data-bw="wait"></strong></div>
+      <div class="bw-own"><span>내 총점</span><strong data-bw="own"></strong><small data-bw="tokens"></small></div>
+      <ul data-bw="scores" class="bw-standings"></ul>
+      <div data-bw="social" hidden>
+        <div class="bw-stickers">${reactions.map((r,i)=>`<button data-sticker="${i}" aria-label="${['박수','불꽃','보석','장난'][i]} 보내기">${r}</button>`).join('')}</div>
+        <div class="bw-predict" data-bw="predict"><span>스트라이크 갈까요?</span><button data-guess="yes">예</button><button data-guess="no">아니오</button></div>
+      </div>
+    </aside>
   `;
   ctx.root.append(panel);
-  const els = Object.fromEntries([...panel.querySelectorAll('[data-bw]')].map(e => [e.dataset.bw, e]));
-  const powerMeter = els.power.querySelector('progress');
-  for (let i = 0; i < 10; i++) els.pins.append(document.createElement('i'));
-  const pose = ctx.player.calibration?.find(step => step.kind === 'hold');
-  let touch = !ctx.sensors.orientation && !pose?.orientation
-    || Boolean(ctx.player.calibration?.some(step => step.skipped));
-  let state, holding, trace = [], reference, frame, error = '', locking = false, lastTime = 0;
-  let practiceAccepted = false, practiced = false;
+  const els=Object.fromEntries([...panel.querySelectorAll('[data-bw]')].map(e=>[e.dataset.bw,e]));
+  const head=els.name.closest('header');
+  const notice=document.querySelector('#pad-link-notice');
+  if (notice) notice.before(head);
+  head.style.setProperty('--own',ctx.player.color);
+  const roomKey='bw-personal-' + (new URLSearchParams(location.search).get('r') ?? '') + '-' + ctx.player.id + '-' + ctx.options?.frames + '-' + ctx.options?.bumpers;
+  let personalBest=0;
+  try { personalBest=Number(localStorage.getItem(roomKey)) || 0; } catch {}
+  const meters=[...els.power.children];
+  meters[1].style.left=`${SWEET_POWER*100}%`;
+  const simulated=document.body.hasAttribute('data-sim') || new URLSearchParams(location.search).has('sim');
+  const skipped=ctx.player.calibration?.some(step=>step.skipped);
+  let touch=Boolean(skipped), modeChosen=Boolean(skipped), automatic=touch;
+  let state, holding, reference, raf, lastSample=0, nextPreview=0, trace=[], pulseTimers=[];
+  let lock=false, error='', adjust=false, guess, mounted=performance.now(), vibrationPriority=0;
   try {
-    const saved = JSON.parse(sessionStorage.getItem('bw-practice') ?? 'null');
-    if (saved?.player === ctx.player.id && Date.now() - saved.at < 30 * 60_000) {
-      reference = saved.reference;
-      touch = saved.touch;
+    const saved=JSON.parse(sessionStorage.getItem('bw-practice') ?? 'null');
+    if (saved?.player===ctx.player.id && Date.now()-saved.at<30*60_000) {
+      touch=saved.touch; reference=saved.reference; modeChosen=saved.chosen;
     }
-  } catch { /* 저장을 사용할 수 없으면 현재 탭에서만 기억해요. */ }
-
-  function send(event) {
-    return ctx.send({ ...event, turn: state?.turn });
+  } catch { /* 저장이 막혀도 플레이할 수 있어요. */ }
+  const send=event=>ctx.send({...event,turn:state?.turn});
+  const ready=()=>state?.active && state.phase==='ready';
+  function buzz(kind) {
+    const pattern=vibration[kind];
+    if (!pattern) return;
+    const now=performance.now();
+    if (kind==='impact' && now<vibrationPriority) return;
+    pulseTimers.forEach(clearTimeout);
+    pulseTimers=[];
+    if (typeof pattern==='number') { ctx.vibrate(pattern); return; }
+    let offset=0;
+    vibrationPriority=now+pattern.reduce((a,b)=>a+b,0);
+    pattern.forEach((ms,i)=>{ if(i%2===0) pulseTimers.push(setTimeout(()=>ctx.vibrate(ms),offset)); offset+=ms; });
   }
-  function setMode() {
-    const ready = state?.active && ['ready', 'practice'].includes(state.phase);
-    if (!ready) return;
-    cancel();
-    touch = !touch;
-    error = '';
-    if (state.phase === 'practice') practiced = touch;
-    saveSettings();
-    update();
+  function save() {
+    try { sessionStorage.setItem('bw-practice',JSON.stringify({player:ctx.player.id,at:Date.now(),touch,reference,chosen:modeChosen})); } catch {}
+  }
+  function preview(now, force=false) {
+    if (!ready() || !touch || (!force && now<nextPreview)) return;
+    nextPreview=now+135;
+    const strength=holding ? powerAt(now-holding.time) : SWEET_POWER;
+    send({type:'preview',touch:true,speed:swing.minSpeed+(swing.maxSpeed-swing.minSpeed)*strength,hook:holding?.hook ?? 0});
   }
   function update() {
-    const active = state?.active;
-    const ready = active && state.phase === 'ready';
-    const practice = state?.phase === 'practice';
-    const wait = practice && (!state.practice || practiceAccepted);
-    const taking = Boolean((ready || practice) && !locking && !wait && !(practice && practiced));
-    const turnLabel = practice ? (wait ? '다 같이 준비해요' : '연습 스윙을 해요') : ready ? '내 차례예요' : active ? state.cue || '공이 굴러가요' : state ? `${state.name} 차례예요` : '레인에 연결해요…';
-    if (state) panel.style.setProperty('--slot', state.color);
-    els.name.textContent = turnLabel;
-    els.frame.textContent = state ? `${state.round}/${state.frames} · ${state.delivery}구` : '연결 중';
-    els.practice.hidden = !practice || wait;
-    els.confirm.hidden = !practiced;
-    els.adjust.hidden = !ready || practice;
-    els.control.hidden = (!ready && !practice) || wait;
-    els.grip.hidden = practice && practiced;
-    els.power.hidden = !ready || !touch;
-    els.cheer.hidden = !state || active;
-    els.grip.disabled = !taking;
-    els.mode.textContent = touch ? '스윙으로 굴리기' : '터치로 굴리기';
-    els.grip.textContent = locking ? '공을 놓았어요' : holding ? '엄지를 들어요' : practice
-      ? '누르고 연습 스윙' : touch ? '누르고 속도 맞추기' : '엄지로 공 잡기';
-    els.guide.textContent = error || (wait ? '친구가 준비될 때까지 기다려요.' : practice && practiced ? (touch ? '터치 조작으로 시작해요.' : '스윙을 맞췄어요. 준비 버튼을 눌러요.') : practice ? '폰을 꽉 잡아요. 누른 채 가볍게 뒤로, 곧게 앞으로 스윙하고 엄지를 떼요.'
-      : ready && touch ? '누르고 있다가 원하는 속도에서 엄지를 떼요. 좌우로 밀면 훅이 생겨요.'
-      : ready ? '폰을 꽉 잡고 부드럽게 스윙해요. 앞으로 휘두르며 엄지만 떼요.'
-      : active && state.phase === 'roll' && state.nudge && !touch ? '폰을 살짝 기울여 공을 조금 보정해요.'
-      : active && state?.phase === 'replay' ? '화면에서 핀과 스윙을 다시 봐요.' : '레인을 보고 응원해요!');
-    els.note.textContent = ready && !practice && !touch ? '기울이거나 화살표를 눌러 자리를 잡아요.' : '폰은 손에서 놓지 않아요.';
-    const position = (state?.x ?? 0) + (state?.tilt ?? 0) * .11;
-    const aim = state?.aim ?? 0;
-    els.x.textContent = Math.abs(position) < .035 ? '가운데' : `${position < 0 ? '왼쪽' : '오른쪽'} ${Math.ceil(Math.abs(position) * 10)}`;
-    els.aim.textContent = Math.abs(aim) < .006 ? '정면' : `${aim < 0 ? '왼쪽' : '오른쪽'} ${Math.round(Math.abs(aim) * 180 / Math.PI)}°`;
-    for (const [i, pin] of [...els.pins.children].entries()) pin.classList.toggle('off', i >= (state?.standing ?? 10));
+    const active=ready();
+    const browsing=state && !state.active && state.phase!=='finale';
+    const replay=state?.phase==='replay';
+    panel.dataset.kind=replay ? state.kind : '';
+    panel.dataset.mode=touch ? 'touch' : 'motion';
+    panel.dataset.holding=holding ? 'yes' : 'no';
+    panel.classList.toggle('bw-spectating',Boolean(browsing));
+    els.name.textContent=active?'내 차례예요':state?.phase==='finale'?'경기가 끝났어요':state?.active?'내가 굴렸어요':state?`${state.name} 차례예요`:'레인에 연결해요…';
+    els.frame.textContent=state ? state.practice ? '연습 공' : `${state.round}/${state.frames} · ${state.delivery}구` : '';
+    els.control.hidden=!active;
+    els.grip.disabled=!active || lock;
+    els.gripLabel.textContent=lock?'놓았어요':holding?'지금 떼요':touch?'눌러서 충전':'공 잡기';
+    els.power.hidden=!touch;
+    els.lift.hidden=touch;
+    els.guide.textContent=error || (touch ? (automatic?'센서 없이 터치로 굴려요 · 금색에서 떼요.':'금색에서 떼요 · 좌우로 밀어 훅을 넣어요.')
+      :'폰을 꼭 잡고 스윙한 뒤 엄지만 떼요.');
+    els.mode.textContent=touch?'스윙 모드':'터치 모드';
+    els.settings.setAttribute('aria-expanded',String(adjust));
+    els.adjust.hidden=!adjust;
+    els.x.textContent=(state?.x ?? 0).toFixed(1)+' m';
+    els.aim.textContent=Math.round((state?.aim ?? 0)*180/Math.PI)+'°';
+    els.reaction.hidden=active || !state;
+    els.cue.textContent=state?.cue || (state?.phase==='roll'?'공이 굴러가요':state?.phase==='finale'?'최종 점수를 확인해요':state?.phase==='ready'?'곧 굴려요':'핀 카메라');
+    els.cueDetail.textContent=state?.active && state?.phase==='roll' && state.nudge && !touch?'폰을 살짝 기울여 공을 보정해요.':state?.practice?'점수에 들어가지 않아요.':'';
+    els.room.hidden=!state;
+    els.social.hidden=!browsing;
+    els.predict.hidden=!browsing || replay || state?.practiceBall || state?.phase==='finale';
+    if (!state) return;
+    els.queue.textContent=state.queue.length>1 ? `지금 ${state.queue[0]} → 다음 ${state.queue[1]}${state.queue.length>2?' → '+state.queue[2]:''}` : state.queue[0];
+    els.wait.textContent=browsing?`내 차례까지 ${state.ahead}명`:active?`${state.seconds}초 안에 굴려요`:'';
+    els.own.textContent=`${state.own}점`;
+    if (state.phase==='finale' && state.recorded && state.own>personalBest) {
+      personalBest=state.own;
+      try { localStorage.setItem(roomKey,String(personalBest)); } catch {}
+    }
+    els.tokens.textContent=state.phase==='finale' && personalBest ? '내 최고 '+personalBest+'점' : state.spareStreak>1?`연속 스페어 ${state.spareStreak}`:`예측 배지 ${state.guesses}개`;
+    const max=Math.max(10,...state.scores.map(row=>row.score));
+    els.scores.replaceChildren(...state.scores.slice().sort((a,b)=>b.score-a.score).map(row=>{
+      const li=document.createElement('li');
+      li.style.setProperty('--team',row.color);
+      li.style.setProperty('--share',`${Math.max(4,row.score/max*100)}%`);
+      li.textContent=`${row.name} · ${row.score}점`;
+      return li;
+    }));
+    for (const button of panel.querySelectorAll('[data-guess]')) button.setAttribute('aria-pressed',String(button.dataset.guess===guess));
   }
-
   function cancel() {
-    if (!holding) return;
-    holding = null;
-    send({ type: 'hold', down: false });
-    trace = [];
+    if(!holding) return;
+    holding=null; trace=[];
+    send({type:'hold',down:false});
+    els.trace.setAttribute('points','');
   }
-
-  function start(e) {
-    if (!state?.active || !['ready', 'practice'].includes(state.phase) || holding || locking) return;
+  function launch(shot) {
+    lock=send({type:'throw',...shot,touch});
+    if (lock) buzz('release');
+    else error='연결을 확인하고 다시 굴려요.';
+  }
+  els.grip.onpointerdown=e=>{
+    if(!ready() || holding || lock) return;
     e.preventDefault();
     els.grip.setPointerCapture(e.pointerId);
-    const time = performance.now();
-    holding = { pointer: e.pointerId, time, x: e.clientX };
-    trace = [];
-    addSample(trace, time, ctx.sensors.orientation);
-    lastTime = time;
-    send({ type: 'hold', down: true });
-    ctx.vibrate(18);
-    update();
-  }
-
-  function saveSettings() {
-    try {
-      sessionStorage.setItem('bw-practice', JSON.stringify({ player: ctx.player.id, at: Date.now(), reference, touch }));
-    } catch { /* 현재 탭에서만 기억해요. */ }
-  }
-
-  function release(e) {
-    if (holding?.pointer !== e.pointerId) return;
-    const time = performance.now();
-    const startX = holding.x;
-    const duration = time - holding.time;
-    const practice = state.phase === 'practice';
-    const delivery = touch ? {
-      speed: swing.minSpeed + (swing.maxSpeed - swing.minSpeed) * powerAt(duration),
-      hook: clamp((e.clientX - startX) / 122, -1, 1), heading: 0
-    } : readSwing(trace, time, practice ? undefined : reference);
-    if (!delivery) {
-      error = '앞으로 움직이는 중에 엄지를 떼요. 가볍게 다시 해봐요.';
-    } else if (practice) {
-      reference = touch ? undefined : { sign: delivery.sign, rate: delivery.rate, heading: delivery.zero, arc: delivery.arc, roll: delivery.roll };
-      practiced = true;
-      error = '';
-      ctx.vibrate(45);
-    } else {
-      error = '';
-      locking = send({ type: 'throw', speed: delivery.speed, heading: delivery.heading, hook: delivery.hook, path: delivery.path });
-      ctx.vibrate(30);
-    }
-    cancel();
-    if (delivery) saveSettings();
-    update();
-  }
-
-  const powerAt = ms => 1 - Math.abs((ms % 2100) / 1050 - 1);
-  function animate(now) {
-    if (holding && now - holding.time >= swing.maxHoldMs) {
-      cancel();
-      error = '공을 다시 잡고 굴려요.';
-      update();
-    }
-    if (holding && now - lastTime >= swing.sampleMs) {
-      addSample(trace, now, ctx.sensors.orientation);
-      lastTime = now;
-    }
-    if (holding && trace.length) {
-      els.progress.value = clamp((now - holding.time) / 675, 0, 1);
-    } else els.progress.value = 0;
-    powerMeter.value = holding ? powerAt(now - holding.time) : 0;
-    frame = requestAnimationFrame(animate);
-  }
-
-  const off = ctx.onMessage(next => {
-    if (next.type !== 'state') return;
-    if (state?.turn !== next.turn || state?.phase !== next.phase || !next.active) {
-      cancel();
-      error = '';
-      locking = false;
-    }
-    state = next;
-    if (touch && state.phase === 'practice') practiced = true;
-    update();
-  });
-  els.grip.onpointerdown = start;
-  els.grip.onpointerup = release;
-  els.grip.onpointercancel = els.grip.onlostpointercapture = () => { cancel(); update(); };
-  els.grip.onkeydown = e => {
-    if (e.code !== 'Space' && e.code !== 'Enter') return;
-    e.preventDefault();
-    if (touch && !e.repeat && state?.active && state.phase === 'ready' && !locking) {
-      locking = send({ type: 'throw', speed: 7.8, heading: 0, hook: 0 });
-      update();
-    }
+    holding={id:e.pointerId,x:e.clientX,time:performance.now(),hook:0};
+    trace=[];
+    if(!touch) addSample(trace,holding.time,ctx.sensors.orientation);
+    send({type:'hold',down:true}); buzz('grab'); preview(holding.time,true); update();
   };
-  els.mode.onclick = setMode;
-  els.confirm.onclick = () => { practiceAccepted = send({ type: 'practice' }); error = ''; update(); };
-  els.cheer.onclick = () => { if (send({ type: 'cheer' })) ctx.vibrate(25); };
-  for (const button of panel.querySelectorAll('[data-axis]')) {
-    button.onclick = () => send({ type: 'aim', [button.dataset.axis]: Number(button.dataset.step) });
+  els.grip.onpointermove=e=>{
+    if(holding?.id===e.pointerId) holding.hook=clamp((e.clientX-holding.x)/122,-1,1);
+  };
+  els.grip.onpointerup=e=>{
+    if(holding?.id!==e.pointerId) return;
+    const now=performance.now(), strength=powerAt(now-holding.time);
+    const power=Math.abs(strength-SWEET_POWER)<.065 ? SWEET_POWER : strength;
+    const shot=touch ? {speed:swing.minSpeed+(swing.maxSpeed-swing.minSpeed)*power,hook:clamp((e.clientX-holding.x)/122,-1,1),heading:0}
+      : readSwing(trace,now,state.practice ? undefined : reference);
+    if (shot) {
+      if (state.practice && !touch) reference={sign:shot.sign,rate:shot.rate,heading:shot.zero,arc:shot.arc,roll:shot.roll};
+      error=''; launch(shot); save();
+    } else { error='앞으로 움직일 때 엄지만 떼요.'; buzz('miss'); }
+    cancel(); update();
+  };
+  els.grip.onpointercancel=els.grip.onlostpointercapture=()=>{cancel();update();};
+  els.grip.onkeydown=e=>{
+    if(!touch || !ready() || lock || e.repeat || !['Space','Enter'].includes(e.code))return;
+    e.preventDefault(); launch({speed:8.05,hook:0,heading:0}); update();
+  };
+  els.mode.onclick=()=>{
+    if(!ready())return;
+    cancel(); touch=!touch; modeChosen=true; automatic=false; error='';
+    if(!touch)send({type:'preview',touch:false}); else preview(performance.now(),true);
+    save(); update();
+  };
+  els.settings.onclick=()=>{adjust=!adjust;update();};
+  for(const b of panel.querySelectorAll('[data-axis]')) b.onclick=()=>{
+    if(send({type:'aim',[b.dataset.axis]:Number(b.dataset.step)}))ctx.vibrate(14);
+    nextPreview=0;
+  };
+  for(const b of panel.querySelectorAll('[data-sticker]')) b.onclick=()=>{
+    if(send({type:'cheer',sticker:Number(b.dataset.sticker)}))ctx.vibrate(21);
+  };
+  for(const b of panel.querySelectorAll('[data-guess]'))b.onclick=()=>{
+    guess=b.dataset.guess;
+    if(send({type:'predict',strike:guess==='yes'}))ctx.vibrate(18);
+    update();
+  };
+  function animate(now) {
+    if(!modeChosen && !touch && now-mounted>3000 && (simulated || !ctx.sensors.orientation)) {
+      touch=true; automatic=true; update(); preview(now,true);
+    }
+    if(holding && now-holding.time>=swing.maxHoldMs) {cancel();error='공을 다시 잡고 굴려요.';update();}
+    if(holding && !touch && now-lastSample>=swing.sampleMs) {
+      addSample(trace,now,ctx.sensors.orientation);lastSample=now;
+      const start=trace[0];
+      els.trace.setAttribute('points',trace.filter((_,i)=>i%3===0).map((s,i)=>
+        [clamp(42+i*7-angle(s[1],start[1])*.8,12,285),clamp(184-Math.abs(angle(s[2],start[2]))*2.3,12,217)].join(',')).join(' '));
+    }
+    if(touch && holding) {
+      const amount=powerAt(now-holding.time);
+      meters[0].style.width=`${amount*100}%`;
+      els.power.setAttribute('aria-valuenow',String(Math.round(amount*100)));
+      preview(now);
+    } else meters[0].style.width='0%';
+    raf=requestAnimationFrame(animate);
   }
-  document.addEventListener('visibilitychange', cancel);
-  send({ type: 'hello' });
-  update();
-  frame = requestAnimationFrame(animate);
-  return { dispose() {
-    cancel();
-    cancelAnimationFrame(frame);
-    document.removeEventListener('visibilitychange', cancel);
-    off();
-    panel.remove();
-  } };
+  const off=ctx.onMessage(next=>{
+    if(next.type==='pulse'){buzz(next.kind);return;}
+    if(next.type!=='state')return;
+    const changed=next.turn!==state?.turn || next.phase!==state?.phase;
+    if(changed){cancel();lock=false;error='';guess=undefined;adjust=false;}
+    state=next;update();
+    if(changed && ready())preview(performance.now(),true);
+  });
+  document.addEventListener('visibilitychange',cancel);
+  send({type:'hello'});
+  update();raf=requestAnimationFrame(animate);
+  return {dispose(){cancel();cancelAnimationFrame(raf);pulseTimers.forEach(clearTimeout);off();head.remove();document.removeEventListener('visibilitychange',cancel);panel.remove();}};
 }

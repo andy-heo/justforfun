@@ -47,10 +47,10 @@ function mergeSetDressing(hall) {
   source.forEach(geometry => geometry.dispose());
 }
 
-export function createLaneView(container, bumpers) {
+export function createLaneView(container, bumpers, neon = false) {
   const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = neon ? .67 : 1.06;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   container.prepend(renderer.domElement);
@@ -181,7 +181,8 @@ export function createLaneView(container, bumpers) {
   mesh(returnBody, black, .84, .22, -.94);
   const returnPlinth = new RoundedBoxGeometry(.50, .22, .70, 2, .055);
   mesh(returnPlinth, rail, .84, .07, -.95);
-  box(copper, .84, .24, -1.45, .40, .21, .11);
+  mesh(new RoundedBoxGeometry(.40,.23,.12,3,.046), rail, .84,.19,-1.45);
+  box(copper, .84,.115,-1.46,.31,.028,.14);
   box(cyan, .84, .355, -.61, .31, .021, .037);
   const medallion = mesh(pick, crest, .84, .446, -.87);
   medallion.rotation.x = -Math.PI / 2;
@@ -234,7 +235,7 @@ export function createLaneView(container, bumpers) {
     [.043,.174],[.03,.212],[.023,.248],[.023,.273],[.029,.305],[.031,.335],[.024,.365],[.01,.379],[0,.381]];
   const pinGeo = new T.LatheGeometry(profile.map(([x,y]) => new T.Vector2(x,y)), 20);
   const pinMat = new T.MeshPhysicalMaterial({
-    color: 0xfff3e3, map: art.enamel, bumpMap: art.enamel, bumpScale: .0016,
+    color: 0xfff3e3, emissive: neon ? 0x4ecdf0 : 0x000000, emissiveIntensity: .38, map: art.enamel, bumpMap: art.enamel, bumpScale: .0016,
     roughness: .34, clearcoat: .45, clearcoatRoughness: .32
   });
   pinMat.onBeforeCompile = shader => {
@@ -266,7 +267,7 @@ export function createLaneView(container, bumpers) {
     return flash;
   });
 
-  scene.add(new T.HemisphereLight(0x9dbefa, 0xb0634c, 1.3));
+  scene.add(new T.HemisphereLight(0x9dbefa, 0xb0634c, neon ? .66 : 1.3));
   const sun = new T.DirectionalLight(0xffd4a4, 1.75);
   sun.position.set(-2, 5, -17);
   sun.target.position.set(0, 0, -18.4);
@@ -283,6 +284,20 @@ export function createLaneView(container, bumpers) {
   const approachLight = new T.PointLight(0x5bc9ff, 4, 6, 2);
   approachLight.position.set(-1.2, 1.8, -.9);
   scene.add(deckLight, magentaRim, approachLight);
+  const dotPath = new T.InstancedMesh(new T.SphereGeometry(.013,8,5),
+    new T.MeshBasicMaterial({color:0xb9efd9,toneMapped:false}), 36);
+  dotPath.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  dotPath.frustumCulled = false;
+  hall.add(dotPath);
+  const dotMatrix = new T.Matrix4();
+  let previousGuide;
+  const trophy = mesh(pinGeo, new T.MeshPhysicalMaterial({
+    map:art.brass, color:0xf6c079, metalness:.73, roughness:.27, clearcoat:.65
+  }), 0,.16,18.70);
+  trophy.visible = false;
+  const trophyStand = mesh(new T.CylinderGeometry(.19,.26,.13,32), copper,0,.065,18.70);
+  trophyStand.visible = false;
+  const slotTint = new T.Color();
   const aimLine = box(cyan, 0, .012, 1, .013, .01, 2);
   const target = mesh(new T.RingGeometry(.043, .066, 24), cyan, 0, .014, 3);
   target.rotation.x = -Math.PI / 2;
@@ -325,12 +340,34 @@ export function createLaneView(container, bumpers) {
     const b = state.ball;
     const rolling = state.phase === 'roll';
     const replay = state.phase === 'replay';
+    const finale = state.phase === 'finale';
+    const big = ['strike','turkey'].includes(state.kind);
+    const highlight = finale || (replay && state.revealed && (big || state.kind === 'spare'));
+    const pulse = highlight ? (finale ? .87 : .56 + Math.sin(state.replayTime*11)*.18) : 0;
+    slotTint.set(state.color || '#63d9fc');
+    deckLight.color.set(0x66d9ff).lerp(slotTint,pulse);
+    deckLight.intensity = 4.8 + pulse * 9;
+    cyan.color.set(0x65e9fa).lerp(slotTint,pulse).multiplyScalar(2.7+pulse);
+    magenta.color.set(0xdb6eac).lerp(slotTint,pulse*.85).multiplyScalar(1.2+pulse);
+    trophy.visible = trophyStand.visible = finale;
+    if (finale) {
+      trophy.rotation.y += delta*1.8;
+      trophy.rotation.z = .18;
+      trophy.scale.setScalar(2.4);
+    }
+    if (previousGuide !== state.guide) {
+      previousGuide = state.guide;
+      dotPath.count = state.guide?.length ?? 0;
+      state.guide?.forEach((position,i)=>dotPath.setMatrixAt(i,dotMatrix.makeTranslation(position.x,.026,position.z)));
+      dotPath.instanceMatrix.needsUpdate = true;
+    }
+    dotPath.visible = state.phase === 'ready' && Boolean(state.guide);
     const z = b.z;
-    ball.position.set(b.x, b.gutter ? .032 : RADIUS, z);
+    ball.position.set(b.x, b.gutter ? RADIUS - .115*Math.min(1,Math.max(0,state.gutterAge)*5) : RADIUS, z);
     ball.rotation.x = -z / RADIUS;
     ball.rotation.z = b.x / RADIUS;
     ball.visible = z < 19.86;
-    aimLine.visible = target.visible = state.phase === 'ready';
+    aimLine.visible = target.visible = state.phase === 'ready' && !state.guide;
     aimLine.position.set(b.x + Math.tan(state.aim) * 1.46, .011, 1.46);
     aimLine.rotation.y = state.aim;
     aimLine.scale.z = 2.92;
@@ -338,7 +375,7 @@ export function createLaneView(container, bumpers) {
     for (let i = 0; i < pins.length; i++) {
       const p = state.rack[i], { turn, shape } = pins[i], shadow = contacts[i];
       const flash = sparks[i];
-      turn.visible = shadow.visible = Boolean(p);
+      turn.visible = shadow.visible = Boolean(p) && !finale;
       flash.visible = Boolean(p && p.tip > .13 && p.tip < 1.05);
       if (!p) continue;
       if (flash.visible) {
@@ -355,14 +392,20 @@ export function createLaneView(container, bumpers) {
     }
     contacts[10].visible = ball.visible && !b.gutter;
     contacts[10].position.set(b.x, .008, z);
-    if (replay) {
-      cameraWant.set(1.52, .79, -16.67);
-      lookWant.set(0, .16, -HEAD - .5);
+    if (finale) {
+      cameraWant.set(1.02,.83,-17.11);
+      lookWant.set(0,.48,-18.72);
+    } else if (replay) {
+      cameraWant.set(big ? 1.16 : 1.52, big ? .63 : .79, big ? -17.02 : -16.67);
+      lookWant.set(0, .16, -HEAD - .38);
     } else if (rolling) {
-      cameraWant.set(b.x * .6 - .14, .68, -Math.min(z - 2.8, 15.1));
+      const gutter = b.gutter && state.gutterAge >= 0;
+      const shake = gutter ? Math.sin(state.gutterAge*69)*Math.max(0,.038-state.gutterAge*.077) : 0;
+      cameraWant.set(gutter ? b.x * .6 + Math.sign(b.x)*.67 + shake : b.x*.6-.14,
+        gutter ? .93+shake : .68, -Math.min(z - 2.8, 15.1));
       lookWant.set(b.x * .23, .12, -Math.min(z + 7, 19));
     } else {
-      cameraWant.set(-.18, .87, 2.8);
+      cameraWant.set(-.23, .71, 2.42);
       lookWant.set(0, .17, -10);
     }
     const pace = 1 - Math.exp(-(replay ? 16 : 7) * delta);
