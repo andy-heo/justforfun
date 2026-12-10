@@ -34,8 +34,18 @@
 }
 .orch-concert-title h1 { margin: 0; font-size: 27px; line-height: 1.15; }
 .orch-concert .pixel-badge { background: #241c30; border-color: #9d7790; color: #ffdeaa; }
+.orch-concert-rating { position: relative; }
 .orch-concert-rating > span { display: block; font-size: 17px; color: #f0dac0; }
 .orch-concert-rating progress { height: 21px; border-color: var(--concert-edge); margin-top: 3px; }
+.orch-challenge-star {
+  position: absolute;
+  right: 4px;
+  top: -7px;
+  color: #ffdf78;
+  font-size: 28px;
+  text-shadow: 2px 2px #684026;
+  animation: orch-challenge-flash .65s steps(5, end) both;
+}
 .orch-ensemble-grade { text-align: center; }
 .orch-ensemble-grade strong { color: #a6efc9; }
 .orch-concert-track { position: absolute; inset: auto 0 0; }
@@ -50,6 +60,17 @@
   align-items: center;
 }
 .orch-marquee .pixel-badge { font-size: 17px; }
+.orch-concert .orch-challenge-complete {
+  color: #fff2b8;
+  background: #604020;
+  border-color: #eab969;
+}
+.orch-challenge-reveal { animation: orch-challenge-flash .65s steps(5, end) both; }
+@keyframes orch-challenge-flash {
+  0% { opacity: .6; filter: brightness(1.9); transform: scale(.98); }
+  42% { opacity: 1; filter: brightness(1.25); transform: scale(1.045); }
+  100% { opacity: 1; filter: none; transform: none; }
+}
 
 .orch-stations {
   position: absolute;
@@ -146,12 +167,28 @@
   text-shadow: 1px 2px 0 #321c27, -1px 1px 0 #321c27, 1px -1px 0 #321c27;
 }
 
-.orch-curtain-call { width: min(1120px, 88%); z-index: 1; padding: 20px 28px; }
-.orch-curtain-call h2 { font-size: 36px; }
-.orch-curtain-call .orch-big-grade { font-size: 106px; margin: 3px 0; animation: orch-grade-stamp .42s steps(6, end) both; }
+.orch-curtain-call { width: min(1120px, 88%); z-index: 1; padding: 22px 28px; }
+.orch-curtain-call h2 { font-size: 36px; line-height: 1.16; }
+.orch-curtain-call[data-finale]:not([data-finale=""]) .orch-finale-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 202px;
+  align-items: center;
+  gap: 24px;
+  text-align: left;
+}
+.orch-curtain-call .orch-grade-slot {
+  display: grid;
+  place-items: center;
+  height: 149px;
+  padding: 4px 8px;
+  overflow: hidden;
+  border: 1px solid #8c6a64;
+  background: radial-gradient(ellipse at 50% 46%, #51354d, #251c35 72%);
+}
+.orch-curtain-call .orch-big-grade { font-size: 91px; margin: 0; animation: orch-grade-stamp .42s steps(6, end) both; }
 
 .orch-curtain-call[data-finale=D] .orch-big-grade::after {
-  content: ''; display: inline-block; width: 70px; height: 82px; vertical-align: middle; margin-left: 19px;
+  content: ''; display: inline-block; width: 70px; height: 82px; vertical-align: middle; margin-left: 7px; transform: scale(.84);
   background:
     radial-gradient(circle at 30px 25px,#44304a 2px,transparent 3px),
     radial-gradient(circle at 43px 25px,#44304a 2px,transparent 3px),
@@ -162,9 +199,9 @@
     radial-gradient(ellipse 31px 22px at 36px 62px,#e9e7ef 92%,transparent 100%),
     linear-gradient(#604860,#604860) center 7px / 28px 13px no-repeat;
 }
-.orch-stars { color: #ffd280; font-size: 46px; letter-spacing: .24em; line-height: 1.12; }
-.orch-history { width: 47%; height: 36px; background: #251b2d; margin-top: 8px; border: 1px solid #805c72; }
-.orch-goal-recap { color: #f3d7a1; margin: 3px 0; font-size: 18px; }
+.orch-stars { color: #ffd280; font-size: 35px; letter-spacing: .24em; line-height: 1.12; margin-top: 8px; }
+.orch-history { display: block; width: 100%; height: 36px; background: #251b2d; margin-top: 13px; border: 1px solid #805c72; }
+.orch-goal-recap { color: #f3d7a1; margin: 10px 0 4px; padding: 7px 10px; font-size: 18px; border: 1px solid #805c72; }
 .orch-curtain-call .orch-player-cards { margin-top: 12px; }
 .orch-curtain-call .orch-player-cards article { gap: 5px; padding: 8px; border-color: #987884; background: #251c34; }
 .orch-award { font-size: 15px; min-height: 22px; color: #ffe097; }
@@ -179,11 +216,11 @@
   to { transform: translateY(880px) rotate(var(--turn)); opacity: 0; }
 }
 @keyframes orch-grade-stamp {
-  0% { transform: translateY(-65px) scale(1.42) rotate(-10deg); }
+  0% { transform: translateY(-37px) scale(1.13) rotate(-10deg); }
   61% { transform: translateY(7px) scale(.9) rotate(4deg); }
   100% { transform: translateY(0) scale(1) rotate(0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .orch-confetti, .orch-confetti b { display: none; }
-  .orch-curtain-call .orch-big-grade { animation: none; }
+  .orch-curtain-call .orch-big-grade, .orch-challenge-star, .orch-challenge-reveal { animation: none; }
 }

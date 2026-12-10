@@ -97,7 +97,7 @@ export function buildChart(songId, difficultyId) {
   }
   return {
     song, difficulty, spb, beatsPerBar: song.beats, bars: bars * repeat,
-    countIn: song.beats * spb, duration: beatsTotal * spb, end: beatsTotal * spb + 1.6, parts
+    countIn: song.beats * spb, duration: beatsTotal * spb, parts
   };
 }
 

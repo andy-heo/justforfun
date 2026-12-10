@@ -230,11 +230,12 @@ export function createSynth(ac, { destination = ac.destination, volume = 1 } = {
     const pattern = {
       offbeat: [[228, 0, .032]], miss: [[95, 0, .032]], good: [[530, 0, .027]],
       perfect: [[940, 0, .033], [1410, .026, .018]],
+      challenge: [[659, 0, .044], [880, .07, .042], [1175, .16, .05]],
       win: [[523, 0, .12], [659, .085, .10], [784, .17, .13], [1047, .31, .10]],
       loss: [[440, 0, .10], [330, .12, .09], [262, .24, .10]]
     }[kind];
     pattern?.forEach(([freq, dt, volume]) => tone('sine', freq, when + dt, volume, .003,
-      kind === 'win' || kind === 'loss' ? .28 : .072, master));
+      kind === 'win' || kind === 'loss' ? .28 : kind === 'challenge' ? .16 : .072, master));
   }
 
   function play(instrument, note, when, vel = 1) {

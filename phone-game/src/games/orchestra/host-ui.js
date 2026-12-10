@@ -1,6 +1,6 @@
 import { element } from '../../platform/ui.js';
 import { DRUM_NAMES, DRUM_VOICES } from './chart.js';
-import { FINALE_TITLES, PIANO_COLORS, songSections, starsFor } from './concert.js';
+import { PIANO_COLORS, songSections, starsFor } from './concert.js';
 import { H, W } from './stage.js';
 import { countdown, displayValue, instrumentIcon, meter, playerBadge, setText } from './pixel-ui.js';
 import './host.css';
@@ -38,7 +38,10 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
   const ensemble = displayValue('합주 등급', 'orch-ensemble-grade');
   const ensembleMeter = meter('함께 맞추는 정도');
   const rating = element('div', 'orch-concert-rating');
-  rating.append(element('span', '', '함께 맞춘 정도'), ensembleMeter);
+  const challengeStar = element('strong', 'orch-challenge-star', '★');
+  challengeStar.setAttribute('aria-label', '도전 성공');
+  challengeStar.hidden = true;
+  rating.append(element('span', '', '함께 맞춘 정도'), ensembleMeter, challengeStar);
   const progress = meter('곡 진행');
   const track = element('div', 'orch-concert-track');
   track.append(progress);
@@ -57,6 +60,7 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
   const section = element('span', 'pixel-badge');
   const objective = element('span', 'pixel-badge', goal ? '도전 · ' + goal.label : '');
   objective.hidden = !goal;
+  objective.setAttribute('role', 'status');
   marquee.append(section, objective);
 
   const stations = element('div', 'orch-stations');
@@ -85,6 +89,9 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
   const panel = element('section', 'pixel-panel orch-host-panel orch-curtain-call');
   const titleNode = element('h2');
   const hint = element('p', 'orch-hint');
+  const finaleHead = element('header', 'orch-finale-head');
+  const finaleCopy = element('div', 'orch-finale-copy');
+  const gradeSlot = element('div', 'orch-grade-slot');
   const grade = element('strong', 'orch-big-grade');
   const stars = element('div', 'orch-stars');
   const goals = element('p', 'orch-goal-recap');
@@ -115,7 +122,10 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
   }
   const count = countdown();
   const countLabel = element('span', 'pixel-badge orch-count-label', '박자에 맞춰 함께 준비해요');
-  panel.append(titleNode, grade, stars, hint, history, goals, cards);
+  finaleCopy.append(titleNode, hint, stars);
+  gradeSlot.append(grade);
+  finaleHead.append(finaleCopy, gradeSlot);
+  panel.append(finaleHead, history, goals, cards);
   backdrop.append(panel, confetti);
   layer.append(header, marquee, stations, backdrop, count.badge, countLabel);
   stage.append(layer);
@@ -134,6 +144,12 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     setText(ensemble.value, view.grade);
     setText(time.value, view.remaining);
     ensembleMeter.value = view.meter;
+    const achieved = view.challenge?.met === true;
+    const fresh = achieved && view.now - view.challengeAt < 1.65;
+    challengeStar.hidden = !achieved;
+    objective.classList.toggle('orch-challenge-complete', achieved);
+    objective.classList.toggle('orch-challenge-reveal', fresh);
+    if (goal) setText(objective, achieved ? '도전 성공! ★' : '도전 · ' + goal.label);
     progress.value = Math.min(1, Math.max(0, view.progress));
     const current = view.sections.findLast((item) => view.t >= item.t) ?? view.sections[0];
     const segmentTitle = setlist.length > 1
@@ -170,10 +186,11 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     if (backdrop.hidden) return;
     const finale = view.mode === 'finale';
     panel.dataset.finale = finale ? view.grade : '';
-    grade.hidden = stars.hidden = goals.hidden = cards.hidden = history.hidden = !finale;
-    const celebrating = finale && starsFor(view.grade) === 3;
+    gradeSlot.hidden = stars.hidden = cards.hidden = history.hidden = !finale;
+    goals.hidden = !finale || !goal;
+    const celebrating = finale && view.verdict.outcome === 'clear' && starsFor(view.grade) === 3;
     confetti.hidden = !celebrating;
-    setText(titleNode, finale ? FINALE_TITLES[view.grade] : view.message);
+    setText(titleNode, finale ? view.verdict.headline : view.message);
     if (!finale) { setText(hint, view.hint); return; }
     if (lastFinale === view.finaleAt) return;
     lastFinale = view.finaleAt;
@@ -182,7 +199,9 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     setText(stars, '★'.repeat(score) + '☆'.repeat(3 - score));
     setText(hint, '평균 정확도 ' + Math.round(view.ensemble * 100) + '% · 별 3개는 A부터'
       + (view.record ? ' · 방 최고 ' + view.record.grade : ''));
-    setText(goals, goal ? (view.goalMet ? '도전 성공 · ' : '다음 도전 · ') + goal.label : '');
+    goals.classList.toggle('orch-challenge-complete', achieved);
+    goals.classList.toggle('orch-challenge-reveal', fresh);
+    if (goal) setText(goals, (achieved ? '도전 성공! ★ · ' : '이번 도전 · ') + view.challenge.detail);
     for (const entry of entries) {
       setText(entry.score, entry.part.score.total(view.difficulty).toLocaleString('ko-KR'));
       setText(entry.detail, '정확도 ' + Math.round(entry.part.score.accuracy * 100) + '% · 최대 ' + entry.part.score.maxCombo + ' 콤보');

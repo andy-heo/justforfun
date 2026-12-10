@@ -1,4 +1,5 @@
 import { button, element } from '../../platform/ui.js';
+import { readRoomBest } from './concert.js';
 import { buildNotation, scorePages } from './engraving.js';
 import { buildHighlight, scheduleHighlight } from './highlight.js';
 import { ellipse } from './instruments.js';
@@ -16,6 +17,8 @@ export function createLobby(ctx) {
   const audio = ctx.audio;
   const panel = element('section', 'orchestra-preview pixel-ui pixel-panel');
   const title = element('h2');
+  const best = element('span', 'orchestra-preview-best pixel-badge');
+  best.hidden = true;
   const control = button('재생', toggle, 'pixel-button');
   control.dataset.tone = 'primary';
   const meter = element('progress', 'pixel-meter');
@@ -41,7 +44,7 @@ export function createLobby(ctx) {
   const hints = element('div', 'orchestra-role-hints');
 
   function changeOption(id, value) {
-    const group = ctx.root.parentElement;
+    const group = ctx.root.closest('.lobby-layout') ?? ctx.root.parentElement;
     const segment = group?.querySelector('[data-lobby-focus="option-' + id + '-' + value + '"]');
     if (segment) { segment.click(); return; }
     const select = group?.querySelector('select[data-option="' + id + '"]');
@@ -102,7 +105,7 @@ export function createLobby(ctx) {
   choices.append(element('h2', '', '연주할 곡을 골라요'), jackets, settings, hints);
   const header = element('header');
   const track = element('div');
-  track.append(element('span', 'orchestra-preview-label', '미리듣기'), title);
+  track.append(element('span', 'orchestra-preview-label', '미리듣기'), title, best);
   header.append(track, control);
   panel.append(header, score, meter, status);
   ctx.root.append(choices, panel);
@@ -120,6 +123,9 @@ export function createLobby(ctx) {
     for (const jacket of jacketButtons) jacket.setAttribute('aria-pressed', String(jacket.dataset.track === options.song));
     for (const pill of difficultyButtons) pill.setAttribute('aria-pressed', String(pill.dataset.difficulty === options.difficulty));
     for (const choice of displayButtons) choice.setAttribute('aria-pressed', String(choice.dataset.displayOption === (options.display ?? 'score')));
+    const record = readRoomBest(location.hash, options.song ?? SONGS[0].id);
+    best.hidden = !record;
+    if (record) best.textContent = `방 최고 ${record.grade} · ${Math.round(record.value * 100)}%`;
     if (options.song === selection) return;
     selection = options.song;
     const medley = options.song === MEDLEY;

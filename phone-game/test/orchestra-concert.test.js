@@ -1,12 +1,59 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INSTRUMENTS, playable } from '../src/games/orchestra/chart.js';
-import { FINALE_TITLES, songSections, starsFor } from '../src/games/orchestra/concert.js';
+import { finaleDeadline, FINALE_TITLES, nextGoal, songSections, starsFor, teamResult } from '../src/games/orchestra/concert.js';
 import { buildNotation } from '../src/games/orchestra/engraving.js';
 import orchestra from '../src/games/orchestra/game.js';
-import { ensembleGrade, Score } from '../src/games/orchestra/judge.js';
+import { ensembleGrade, Score, windowsFor } from '../src/games/orchestra/judge.js';
 import { buildSetlist, MEDLEY, totalNotes } from '../src/games/orchestra/setlist.js';
-import { SONGS } from '../src/games/orchestra/songs.js';
+import { DIFFICULTIES, SONGS } from '../src/games/orchestra/songs.js';
+
+test('The team verdict reports a retry for zero points and low grades without losing individual points', () => {
+  assert.deepEqual(teamResult(true, 'D', [0, 0, 0, 0]), {
+    outcome: 'failed', headline: '한 박자부터 다시 해 봐요!', score: 0, grade: 'D'
+  });
+  assert.deepEqual(teamResult(true, 'C', [79000, 25000]), {
+    outcome: 'failed', headline: '합주 등급 C · 다시 해 봐요!', score: 52000, grade: 'C'
+  });
+  assert.deepEqual(teamResult(true, 'A', [90000, 94000]), {
+    outcome: 'clear', headline: FINALE_TITLES.A, score: 92000, grade: 'A'
+  });
+  assert.deepEqual(teamResult(false), {
+    outcome: 'stopped', headline: '여기까지 연주했어요', score: null, grade: null
+  });
+});
+
+test('Finale deadlines protect the last tap and hold and close within 0.8 s of the last ensemble attack', () => {
+  for (const id of [...SONGS.map(({ id }) => id), MEDLEY]) {
+    for (const { id: difficulty } of DIFFICULTIES) {
+      const chart = buildSetlist(id, difficulty).at(-1);
+      const deadline = finaleDeadline(chart);
+      let latestAttack = 0;
+      for (const [role, notes] of Object.entries(chart.parts)) {
+        latestAttack = Math.max(latestAttack, notes.at(-1).t);
+        const tap = playable(notes).at(-1);
+        assert.ok(deadline > tap.t + windowsFor(chart.difficulty, role).good);
+        assert.ok(notes.every((note) => !note.hold || deadline > note.t + note.dur));
+      }
+      assert.ok(deadline - latestAttack < .8, `${id} ${difficulty}`);
+    }
+  }
+});
+
+test('Challenges report actual margins and only award a complete miss-free part', () => {
+  const [gradeGoal, comboGoal, cleanGoal] = [nextGoal(), nextGoal(), nextGoal()];
+  assert.equal(gradeGoal.endOnly, true);
+  assert.equal(gradeGoal.result({ letter: 'B', value: .8 }).met, false);
+  assert.match(gradeGoal.result({ letter: 'B', value: .8 }).detail, /4%p/);
+  assert.equal(gradeGoal.result({ letter: 'A', value: .86 }).met, true);
+  const score = new Score(20);
+  for (let i = 0; i < 19; i++) score.add('perfect');
+  assert.match(comboGoal.result(null, [score]).detail, /19\/20.+1개 차이/);
+  assert.equal(cleanGoal.result(null, [score]).met, false);
+  score.add('good');
+  assert.equal(comboGoal.result(null, [score]).met, true);
+  assert.equal(cleanGoal.result(null, [score]).met, true);
+});
 
 test('Full score is the default and both displays use the same leaderboard variant', () => {
   const display = orchestra.options.find(({ id }) => id === 'display');

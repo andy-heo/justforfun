@@ -25,7 +25,7 @@ export function buildSetlist(songId, difficultyId) {
     ]));
     const duration = bars * song.beats * spb;
     return {
-      ...chart, spb, bars, parts, countIn: song.beats * spb, duration, end: duration + 1.6,
+      ...chart, spb, bars, parts, countIn: song.beats * spb, duration,
       song: { ...song, bpm, chords: song.chords.slice(first % song.chords.length, first % song.chords.length + bars),
         lift: [shift], highlight: { startBar: 1, bars } }
     };

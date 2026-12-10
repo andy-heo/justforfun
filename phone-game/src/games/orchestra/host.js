@@ -8,7 +8,7 @@
 
 import { avatarForSlot } from '../../platform/player-avatar.js';
 import { INSTRUMENTS } from './chart.js';
-import { nextGoal, roomBest, scoreAwards, songSections, starsFor, STREAKS } from './concert.js';
+import { finaleDeadline, FINAL_REPORT_SLACK, nextGoal, roomBest, scoreAwards, songSections, starsFor, STREAKS, teamResult } from './concert.js';
 import { buildSetlist, MEDLEY_TITLE, totalNotes } from './setlist.js';
 import { planBot } from './bot.js';
 import { PartJudge, Score, ensembleGrade, meterStep, windowsFor } from './judge.js';
@@ -21,11 +21,15 @@ const LOOKAHEAD = .3;
 const SILENT_AFTER = 2.5;
 const BOT_SKILL = { piano: .95, drum: .9, guitar: .93, bell: .88 };
 const hostNow = () => performance.now() / 1000;
-const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+const minutes = (seconds) => {
+  const whole = Math.ceil(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+};
 
 export function createGame(ctx) {
   const program = ctx.options?.song;
   const setlist = buildSetlist(program, ctx.options?.difficulty);
+  const endAt = finaleDeadline(setlist.at(-1));
   let chapter = 0;
   let chart = setlist[0];
   const difficulty = chart.difficulty;
@@ -39,7 +43,9 @@ export function createGame(ctx) {
   const goal = ctx.demo ? null : nextGoal();
   let awards = new Map();
   let record = null;
-  let goalMet = false;
+  let challenge = null;
+  let challengeAt = null;
+  let verdict = null;
   const ac = ctx.audio ?? null;
   const synth = ac ? createSynth(ac, { volume: GAME_VOLUME }) : null;
   synth?.prepare(setlist.flatMap((piece) => piece.parts.guitar));
@@ -147,6 +153,7 @@ export function createGame(ctx) {
     phaseAt += delay;
     if (T0 !== null) T0 += delay;
     if (finaleAt) finaleAt += delay;
+    if (challengeAt !== null) challengeAt += delay;
     if (noHumanSince !== null) noHumanSince += delay;
     for (const part of parts) {
       if (part.action) part.action.at += delay;
@@ -167,6 +174,16 @@ export function createGame(ctx) {
     bestPerfect: part.score.bestPerfect
   });
   const ensemble = () => ensembleGrade(parts.filter((part) => part.owner).map((part) => part.score));
+
+  function updateChallenge(finalGrade = null) {
+    if (!goal || (goal.endOnly && !finalGrade) || (challenge?.met && !finalGrade)) return;
+    const report = goal.result(finalGrade, humans().map((part) => part.score));
+    if (report.met && !challenge?.met) {
+      challengeAt = hostNow();
+      if (synth && !finalGrade) synth.cue('challenge', ac.currentTime + .01);
+    }
+    if (finalGrade || report.met) challenge = report;
+  }
 
   function setupFor(part) {
     return {
@@ -193,6 +210,7 @@ export function createGame(ctx) {
       part.cueAt = now;
       synth.cue(grade, ac.currentTime + .004);
     }
+    if (!part.bot && !part.computer) updateChallenge();
   }
 
   function onHit(part, event) {
@@ -265,11 +283,13 @@ export function createGame(ctx) {
     phase = 'finale';
     finaleAt = hostNow();
     const grade = ensemble();
-    if (synth && !ctx.demo) synth.cue(starsFor(grade.letter) >= 2 ? 'win' : 'loss', ac.currentTime + .01);
+    verdict = teamResult(true, grade.letter, parts.filter((part) => part.owner).map((part) => part.score.total(difficulty)));
+    if (synth && !ctx.demo) synth.cue(verdict.outcome === 'clear' ? 'win' : 'loss', ac.currentTime + .01);
     awards = scoreAwards(parts);
     if (!ctx.demo) record = roomBest(location.hash, program ?? chart.song.id, grade.letter, grade.value);
-    goalMet = goal?.met(grade, humans().map((part) => part.score)) ?? false;
-    for (const part of humans()) tell(part, { type: 'final', ...stats(part), ensemble: grade.letter, ensembleValue: grade.value, stars: starsFor(grade.letter), awards: awards.get(part.owner.id), instrument: part.inst.id });
+    updateChallenge(grade);
+    for (const part of humans()) tell(part, { type: 'final', ...stats(part), ensemble: grade.letter, ensembleValue: grade.value,
+      headline: verdict.headline, stars: starsFor(grade.letter), awards: awards.get(part.owner.id), instrument: part.inst.id });
   }
 
   function resultRows() {
@@ -282,12 +302,12 @@ export function createGame(ctx) {
       const accuracy = Math.round((part?.score.accuracy ?? 0) * 100);
       const combo = part?.score.maxCombo ?? 0;
       const instrument = part?.inst.name ?? '';
-      const award = awards.get(player.id)?.[0];
+      const distinctions = awards.get(player.id) ?? [];
       const points = part?.score.total(difficulty) ?? 0;
       const place = ranks.filter((score) => score > points).length + 1;
       const recap = completedShow
         ? `${instrument} 정확도 ${accuracy}% · 최고 ${combo}콤보 · 합주 ${grade.letter} · 별 ${starsFor(grade.letter)}/3${best}`
-          + (award ? ' · ' + award : '')
+          + (distinctions.length ? ' · ' + distinctions.join(' · ') : '')
         : `중간 종료 · ${instrument} 정확도 ${accuracy}% · 최고 ${combo}콤보`;
       return { playerId: player.id, score: completedShow && part?.score.counted ? points : null, place, recap, detail: recap };
     });
@@ -296,7 +316,7 @@ export function createGame(ctx) {
   function finishNow() {
     if (finished) return;
     finished = true;
-    ctx.finish(resultRows());
+    ctx.finish(resultRows(), { team: verdict ?? teamResult(false) });
   }
 
   // ── 폰이 보내는 말 ───────────────────────────────────────
@@ -336,7 +356,7 @@ export function createGame(ctx) {
         if (phase === 'play' && !ctx.paused) onMiss(part, event);
         break;
       case 'rel':
-        if (!ctx.paused) onRelease(part, event);
+        if (phase === 'play' && !ctx.paused) onRelease(part, event);
         break;
       default:
     }
@@ -364,6 +384,7 @@ export function createGame(ctx) {
     }
     if (phase !== 'play') return;
     const st = now - T0;
+    const finalBeat = chapter === setlist.length - 1 && st > endAt;
 
     // 폰이 오래 조용하면 컴퓨터가 대신 쳐요. 돌아오면 다시 넘겨줘요.
     for (const part of humans()) {
@@ -421,7 +442,7 @@ export function createGame(ctx) {
     // 늦게라도 소식이 없는 음표는 놓친 것으로 세요 (놓친 음표는 소리가 없어요).
     for (const part of humans()) {
       if (part.computer) continue;
-      for (const i of part.judge.sweep(st, .6)) resolve(part, i, 'miss');
+      for (const i of part.judge.sweep(st, finalBeat ? FINAL_REPORT_SLACK : .6)) resolve(part, i, 'miss');
     }
 
     // 사람이 모두 나가 버리면 조금 기다렸다가 끝내요.
@@ -436,7 +457,7 @@ export function createGame(ctx) {
       completed += chart.duration;
       chart = setlist[++chapter];
       startSong(true);
-    } else if (st > chart.end) enterFinale();
+    } else if (finalBeat) enterFinale();
   }
 
   const interval = setInterval(tick, 20);
@@ -459,7 +480,7 @@ export function createGame(ctx) {
     const mode = phase;
     const beat = ((t / chart.spb) % 1 + 1) % 1;
     const view = {
-      clean: ctx.presentation === 'hero' || ctx.presentation === 'clean', hero: ctx.presentation === 'hero', display, now, t, mode, difficulty, chart, chapter, sections, history, awards, record, goalMet, finaleAt,
+      clean: ctx.presentation === 'hero' || ctx.presentation === 'clean', hero: ctx.presentation === 'hero', display, now, t, mode, difficulty, chart, chapter, sections, history, awards, record, challenge, challengeAt, verdict, finaleAt,
       meter, grade: grade.letter, ensemble: grade.value,
       progress: phase === 'play' || phase === 'finale' ? (completed + Math.max(0, t)) / totalDuration : 0,
       remaining: minutes(Math.max(0, totalDuration - completed - Math.max(0, t))),

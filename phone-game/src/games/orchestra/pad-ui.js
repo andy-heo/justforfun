@@ -72,7 +72,7 @@ export function createPadHud(wrap, instrument, color, name, guide, player) {
     beat.hidden = ended;
     finalGrade.group.hidden = !ended;
     finalScore.group.hidden = !ended;
-    setText(title, ended ? FINALE_TITLES[final?.ensemble ?? letter] : '연주 준비');
+    setText(title, ended ? final?.headline ?? FINALE_TITLES[final?.ensemble ?? letter] : '연주 준비');
     if (ended) {
       setText(finalGrade.value, final?.ensemble ?? letter);
       setText(finalGrade.caption, '★'.repeat(final?.stars ?? 0) + '☆'.repeat(3 - (final?.stars ?? 0)));
