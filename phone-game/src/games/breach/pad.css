@@ -22,7 +22,7 @@
   background: var(--slot); color: #152236; font-size: 21px; font-weight: 900;
 }
 .bc-slot-chosen { grid-template-rows: 22px auto; padding: 2px 0; font-size: 12px; }
-.bc-slot-chosen .room-avatar { font-size: 19px; }
+.bc-slot-chosen .room-avatar { --room-avatar-size: 22px; }
 .bc-name { display: grid; min-width: 0; flex: 1; }
 .bc-name small { color: var(--bc-mint); font-size: 12px; font-weight: 800; }
 .bc-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
@@ -96,6 +96,7 @@
   background: #266687; font: 800 10px/1 system-ui; border: 1px solid #9ffafc;
 }
 .bc-targets i[data-active=true]:not([data-kind=ally]) { box-shadow: 0 0 11px #ff8984; border: 2px solid #ff9988; }
+.bc-targets i[data-kind=practice] { width: 23px; height: 23px; border: 2px dashed #a5fce5; background: #80eec32a; box-shadow: 0 0 14px #80eec370; }
 .bc-readout {
   display: grid; justify-items: center; gap: 1px; position: absolute; bottom: 14px; left: 9px; right: 9px;
   text-shadow: 0 2px 4px #05121b; line-height: 1.15;

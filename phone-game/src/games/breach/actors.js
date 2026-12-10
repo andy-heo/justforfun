@@ -1,4 +1,4 @@
-import { DynamicDrawUsage, ExtrudeGeometry, Group, InstancedMesh, Shape, TorusGeometry, Vector3 } from 'three';
+import { DynamicDrawUsage, ExtrudeGeometry, Group, InstancedMesh, MeshBasicMaterial, Shape, TorusGeometry, Vector3 } from 'three';
 
 export function createActors(kit) {
   const { material: m, box, bevel, tube, round, primitive } = kit;
@@ -8,6 +8,7 @@ export function createActors(kit) {
   const litCore = m(0x78f3e3, 'light');
   const chargingCore = m(0xff6640, 'light');
   const dimCore = m(0x283447, 'metal');
+  const hotCore = m(0xfff6df, 'light');
   const torus = kit.ownGeometry(new TorusGeometry(.46, .042, 6, 18));
   const plate = new Shape();
   plate.moveTo(-1.21, -.37);
@@ -44,7 +45,8 @@ export function createActors(kit) {
     const guard = target.kind === 'guard';
     const shield = target.archetype === 'shield';
     const sentry = target.archetype === 'sentry';
-    const paint = m(shield ? 0x45617c : sentry ? 0x654c93 : 0x286e79, 'gloss');
+    const paint = m(shield ? 0x45617c : sentry ? 0x575ab5 : 0x258a79, 'gloss');
+    const band = m(shield ? 0xe5aa57 : sentry ? 0xffbde0 : 0x75e7d0, 'light');
     const gold = m(0xffb04c, 'light');
     const brace = m(0xc1a782, 'metal');
     const secondary = m(0xa76854, 'metal');
@@ -91,6 +93,7 @@ export function createActors(kit) {
       round(elbow, guard ? black : skin, side * .071, -.311, .158, .201, .252, .21);
       if (guard) {
         bevel(shoulder, paint, side * .014, .021, .012, .377, .247, .375).rotation.z = side * .16;
+        box(shoulder, band, side * .025, .033, .196, .195, .045, .023);
         bevel(elbow, black, side * .038, -.09, .177, .238, .285, .30);
         box(elbow, chargingCore, side * .038, -.059, .335, .121, .040, .026);
         if (shield) {
@@ -194,26 +197,36 @@ export function createActors(kit) {
 
   function pool(parent, models) {
     const batches = new Map();
+    const flashParts = new Map();
+    const flashMaterial = new MeshBasicMaterial({
+      color: 0xfff4db, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
     for (const model of models) {
       model.group.traverse((part) => {
         if (!part.isMesh) return;
         const key = part.geometry.id + ':' + part.material.id;
         if (!batches.has(key)) batches.set(key, []);
         batches.get(key).push({ part, model });
+        if (!part.material.transparent) {
+          if (!flashParts.has(part.geometry)) flashParts.set(part.geometry, []);
+          flashParts.get(part.geometry).push({ part, model });
+        }
       });
     }
-    const meshes = [...batches.values()].map((parts) => {
+    function batch(parts, material) {
       const { part } = parts[0];
-      const instances = new InstancedMesh(part.geometry, part.material, parts.length);
+      const instances = new InstancedMesh(part.geometry, material, parts.length);
       instances.count = 0;
       instances.instanceMatrix.setUsage(DynamicDrawUsage);
       instances.frustumCulled = false;
-      instances.castShadow = Boolean(part.material.isMeshStandardMaterial && !part.material.transparent);
+      instances.castShadow = Boolean(material.isMeshStandardMaterial && !material.transparent);
       parent.add(instances);
       return { instances, parts };
-    });
+    }
+    const meshes = [...batches.values()].map((parts) => batch(parts, parts[0].part.material));
+    const flashes = [...flashParts.values()].map((parts) => batch(parts, flashMaterial));
     return {
-      frame() {
+      frame(elapsed) {
         for (const { instances, parts } of meshes) {
           let count = 0;
           for (const { model, part } of parts) {
@@ -225,12 +238,24 @@ export function createActors(kit) {
           instances.count = count;
           instances.instanceMatrix.needsUpdate = true;
         }
+        for (const { instances, parts } of flashes) {
+          let count = 0;
+          for (const { part, model } of parts) {
+            const { target } = model;
+            if (!model.group.visible || !target.lastWeak || target.freezeUntil - elapsed < .027) continue;
+            if (part.userData.closedOnly && target.open !== false) continue;
+            instances.setMatrixAt(count++, part.matrixWorld);
+          }
+          instances.count = count;
+          if (count) instances.instanceMatrix.needsUpdate = true;
+        }
       },
       dispose() {
-        for (const { instances } of meshes) {
+        for (const { instances } of [...meshes, ...flashes]) {
           instances.removeFromParent();
           instances.dispose();
         }
+        flashMaterial.dispose();
       }
     };
   }
@@ -301,12 +326,32 @@ export function createActors(kit) {
     return { group, gem, ring, cage };
   }
 
-  function coreState(model, target, time) {
+  function coreState(model, target, time, frozen) {
     const charge = target.victim !== null;
-    model.gem.material = target.hp ? charge ? chargingCore : litCore : dimCore;
-    model.gem.scale.setScalar(target.hp ? .42 + Math.sin(time * (charge ? 17 : 5)) * .037 : .34);
-    model.cage.rotation.z = time * (charge ? 2.7 : .94);
+    model.gem.material = frozen ? hotCore : target.hp ? charge ? chargingCore : litCore : dimCore;
+    if (!frozen) {
+      model.gem.scale.setScalar(target.hp ? .42 + Math.sin(time * (charge ? 17 : 5)) * .037 : .34);
+      model.cage.rotation.z = time * (charge ? 2.7 : .94);
+    }
   }
 
-  return { person, posed, pool, drone, core, coreState };
+  function practice(parent, target) {
+    const mount = new Group();
+    mount.position.set(target.x, 0, target.z - .32);
+    parent.add(mount);
+    bevel(mount, black, 0, .12, 0, 1.42, .24, .86).castShadow = true;
+    bevel(mount, steel, 0, .82, -.12, .20, 1.40, .23).castShadow = true;
+    const panel = bevel(mount, black, 0, target.y, 0, 1.68, 1.42, .22);
+    panel.rotation.z = .105;
+    for (const side of [-1, 1]) {
+      box(mount, litCore, side * .66, target.y + side * .061, .13, .08, .50, .05);
+      bevel(mount, steel, side * .34, .32, -.11, .75, .12, .21).rotation.z = side * .43;
+    }
+    const model = core(mount);
+    model.group.position.set(0, target.y, .16);
+    model.group.scale.setScalar(1.24);
+    return model;
+  }
+
+  return { person, posed, pool, drone, core, coreState, practice };
 }

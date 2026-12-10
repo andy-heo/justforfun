@@ -10,6 +10,8 @@ export const WIPE_SECONDS = 14;
 const RESERVE_SECONDS = 6;
 const LINK_SECONDS = 10;
 export const SHOT_INTERVAL = .125;
+export const WARMUP_SECONDS = 12;
+export const WEAK_HIT_STOP = .086;
 const SILENCE_SECONDS = 18;
 const MISSION_SECONDS = 330;
 
@@ -28,17 +30,20 @@ const DIFFICULTY = {
 
 export const encounter = (floor, wave, count, difficulty) => makeEncounter(floor, wave, count, DIFFICULTY[difficulty] ?? DIFFICULTY.normal);
 
-export function createMission(ids, options) {
+export function createMission(ids, options, warmup = false) {
   const difficulty = game.variant(options);
   const settings = DIFFICULTY[difficulty];
   return {
-    difficulty, settings, floor: 0, wave: 0, targets: [], phase: 'travel', phaseAt: 0, clock: 0,
+    difficulty, settings, floor: 0, wave: 0,
+    targets: warmup ? [{ id: -1, kind: 'practice', x: 0, y: 1.68, z: 5.7, hp: 1, victim: null, hitAt: -Infinity }] : [],
+    phase: warmup ? 'practice' : 'travel', phaseAt: 0, clock: 0, operationAt: 0, readyAt: null,
     elapsed: 0, wipe: 0, wipeLimit: 0, silence: 0, result: null, nextVictim: 0, reserve: settings.reserve,
     zones: 0, slowUntil: 0,
     players: ids.map((id) => ({
       id, hp: settings.hp, ammo: MAGAZINE, progress: 0, mode: 'ready',
       linkTarget: null, linkProgress: 0, assistTo: null, assistUntil: 0, assisted: 0, contributors: new Set(),
       lastShot: -Infinity, connected: true, flashAt: -Infinity, protectedUntil: 0,
+      practice: warmup ? 'aim' : null,
       shots: 0, hits: 0, weak: 0, combo: 0, best: 0, comboPoints: 0, damage: 0, penalties: 0,
       covers: 0, saves: 0, kills: 0
     }))
@@ -131,6 +136,7 @@ export function recover(mission, source, count, assist = true) {
     player.mode = 'ready';
     player.progress = 0;
     player.ammo = MAGAZINE;
+    if (player.practice === 'reload') player.practice = 'ready';
     events.push({ type: 'reload', player });
   }
   return events;
@@ -152,6 +158,16 @@ export function damage(mission, player) {
 
 export function shoot(mission, player, hit) {
   if (mission.result || player.mode !== 'ready' || mission.elapsed - player.lastShot < SHOT_INTERVAL) return null;
+  if (mission.phase === 'practice') {
+    if (player.practice !== 'aim' || mission.clock < .48) return null;
+    player.lastShot = mission.elapsed;
+    if (hit?.target.kind !== 'practice') return { kind: 'miss' };
+    hit.target.hitAt = mission.clock;
+    player.ammo = MAGAZINE - 1;
+    beginReload(player);
+    player.practice = 'reload';
+    return { kind: 'practice' };
+  }
   player.lastShot = mission.elapsed;
   player.ammo--;
   player.shots++;
@@ -180,7 +196,7 @@ export function shoot(mission, player, hit) {
   const previous = livePoints(player);
   target.hitAt = mission.clock;
   target.lastWeak = weak;
-  target.freezeUntil = mission.elapsed + (weak ? .073 : .028);
+  target.freezeUntil = mission.elapsed + (weak ? WEAK_HIT_STOP : .028);
   player.hits++;
   if (weak) player.weak++;
   if (protectedId !== null) player.covers++;
@@ -230,7 +246,23 @@ export function advance(mission, dt) {
 
   mission.clock += dt * (mission.wipe > 0 ? .25 : mission.elapsed < mission.slowUntil ? .42 : 1);
   const t = mission.clock - mission.phaseAt;
-  if (mission.phase === 'travel' && t >= travelTime(mission)) {
+  if (mission.phase === 'practice') {
+    if (mission.players.every(({ practice }) => practice === 'ready')) mission.readyAt ??= mission.clock + .65;
+    if (t < WARMUP_SECONDS && (mission.readyAt === null || mission.clock < mission.readyAt)) return events;
+    mission.operationAt = mission.elapsed;
+    mission.targets = [];
+    mission.phase = 'travel';
+    mission.phaseAt = mission.clock;
+    for (const player of mission.players) {
+      player.practice = null;
+      player.mode = 'ready';
+      player.progress = 0;
+      player.ammo = MAGAZINE;
+      player.lastShot = -Infinity;
+      player.protectedUntil = mission.elapsed + travelTime(mission) + 6;
+    }
+    events.push({ type: 'practice-end' });
+  } else if (mission.phase === 'travel' && t >= travelTime(mission)) {
     mission.targets = encounter(mission.floor, mission.wave, mission.players.length, mission.difficulty);
     mission.phase = 'fight';
     mission.phaseAt = mission.clock;
@@ -293,7 +325,7 @@ export function livePoints(player) {
 export function scoreFor(mission, player) {
   const accuracy = player.shots ? player.hits / player.shots : 0;
   const completion = mission.result === 'clear' && player.hits > 0
-    ? 1450 + Math.max(0, 1700 - mission.elapsed * 12)
+    ? 1450 + Math.max(0, 1700 - (mission.elapsed - mission.operationAt) * 12)
     : 0;
   const score = livePoints(player) + accuracy * 650 + completion - player.penalties * 430 - player.damage * 65;
   return { score: Math.max(0, Math.round(score)), accuracy: Math.round(accuracy * 100) };
