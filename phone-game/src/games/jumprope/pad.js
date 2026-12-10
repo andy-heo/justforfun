@@ -4,6 +4,7 @@ import { Impulse } from '../logroll/impulse.js';
 import { ropeProgress, rules } from './logic.js';
 import '../../platform/pixel.css';
 import '../redlight/style.css';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { nameOf } from '../redlight/broadcast.js';
 import { vibrate } from '../redlight/feedback.js';
 
@@ -12,9 +13,15 @@ export function createPad(ctx) {
   root.className = 'party-control rope-control pixel-ui';
   root.style.setProperty('--slot', ctx.player.color);
   root.innerHTML = '<p></p><h2 role="status">폰을 꽉 잡아요</h2><div class="rope-dial" aria-label="줄 타이밍"><strong>0회</strong><i></i></div><button class="pixel-button" data-tone="primary" disabled>뛰어요</button>';
+  const verdict = document.createElement('div');
+  verdict.className = 'rope-verdict';
+  verdict.hidden = true;
+  verdict.setAttribute('aria-hidden','true');
+  root.append(verdict);
   ctx.root.append(root);
   const [name, label, dial, button] = root.children;
-  name.textContent = nameOf(ctx.player);
+  if (ctx.player.avatar) name.append(avatarIcon(ctx.player.avatar));
+  name.append(nameOf(ctx.player));
   const now = () => performance.now() / 1000;
   const clock = new ClockEstimator();
   const detector = new Impulse();
@@ -28,7 +35,7 @@ export function createPad(ctx) {
   let nextJump = 0;
   let allowed = false;
   function sendJump(t) {
-    if (!allowed || t < nextJump) return;
+    if (ctx.paused || !allowed || t < nextJump) return;
     const at = clock.hostTime(t);
     if (at === null) return;
     if (ctx.send({ type: 'jump', at })) {
@@ -46,6 +53,15 @@ export function createPad(ctx) {
     if (s?.type !== 'status') return;
     allowed = !s.count && !s.closed;
     measurement = s;
+    verdict.textContent = ({clean:'✓', early:'←', late:'→', miss:'×'})[s.verdict] ?? '';
+    verdict.hidden = !verdict.textContent || s.closed;
+    root.dataset.verdict = verdict.hidden ? '' : s.verdict;
+    button.hidden = !!s.closed;
+    if (s.closed) {
+      label.textContent = '우리 팀 최고 ' + s.best + '회!';
+      dial.firstElementChild.textContent = s.best + '회';
+      return;
+    }
     root.dataset.phase = s.verdict ? (s.verdict === 'clean' ? 'go' : 'red') : '';
     dial.firstElementChild.textContent = s.streak + '회';
     label.textContent = s.count ? s.count + ' · 폰을 꽉 잡아요' : s.reason || s.streak + '회 연속 · ' + (fallback ? '줄을 보고 눌러요' : s.cue);

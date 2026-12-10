@@ -3,7 +3,7 @@ import * as T from 'three';
 import { round } from '../logroll/round.js';
 import { judgeJump, nextBeat, ropeProgress, rules, scoreBeat } from './logic.js';
 import game from './game.js';
-import { chips, projectChips } from '../redlight/broadcast.js';
+import { chips, projectChips, nameOf } from '../redlight/broadcast.js';
 import { signal } from '../redlight/feedback.js';
 
 const reasons = { early: '너무 일찍 뛰었어요', late: '조금 늦었어요', miss: '뛰지 않았어요' };
@@ -19,12 +19,18 @@ export function createGame(ctx) {
     let assessed = false;
     let played = false;
     let finishedAt = Infinity;
-    const tags = chips(hud, entries.map(e => ({ ...e, height: 2.35 })));
+    const tags = chips(hud, entries.map(e => ({ ...e, height: 2.83 })));
     let hearts = 3;
     let milestone = -99;
     let warning = -1;
     const crowd = [];
     let tripAt = -100;
+    let court, nightSky, sunset;
+    const scorecard = document.createElement('aside');
+    scorecard.className = 'rope-team-card pixel-panel';
+    scorecard.hidden = true;
+    hud.append(scorecard);
+    const mode = ctx.options.trip ?? 'hearts';
     const reset = () => {
       state.streak = state.best = index = 0;
       prior = .65;
@@ -61,7 +67,13 @@ export function createGame(ctx) {
     const direction = new T.Vector3();
     if (world) {
       const { scene, box, cylinder, person, mesh } = world;
-      world.art.surface(box(16, .27, 11, '#9bc0b8', scene, 0, -.39, 0).material, 'surface', 4);
+      nightSky = world.art.texture('night');
+      if (nightSky) {
+        nightSky.repeat.set(.9, .57);
+        nightSky.offset.set(.05, .11);
+      }
+      court = box(16, .27, 11, '#9bc0b8', scene, 0, -.39, 0);
+      world.art.surface(court.material, 'surface', 4);
       world.art.sign(scene, -5.5, .34, -6.42, 0, 1.18);
       world.art.sign(scene, 5.5, .34, -6.42, 0, 1.18);
       for (const x of [-9.45, 9.45]) {
@@ -207,7 +219,7 @@ export function createGame(ctx) {
             if (state.streak % 5 === 0) {
               milestone = t;
               cue('win');
-              world?.effects.burst(0, 2.4, -1, 'cheer', 35);
+              for (const x of [-4.4, 0, 4.4]) world?.effects.burst(x, 4.4, .5, 'cheer', 36);
             }
           } else {
             hearts--;
@@ -216,11 +228,11 @@ export function createGame(ctx) {
               e.trips++;
               e.trip = t;
               e.reason = verdicts[i];
-              signal(e.p, 'hit');
+              signal(e.p, e.verdict === 'late' ? 'late' : 'hit');
             }
             tripAt = t;
             cue('hit');
-            if (!ctx.demo && (ctx.options.trip === 'end' || ctx.options.trip === 'hearts' && hearts <= 0)) finishedAt = t + 2.4;
+            if (!ctx.demo && (mode === 'end' || mode === 'hearts' && hearts <= 0)) finishedAt = t + 2.4;
           }
           for (const e of entries) e.jumps = e.jumps.filter(at => at > beat.at + rules.late - rules.lead);
         }
@@ -229,10 +241,23 @@ export function createGame(ctx) {
           beat = nextBeat(prior, ++index);
           played = assessed = false;
         }
-        drawRope(t - tripAt < .085 ? tripAt : t);
+        const afterTrip = t - tripAt;
+        const afterMilestone = t - milestone;
+        drawRope(afterTrip < .11 ? tripAt : t);
+        const night = t >= 25;
+        if (court) {
+          if (!sunset && world.scene.background?.isTexture && world.scene.background !== nightSky) sunset = world.scene.background;
+          if (night && nightSky?.image) world.scene.background = nightSky;
+          else if (!night && sunset) world.scene.background = sunset;
+          world.sun.color.set(night ? '#bad4ff' : '#fff0cc');
+          const strength = Math.max(0, 1-afterMilestone * 1.1);
+          rope.material.emissiveIntensity = .27 + strength * 2.2;
+          world.scene.backgroundIntensity = night ? .62 : .93;
+          court.material.color.set(night ? '#8c91ce' : '#9bc0b8');
+        }
         if (world) {
           const nudge = Math.max(0,.31-(t-tripAt));
-          world.camera.position.set(2.2+Math.sin(t*48)*nudge,4.4+nudge*.13,12.9);
+          world.camera.position.set((ctx.presentation === 'hero' ? .8 : 2.2)+Math.sin(t*48)*nudge,4.4+nudge*.13,12.9 - .4 * Math.max(0,1-afterMilestone));
           world.camera.lookAt(0,1.75,0);
           crowd.forEach((actor,i) => actor.pose(t-milestone < 1.6 ? 'cheer' : t-tripAt < .55 ? 'flail' : 'balance', t+i*.3,.23));
         }
@@ -266,22 +291,31 @@ export function createGame(ctx) {
         const mark = { normal: '♪', double: '×2', pause: 'Ⅱ', fake: '?' }[beat.kind];
         hud.dataset.phase = t-tripAt < .45 ? 'red' : 'go';
         view(t-milestone < 1 ? '✦ ' + state.streak + '회! ✦' : state.streak + '회 · 최고 ' + state.best + '회',
-          (ctx.options.trip === 'hearts' ? '♥'.repeat(Math.max(0,hearts)) + ' · ' : '') + mark + ' ' + rhythms[beat.kind]);
+          (mode === 'hearts' ? '♥'.repeat(Math.max(0,hearts)) + ' · ' : '') + mark + ' ' + (t >= 25 ? '야간 · ' : '') + rhythms[beat.kind]);
         return t >= finishedAt;
       },
-      podiumTitle: () => '함께 최고 ' + state.best + '회!',
-      podiumHint: () => state.best ? '박자를 맞췄어요!' : '다음번에 함께 뛰어요',
+      success: () => state.best >= 4,
+      podiumTitle: () => state.best <= 3 ? '다시 도전해요!' : state.best < 10 ? '좋았어요!' : '최고의 팀이에요!',
+      podiumHint: () => '우리 팀 최고 ' + state.best + '회!',
       podium(stars, age, dt) {
+        if (scorecard.hidden) {
+          const mvp = [...entries].sort((a,b) => b.clean - a.clean || a.trips - b.trips)[0];
+          const tripped = [...entries].sort((a,b) => b.trips - a.trips)[0];
+          scorecard.textContent = '★'.repeat(state.best >= 10 ? 3 : state.best >= 4 ? 2 : 1) + ' · 최고 ' + state.best +
+            '회 · 가장 정확한 친구 ' + nameOf(mvp.p) + ' · 가장 많이 걸린 친구 ' + nameOf(tripped.p) + ' ' + tripped.trips + '회';
+          scorecard.hidden = false;
+        }
+        tags.forEach(tag => { tag.node.hidden = true; });
         if (!world) return;
         world.camera.position.lerp(new T.Vector3(2.15, 3.85, 9.2), 1 - Math.exp(-dt * 3));
         world.camera.lookAt(0, 1.5, 0);
         rope.visible = false;
         for (const e of stars) {
           e.actor.root.position.y = -.24 + .14 * Math.abs(Math.sin(age * 9));
-          if (!state.best) e.actor.pose('sad', age);
+          if (state.best < 4) e.actor.pose('sad', age);
         }
       },
-      result(e) { return { score: state.best, detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
+      result(e) { return { score: state.best, recap: '팀 최고 ' + state.best + '회 · 성공 ' + e.clean + '회 · 걸림 ' + e.trips + '회', detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
       status(e, t) {
         return { verdict: t-e.checkedAt < .58 ? e.verdict : '', best: state.best, streak: state.streak, progress: ropeProgress(t, beat),
           beat: { ...beat, at: roundView.begin + beat.at }, cue: rhythms[beat.kind],

@@ -38,3 +38,5 @@ The scene atlas was sliced into tiles. Relief maps are grayscale derivatives of 
 ## Shared illustrated characters and vegetation
 
 This game loads the character, expression, and tree sheets from Red Light. [Prompts and packaging details](../../redlight/assets/SOURCES.md)
+
+- `night.webp` — OpenAI ImageGen, in-house generated bitmap. Prompt: Edit this exact painterly Korean school roof backdrop into a festival blue hour panorama. Keep the horizon height and underlying mountain silhouettes, all perspective, same balanced composition. Indigo sky with nuanced violet cloud bands, small warm amber lights scattered within the distant town and trees, atmospheric periwinkle mountain haze and a few first stars, legible gentle values so the foreground game remains readable. This is a wide background plate only, with no court, people, text, brands or new close objects. Match the brushwork and paper texture of the reference.

@@ -7,3 +7,11 @@
 .jumprope-hud[data-phase=red]{box-shadow:inset 0 0 8vmin #cc2644a8}
 .party-last-seconds .party-clock{border-color:#ff9499;animation:party-pulse .7s alternate infinite}
 @keyframes party-pulse{to{background:#72293f}}
+
+.rope-control{position:relative;isolation:isolate}
+.rope-verdict{pointer-events:none;position:absolute;inset:0;display:grid;place-items:center;font-size:min(37vw,150px);z-index:2;color:#e9ffdc;text-shadow:0 4px 0 #2a443c;background:#0b5422b8}
+.rope-verdict[hidden]{display:none}
+.rope-control[data-verdict=miss] .rope-verdict{background:#87091ace;color:#ffd4ca}
+.rope-control[data-verdict=early] .rope-verdict,.rope-control[data-verdict=late] .rope-verdict{background:#7d4710cb;color:#fff1ae}
+.rope-team-card{position:absolute;bottom:16%;left:50%;transform:translateX(-50%);padding:1em 1.6em;text-align:center;color:#fff1b2;font-size:clamp(16px,2vw,29px);width:max-content;max-width:84%}
+.rope-team-card[hidden]{display:none}
