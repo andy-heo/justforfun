@@ -26,7 +26,7 @@ export function characterMotion(target, floor, wave, clock, encounterAge, evacua
   const { id, x, z, kind, victim, hitAt, downAt, firedAt, lastWeak } = target;
   const pedestrian = kind === 'civilian';
   const side = x === 0 ? (id % 2 ? 1 : -1) : Math.sign(x);
-  const entrance = pedestrian ? 'rescue' : entranceFor(floor, wave, id);
+  const entrance = pedestrian ? 'rescue' : target.archetype === 'runner' ? 'slide' : entranceFor(floor, wave, id);
   const entryLength = .79 + id % 3 * .085;
   const enter = clamp(encounterAge / entryLength);
   const arrival = smooth(enter);
@@ -104,6 +104,37 @@ export function characterMotion(target, floor, wave, clock, encounterAge, evacua
     tilt = maneuvre * .39 * side;
     stride = maneuvre * .43;
     turn += maneuvre * .28 * side;
+  }
+
+  if (pedestrian && target.crossing && downAt === null && !evacuating) {
+    const dash = smooth((encounterAge - 1.22) / 2.02);
+    moveX = x * (1 - 2 * dash);
+    turn = side * 1.12;
+    if (dash > 0 && dash < 1) {
+      stride = .89;
+      crouch = .1;
+      waveHand = 0;
+      crawl = 0;
+    }
+  } else if (target.archetype === 'runner' && downAt === null && enter >= 1) {
+    const charge = clamp((encounterAge - target.attack + target.windup) / target.windup);
+    const advance = charging ? smooth(charge) * 3.15 : 0;
+    moveX += side * Math.sin(encounterAge * 1.34) * .71;
+    moveZ += advance;
+    stride = charging ? .95 : .46;
+    pitch += charging ? .36 : .14;
+  } else if (target.archetype === 'sentry' && downAt === null && enter >= 1) {
+    const hop = .5 + .5 * Math.sin((encounterAge + id) * 1.12);
+    moveX += (hop - .5) * 1.62;
+    crouch += charging ? .12 : .33 * hop;
+    stride += charging ? 0 : .47 * Math.abs(hop - .5);
+  } else if (target.archetype === 'shield' && downAt === null) {
+    moveX = x + Math.sin(encounterAge * .97 + id) * .49;
+    moveZ = z - (1 - arrival) * 2;
+    moveY = 0;
+    tilt = (1 - arrival) * side * .06;
+    pitch *= .23;
+    crouch *= .14;
   }
 
   if (hit > 0 && !pedestrian) {

@@ -1,422 +1,415 @@
 import { aimFromOrientation } from '../../platform/sensors.js';
 import game, { difficultyChoices } from './game.js';
 import {
-  FLOORS, MAGAZINE, RELOAD, REVIVE, WIPE_SECONDS, addProgress, advance, beginReload,
-  createMission, endMission, pickHit, scoreFor, shoot, smoothAim, syncShakes
+  advance, beginReload, canAssist, createMission, endMission, laneAim, livePoints, MAGAZINE, pickHit, recover, rescueLink, rescuePoint,
+  scoreFor, shoot, smoothAim, teamResult, updateRescue
 } from './rules.js';
+import { createAudio } from './sound.js';
+import { createInterface } from './interface.js';
 import { createWorld } from './world.js';
-import '../../platform/pixel.css';
 import './host.css';
 
-const CENTER = { x: 0, y: 0 };
-const position = (node, x, y) => {
-  node.style.left = `${(x + 1) * 50}%`;
-  node.style.top = `${(y + 1) * 50}%`;
-};
-const clamp = (n) => Math.max(-1, Math.min(1, n));
-const pair = (v) => Array.isArray(v) && v.length >= 2 && v.slice(0, 2).every(Number.isFinite);
+const clamp = (value) => Math.max(-1, Math.min(1, value));
+const pair = (v) => Array.isArray(v) && v.length >= 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]);
 const orientation = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
-const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
-
-const SFX = {
-  shot: [[168, 62, .12, 'triangle', .12, 0]],
-  hit: [[390, 230, .14, 'triangle', .085, 0]],
-  weak: [[660, 890, .13, 'sine', .15, 0], [980, 1260, .14, 'triangle', .085, .045]],
-  civilian: [[220, 124, .31, 'triangle', .11, 0]],
-  damage: [[114, 46, .31, 'sawtooth', .072, 0]],
-  reload: [[360, 490, .13, 'triangle', .11, 0], [610, 800, .15, 'sine', .12, .1]],
-  revive: [[330, 440, .19, 'triangle', .13, 0], [660, 880, .25, 'sine', .13, .12]],
-  clear: [[523, 600, .23, 'sine', .14, 0], [659, 740, .24, 'sine', .12, .10], [784, 1000, .34, 'triangle', .10, .20]]
-};
-
-function sound(audio, effect) {
-  if (audio?.state !== 'running') return;
-  for (const [hz, end, duration, shape, amplitude, delay] of SFX[effect] ?? []) {
-    const start = audio.currentTime + delay;
-    const tone = audio.createOscillator();
-    const gain = audio.createGain();
-    tone.type = shape;
-    tone.frequency.setValueAtTime(hz, start);
-    tone.frequency.exponentialRampToValueAtTime(end, start + duration);
-    gain.gain.setValueAtTime(.0001, start);
-    gain.gain.exponentialRampToValueAtTime(amplitude, start + .014);
-    gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
-    tone.connect(gain).connect(audio.destination);
-    tone.start(start);
-    tone.stop(start + duration + .01);
-  }
-}
+const RESULTS = { clear: '작전 성공', failed: '작전 실패', stopped: '작전 중단' };
+const SUMMARY_SECONDS = 3.6;
+const FPS_STEP = 1000 / 60;
 
 export function createGame(ctx) {
-  const board = document.createElement('div');
-  board.className = 'breach-board pixel-ui';
-  board.innerHTML = `
-    <canvas aria-label="타워 브리치 작전 화면"></canvas>
-    <div class="breach-vignette"></div>
-    <div class="breach-targets"></div>
-    <header class="breach-brief pixel-panel">
-      <span class="breach-level pixel-badge"></span>
-      <div><small>타워 브리치</small><h1></h1></div>
-    </header>
-    <div class="breach-route pixel-panel">
-      <ol aria-label="작전 경로"></ol><span class="pixel-badge"></span>
-    </div>
-    <aside class="breach-banner pixel-toast" role="status" hidden><small></small><strong></strong><span></span></aside>
-    <div class="breach-team" aria-label="팀 상태"></div>`;
-  const $ = (query) => board.querySelector(query);
-  const canvas = $('canvas');
-  const world = createWorld(canvas);
-  ctx.stage.append(board);
-
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-label', '타워 브리치 작전 화면');
   const ids = ctx.players.map(({ id }) => id);
-  let mission = createMission(ids, ctx.options);
+  function newMission() {
+    const state = createMission(ids, ctx.options);
+    if (ctx.demo && ctx.presentation !== 'hero') {
+      state.floor = 3;
+      state.wave = 1;
+    }
+    return state;
+  }
+  let mission = newMission();
   const players = ctx.players.map((pad, index) => {
     const zero = pad.calibration?.find(({ kind }) => kind === 'aim-center')?.zero;
-    const touch = !ctx.demo && (!orientation(zero) || pad.calibration?.some(({ skipped }) => skipped));
-    const card = document.createElement('section');
-    card.className = 'breach-player pixel-panel';
-    card.style.setProperty('--player-color', pad.color);
-    const slot = `P${pad.slot}`;
-    card.innerHTML = `
-      <div class="breach-identity"><b class="breach-number pixel-badge pixel-player"></b><strong class="breach-name"></strong></div>
-      <div class="breach-points"><b></b><small>점</small></div>
-      <progress class="breach-health pixel-meter" aria-label="체력"></progress>`;
-    card.querySelector('.breach-number').textContent = slot;
-    card.querySelector('.breach-name').textContent = pad.name === slot ? '' : pad.name;
-    const health = card.querySelector('progress');
-    health.max = mission.settings.hp;
-    health.setAttribute('aria-label', `${pad.name} 체력`);
-    $('.breach-team').append(card);
-    const sight = document.createElement('div');
-    sight.className = 'breach-sight';
-    sight.style.setProperty('--player-color', pad.color);
-    sight.innerHTML = `
-      <i aria-hidden="true"></i>
-      <div class="breach-sight-readout pixel-badge pixel-player"><b></b><span class="breach-sight-ammo"></span></div>
-      <em class="pixel-toast"></em>`;
-    sight.querySelector('b').textContent = slot;
-    board.append(sight);
     return {
-      pad, state: mission.players[index], aim: { ...CENTER }, aimedAt: 0, zero, touch,
-      card, sight, score: card.querySelector('.breach-points b'), health,
-      progress: sight.querySelector('.breach-sight-ammo'), feedback: sight.querySelector('em'),
-      effectAt: -Infinity, nextBot: 4.4 + index * .3, lastStatus: '', sentAt: -Infinity
+      pad, state: mission.players[index],
+      aim: laneAim(pad.slot, ids.length), aimedAt: 0, zero,
+      touch: !ctx.demo && (!orientation(zero) || pad.calibration?.some(({ skipped }) => skipped)),
+      motion: pad.calibration?.some(({ kind, skipped }) => kind === 'shake' && !skipped) ?? false,
+      seenShakes: pad.input.shakes, recoveryCueAt: -Infinity, lastRecoveryTap: -Infinity,
+      held: false, heldAt: 0, lastEmpty: -Infinity, nextBot: .78 + index * .18,
+      sentAt: -Infinity, lastStatus: ''
     };
   });
-  const route = FLOORS.map(({ label }) => {
-    const step = document.createElement('li');
-    step.textContent = label;
-    $('.breach-route ol').append(step);
-    return step;
-  });
-  $('.breach-route > span').textContent = difficultyChoices.find(({ id }) => id === game.variant(ctx.options)).name;
-  const markers = new Map();
+  const difficulty = difficultyChoices.find(({ id }) => id === game.variant(ctx.options));
+  const view = createInterface(ctx.stage, canvas, players, { difficulty: difficulty.name.split(' · ')[0] }, ctx.presentation);
+  const world = createWorld(canvas);
+  const audio = createAudio(ctx.audio);
+  const input = ctx.onPadEvent(handlePad);
+  const stop = ctx.onEnd(() => report('stopped'));
+  const observer = new ResizeObserver(() => world.resize(view.root.clientWidth, view.root.clientHeight));
+  observer.observe(view.root);
+  world.resize(view.root.clientWidth, view.root.clientHeight);
   let regions = [];
-  let frameId = 0;
+  let snapshot = [];
+  let snapshotAt = -Infinity;
+  let frameId;
   let previous = performance.now();
-  const frameStep = 1000 / 60;
-  let frameDeadline = previous + frameStep;
-  let viewportWidth;
-  let viewportHeight;
-  let disposed = false;
+  let deadline = previous + FPS_STEP;
+  let ended = 0;
   let reported = false;
+  let disposed = false;
+  let heardIntro = false;
 
-  function resize() {
-    viewportWidth = board.clientWidth;
-    viewportHeight = board.clientHeight;
-    world.resize(viewportWidth, viewportHeight);
-    regions = world.frame(mission);
-  }
+  const tell = (player, effect, extra = {}) => player.pad.send({ type: 'feedback', effect, ...extra });
 
-  const observer = new ResizeObserver(resize);
-  observer.observe(board);
-  resize();
-
-  function broadcast(player, force = false) {
-    if (ctx.demo) return;
-    const { state, pad } = player;
-    const { hp, ammo, progress, mode, combo } = state;
-    const score = scoreFor(mission, state).score;
-    const payload = { type: 'status', hp, maxHp: mission.settings.hp, ammo, progress, mode, combo, score, touch: player.touch };
-    const text = JSON.stringify(payload);
-    if (force || text !== player.lastStatus || mission.elapsed - player.sentAt > 1) {
-      pad.send(payload);
-      player.lastStatus = text;
-      player.sentAt = mission.elapsed;
-    }
-  }
-
-  function recovery(player, effect) {
-    if (!effect) return;
-    sound(ctx.audio, effect);
-    player.pad.send({ type: 'haptic', effect });
-    player.feedback.textContent = effect === 'revive' ? '다시 합류했어요' : '장전했어요';
-    player.feedback.removeAttribute('data-tone');
-    player.effectAt = mission.elapsed;
-  }
-
-  function sampleShakes(player) {
-    const { state, pad, touch } = player;
-    recovery(player, syncShakes(mission, state, pad.input.shakes, !touch && state.connected));
+  function recenter(player, packet) {
+    if (!player.touch && orientation(packet)) player.zero = [...packet];
+    player.aim = { x: 0, y: 0 };
+    player.aimedAt = performance.now();
   }
 
   function updateAim(player, now, packet) {
-    const { touch, zero, pad } = player;
-    const sample = touch ? packet ?? pad.input.values : packet ?? pad.input.state?.o;
-    const next = touch
-      ? pair(sample) ? { x: clamp(sample[0]), y: clamp(sample[1]) } : player.aim
-      : orientation(sample) ? aimFromOrientation(sample, zero) : player.aim;
-    const dt = Math.max(0, Math.min(.07, (now - player.aimedAt) / 1000));
+    const { pad, zero, touch } = player;
+    const from = touch ? packet ?? pad.input.values : packet ?? pad.input.state?.o;
+    const next = touch ? pair(from) ? { x: clamp(from[0]), y: clamp(from[1]) } : player.aim
+      : orientation(from) ? aimFromOrientation(from, zero) : player.aim;
+    const dt = Math.max(0, Math.min(.07, (now - player.aimedAt) * .001));
     player.aim = touch ? next : smoothAim(player.aim, next, dt);
     player.aimedAt = now;
   }
 
+  function rescueTarget(player) {
+    if (ids.length < 2 || mission.wipe > 0) return null;
+    if (player.state.mode !== 'ready') return null;
+    return players.find((ally) => {
+      if (ally === player || !canAssist(ally.state)) return false;
+      const beacon = rescuePoint(ally.pad.slot, ids.length);
+      return Math.hypot((player.aim.x - beacon.x) * 1.53, player.aim.y - beacon.y) < .145;
+    }) ?? null;
+  }
+
   function fire(player) {
     const { state, aim } = player;
+    if (rescueTarget(player) || state.mode === 'down') return;
+    if (state.mode === 'reload') {
+      if (mission.elapsed - player.lastEmpty > .19) {
+        player.lastEmpty = mission.elapsed;
+        audio.play('empty');
+        tell(player, 'empty');
+      }
+      return;
+    }
     const hit = pickHit(regions, aim.x, aim.y);
     const result = shoot(mission, state, hit);
     if (!result) return;
-    world.shot(aim.x, aim.y, hit, result, player.pad.slot);
-    const messages = {
-      miss: '', weak: '약점 명중', hit: '명중', civilian: '구조 대상을 피해야 해요'
-    };
-    player.feedback.textContent = messages[result];
-    if (result === 'civilian') player.feedback.dataset.tone = 'warning';
-    else player.feedback.removeAttribute('data-tone');
-    player.effectAt = mission.elapsed;
-    player.sight.dataset.effect = result;
-    sound(ctx.audio, 'shot');
-    sound(ctx.audio, result);
-    broadcast(player);
+    world.shot(aim.x, aim.y, hit, result.kind, player.pad.slot, result.kill);
+    const weak = result.kind === 'weak';
+    view.effect(player, result, weak && hit ? hit.x : aim.x, weak && hit ? hit.y : aim.y);
+    audio.play('fire');
+    audio.play(result.kind);
+    if (result.kill && hit?.target.kind === 'guard') audio.play(hit.target.archetype);
+    const shielded = players.find(({ pad }) => pad.id === result.protectedId);
+    if (shielded) {
+      audio.play('cover');
+      tell(shielded, 'cover', { by: player.pad.slot });
+    }
+    tell(player, result.kill ? 'kill' : result.kind, { combo: state.combo, weak, protectedSlot: shielded?.pad.slot });
+    sendStatus(player, true);
   }
 
   function handlePad(pad, event) {
-    const player = players.find((entry) => entry.pad.id === pad.id);
-    if (!player || !event || mission.result) return;
-    const { state } = player;
+    const player = players.find(({ pad: seat }) => seat.id === pad.id);
+    if (!player || !event || mission.result || ctx.paused) return;
     if (event.type === 'ready') {
-      broadcast(player, true);
+      sendStatus(player, true);
       return;
     }
-    state.connected = pad.input.alive;
-    sampleShakes(player);
-    if (event.type === 'recenter') {
-      const zero = orientation(event.orientation) ? event.orientation : pad.input.state?.o;
-      if (!player.touch && orientation(zero)) player.zero = [...zero];
-      player.aim = { ...CENTER };
-      player.aimedAt = performance.now();
+    if (event.type === 'mode') {
+      const sample = orientation(event.orientation) ? event.orientation : pad.input.state?.o;
+      if (event.touch === false && !orientation(sample)) {
+        tell(player, 'mode', { unavailable: true });
+        return;
+      }
+      player.touch = event.touch !== false;
+      recenter(player, sample);
+      audio.play('mode');
+      tell(player, 'mode');
+    } else if (event.type === 'recenter') {
+      recenter(player, orientation(event.orientation) ? event.orientation : pad.input.state?.o);
+      audio.play('recenter');
+      tell(player, 'recenter');
+    } else if (event.type === 'reload') {
+      if (beginReload(player.state)) {
+        audio.play('chamber');
+        tell(player, 'chamber');
+      }
+    } else if (event.type === 'recover-tap') {
+      const { state } = player;
+      if (player.motion || mission.elapsed - player.lastRecoveryTap < .08) return;
+      const assisting = event.intent === 'assist';
+      if (assisting ? !rescueLink(mission, state) : !['down', 'reload'].includes(state.mode) || event.intent !== state.mode) return;
+      player.lastRecoveryTap = mission.elapsed;
+      applyRecovery(player, 1, assisting);
+      return;
+    } else if (event.type === 'trigger' || event.type === 'fire') {
+      const packet = player.touch ? event.aim : event.orientation;
+      if (packet && player.state.mode === 'ready') updateAim(player, performance.now(), packet);
+      if (event.type === 'fire') fire(player);
+      else {
+        player.held = event.held === true;
+        player.heldAt = mission.elapsed;
+        if (player.held && rescueTarget(player)) {
+          audio.play('help');
+          tell(player, 'hold');
+        }
+      }
+    }
+    if (event.type !== 'trigger') sendStatus(player, true);
+  }
+
+  function quarter(value) { return Math.round(value * 100) / 100; }
+
+  function applyRecovery(player, count, assist) {
+    const events = recover(mission, player.state, count, assist);
+    events.forEach((event, index) => process(event, index * .028));
+    if (!events.length) return;
+    const recipient = players.find(({ state }) => state === events[0].player);
+    if (recipient !== player) sendStatus(player, true);
+    sendStatus(recipient, true);
+  }
+
+  function sampleShakes(player, active) {
+    const total = player.pad.input.shakes;
+    const count = total - player.seenShakes;
+    player.seenShakes = total;
+    if (!active || count <= 0) return;
+    player.motion = true;
+    applyRecovery(player, count, true);
+  }
+
+  function sendStatus(player, immediate = false) {
+    if (ctx.demo || !immediate && mission.elapsed - player.sentAt < .085) return;
+    const { state, pad } = player;
+    const possible = rescueTarget(player);
+    const linked = rescueLink(mission, state);
+    const ally = linked ? players.find((entry) => entry.state === linked) : possible;
+    const threats = mission.targets.filter((target) => target.victim === pad.id);
+    const next = threats.reduce((first, target) => !first || target.attack < first.attack ? target : first, null);
+    const warning = next ? quarter(Math.max(0, Math.min(1,
+      1 - (next.attack - (mission.clock - mission.phaseAt)) / next.windup))) : null;
+    const payload = {
+      type: 'status', mode: state.mode, hp: state.hp, maxHp: mission.settings.hp,
+      ammo: state.ammo, points: livePoints(state), combo: state.combo,
+      progress: state.progress, linkProgress: quarter(state.linkProgress), aidCount: linked?.progress ?? 0,
+      save: ally?.pad.slot ?? null, assisting: Boolean(linked),
+      wipe: mission.wipe > 0, wipeSeconds: Math.max(0, Math.ceil(mission.wipeLimit - mission.wipe)),
+      resupply: mission.phase !== 'fight' && state.ammo < MAGAZINE,
+      motion: player.motion, touch: player.touch, sensor: orientation(pad.input.state?.o),
+      aim: [quarter(player.aim.x), quarter(player.aim.y)], targets: snapshot, warning
+    };
+    const serialized = JSON.stringify(payload);
+    if (!immediate && player.lastStatus === serialized && mission.elapsed - player.sentAt < .72) return;
+    pad.send(payload);
+    player.lastStatus = serialized;
+    player.sentAt = mission.elapsed;
+  }
+
+  function makeSnapshot() {
+    if (mission.elapsed - snapshotAt < .085) return;
+    snapshotAt = mission.elapsed;
+    snapshot = regions.filter(({ target, weak, part }) => weak || target.kind === 'civilian' && part === 'rescue')
+      .map(({ target, x, y }) => [quarter(x), quarter(y), target.kind === 'civilian' ? 'civilian' : target.archetype,
+        target.open === false ? 0 : target.victim === null ? 1 : 2]);
+    if (ids.length > 1 && mission.wipe === 0) {
+      for (const player of players) {
+        if (player.state.mode !== 'down') continue;
+        const p = rescuePoint(player.pad.slot, ids.length);
+        snapshot.push([p.x, p.y, 'ally', player.pad.slot]);
+      }
+    }
+  }
+
+  function process(event, delay = 0) {
+    const player = players.find(({ state }) => state === event.player);
+    if (event.type === 'wave') {
+      audio.play('wave');
       return;
     }
-    if (event.type === 'reload') beginReload(state);
-    if (event.type === 'progress' && player.touch) recovery(player, addProgress(mission, state, 1));
-    if (event.type === 'fire') {
-      updateAim(player, performance.now(), player.touch ? event.aim : event.orientation);
-      fire(player);
+    if (event.type === 'zone') {
+      audio.play('wave');
+      players.forEach((p) => tell(p, 'cover', { zone: true }));
+      return;
     }
-    broadcast(player);
-  }
-
-  function renderMarkers() {
-    const visible = new Set();
-    for (const marker of regions) {
-      const { target, x, y, rx, ry, part } = marker;
-      if (target.kind === 'civilian' ? part !== 'rescue' : part === 'body') continue;
-      visible.add(target);
-      let node = markers.get(target);
-      if (!node) {
-        node = document.createElement('div');
-        node.className = 'breach-marker';
-        node.dataset.kind = target.kind;
-        node.innerHTML = '<i aria-hidden="true"></i><div class="breach-target-label pixel-badge"><span></span><progress class="pixel-meter" max="1" aria-hidden="true" hidden></progress></div>';
-        $('.breach-targets').append(node);
-        markers.set(target, node);
+    if (!player) return;
+    if (event.type === 'round' || event.type === 'charge') {
+      player.recoveryCueAt = mission.elapsed;
+      audio.ratchet(event.type, event.count, event.goal, delay);
+      tell(player, event.type);
+      if (event.source !== event.player) {
+        const helper = players.find(({ state }) => state === event.source);
+        tell(helper, 'charge');
       }
-      position(node, x, y);
-      node.style.width = `${rx * 128}%`;
-      node.style.height = `${ry * 133}%`;
-      const victim = players.find(({ pad }) => pad.id === target.victim);
-      node.toggleAttribute('data-charging', Boolean(victim));
-      const tag = node.querySelector('.breach-target-label');
-      const label = tag.querySelector('span');
-      const meter = tag.querySelector('progress');
-      const text = victim ? `P${victim.pad.slot} 조준 중` : target.kind === 'civilian' ? '구조 대상' : target.kind === 'core' ? '코어' : '';
-      tag.hidden = !text;
-      tag.classList.toggle('pixel-player', Boolean(victim));
-      setText(label, text);
-      meter.hidden = !victim;
-      if (victim) {
-        tag.style.setProperty('--player-color', victim.pad.color);
-        const t = mission.clock - mission.phaseAt;
-        meter.value = Math.max(0, Math.min(1, 1 - (target.attack - t) / mission.settings.windup));
+      return;
+    }
+    audio.play(event.type);
+    if (event.type === 'damage' || event.type === 'down') {
+      world.incoming(regions.find(({ target, weak }) => target === event.target && weak));
+      view.effect(player, { kind: event.type, label: event.type === 'down' ? '지원 필요' : '피격' });
+    }
+    if (event.type === 'revive') {
+      for (const contributor of event.helpers) {
+        const helper = players.find(({ state }) => state === contributor);
+        tell(helper, 'help');
+        view.effect(helper, { kind: 'revive', label: '구조 완료 +320' });
+        sendStatus(helper, true);
       }
     }
-    for (const [target, node] of markers) {
-      if (!visible.has(target)) {
-        node.remove();
-        markers.delete(target);
-      }
-    }
-  }
-
-  function renderHud() {
-    const floor = FLOORS[mission.floor];
-    setText($('.breach-level'), floor.level);
-    setText($('.breach-brief h1'), floor.label);
-    route.forEach((step, index) => {
-      if (mission.floor === index) step.setAttribute('aria-current', 'step');
-      else step.removeAttribute('aria-current');
-      step.toggleAttribute('data-passed', mission.floor > index);
-    });
-    const banner = $('.breach-banner');
-    const seconds = mission.clock - mission.phaseAt;
-    const boss = mission.floor === 3 && mission.wave === 1;
-    const intro = mission.phase === 'travel' && (mission.wave === 0 || boss) && seconds < 2.9;
-    banner.hidden = !(mission.wipe > 0 || intro || mission.phase === 'clear');
-    if (!banner.hidden) {
-      banner.dataset.state = mission.wipe ? 'danger' : mission.phase;
-      if (mission.wipe) banner.dataset.tone = 'warning';
-      else banner.removeAttribute('data-tone');
-      setText(banner.querySelector('small'), mission.wipe ? '구조 신호' : `${floor.level} / ${floor.label}`);
-      setText(banner.querySelector('strong'), mission.wipe
-        ? `남은 시간 ${Math.ceil(WIPE_SECONDS - mission.wipe)}초`
-        : mission.phase === 'clear' ? (boss ? '미션 클리어' : '구역을 확보했어요') : boss ? '방어 드론' : floor.label);
-      setText(banner.querySelector('span'), mission.wipe
-        ? '한 명이라도 복귀하면 작전을 이어가요.'
-        : mission.phase === 'clear' ? '' : floor.briefing);
-    }
-    for (const player of players) {
-      const { state, card, sight, aim } = player;
-      card.dataset.mode = state.connected ? state.mode : 'offline';
-      card.toggleAttribute('data-hit', mission.elapsed - state.flashAt < .42);
-      if (player.health.value !== state.hp) player.health.value = state.hp;
-      setText(player.score, scoreFor(mission, state).score.toLocaleString('ko-KR'));
-      sight.dataset.mode = state.connected ? state.mode : 'offline';
-      position(sight, aim.x, aim.y);
-      placeSightLabel(player);
-      sight.toggleAttribute('data-flash', mission.elapsed - state.lastShot < .13);
-      player.feedback.hidden = mission.elapsed - player.effectAt > .7;
-      setText(player.progress, !state.connected ? '연결 대기'
-        : state.mode === 'ready' ? `${state.ammo}/${MAGAZINE}`
-          : `${state.mode === 'down' ? '복귀' : '재장전'} ${state.progress}/${state.mode === 'down' ? REVIVE : RELOAD}`);
-    }
-  }
-
-  function placeSightLabel(player) {
-    const { aim, sight } = player;
-    const x = (aim.x + 1) * viewportWidth / 2;
-    const y = (aim.y + 1) * viewportHeight / 2;
-    const nearby = players.filter((other) =>
-      Math.abs(other.aim.x - aim.x) * viewportWidth < 260 &&
-      Math.abs(other.aim.y - aim.y) * viewportHeight < 124);
-    const index = nearby.indexOf(player);
-    const edge = x < 170 ? 1 : x > viewportWidth - 170 ? -1 : 0;
-    const crowded = nearby.length > 1;
-    const side = edge || (crowded ? (index % 2 ? 1 : -1) : 0);
-    const row = edge ? index : Math.floor(index / 2);
-    const above = y > viewportHeight - 180;
-    const below = y < 104;
-    // 조준점이 겹치면 탄창 표시는 양옆과 다음 줄에 놓아요.
-    sight.style.setProperty('--label-left', `${side * 10}px`);
-    sight.style.setProperty('--label-anchor', side < 0 ? '-100%' : side > 0 ? '0%' : '-50%');
-    sight.style.setProperty('--label-top', `${above ? -44 - 33 * row : 22 + 33 * row}px`);
-    sight.style.setProperty('--feedback-top', `${below ? 56 + 33 * row : above ? -78 - 33 * row : -42 - 33 * row}px`);
+    tell(player, event.type);
+    sendStatus(player, true);
   }
 
   function bot(player, dt) {
     const { state } = player;
     if (state.mode !== 'ready') {
-      if (mission.elapsed >= player.nextBot) {
-        const effect = addProgress(mission, state, state.mode === 'down' ? 8 : 1);
-        recovery(player, effect);
-        player.nextBot = mission.elapsed + .12;
+      if (mission.elapsed > player.nextBot) {
+        applyRecovery(player, 1, false);
+        player.nextBot = mission.elapsed + .205;
       }
       return;
     }
-    const candidates = regions.filter(({ target, weak }) => weak && target.hp);
-    const target = candidates.find(({ target }) => target.victim !== null) ?? candidates[state.shots % Math.max(1, candidates.length)];
-    const hint = target ?? { x: Math.sin(mission.elapsed * 2) * .14, y: -.05 };
-    const blend = 1 - Math.exp(-dt * 11);
-    player.aim.x += (hint.x - player.aim.x) * blend;
-    player.aim.y += (hint.y - player.aim.y) * blend;
-    if (target && mission.elapsed >= player.nextBot && Math.hypot(hint.x - player.aim.x, hint.y - player.aim.y) < .04) {
+    const good = regions.filter(({ target, weak }) => weak && target.hp && target.open !== false);
+    const selected = good.find(({ target }) => target.victim !== null) ?? good[state.shots % Math.max(1, good.length)];
+    const objective = selected ?? { x: Math.sin(mission.elapsed * 1.3) * .51, y: -.09 };
+    const blend = 1 - Math.exp(-dt * 19);
+    player.aim.x += (objective.x - player.aim.x) * blend;
+    player.aim.y += (objective.y - player.aim.y) * blend;
+    if (state.mode === 'ready' && selected && mission.elapsed > player.nextBot
+        && Math.hypot(objective.x - player.aim.x, objective.y - player.aim.y) < .027) {
       fire(player);
-      player.nextBot = mission.elapsed + .46 + (state.shots % 3) * .07;
+      player.nextBot = mission.elapsed + .51 + state.shots % 3 * .055;
     }
   }
 
-  function report(result) {
+  function personalBest() {
+    if (mission.result !== 'clear') return false;
+    const { score } = teamResult(mission);
+    const key = 'breach:team-best:' + mission.difficulty + ':' + players.length;
+    try {
+      const best = Number(localStorage.getItem(key) ?? 0);
+      if (score <= best) return false;
+      localStorage.setItem(key, String(score));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function result() {
+    const finished = mission.result === 'clear';
+    const { score, grade } = teamResult(mission);
+    view.showResult(mission, personalBest());
+    audio.play(finished ? 'clear' : 'fail');
+    for (const player of players) {
+      player.pad.send({ type: 'outcome', win: finished, grade, points: score, label: RESULTS[mission.result] });
+    }
+  }
+
+  function report(reason) {
     if (reported || ctx.demo) return;
     reported = true;
-    endMission(mission, result);
-    const label = { clear: '미션 클리어', failed: '작전을 마치지 못했어요', stopped: '작전을 종료했어요' }[mission.result];
-    ctx.finish(players.map(({ pad, state }) => {
+    endMission(mission, reason);
+    const team = teamResult(mission);
+    const rows = players.map(({ pad, state }) => {
       const { score, accuracy } = scoreFor(mission, state);
+      const recap = `${RESULTS[mission.result]} · 팀 ${team.score.toLocaleString('ko-KR')}점${team.grade === '–' ? '' : ' · ' + team.grade + '등급'} · 명중률 ${accuracy}% · 약점 ${state.weak} · 구조 ${state.saves} · 엄호 ${state.covers} · 최고 콤보 ${state.best}`;
       return {
-        playerId: pad.id, score: state.shots ? score : null,
-        detail: `${label} · 명중률 ${accuracy}% · 약점 ${state.weak}회 · 최고 콤보 ${state.best} · 피격 ${state.damage}회 · 구조 대상 오발 ${state.penalties}회`
+        playerId: pad.id, score: mission.result === 'clear' && score > 0 && state.hits > 0 ? score : null,
+        recap, place: null
       };
-    }));
+    });
+    ctx.finish(rows);
   }
 
-  const unsubscribe = ctx.onPadEvent(handlePad);
-  const stop = ctx.onEnd(() => report('stopped'));
   function update(now) {
     if (disposed) return;
-    if (now + .8 < frameDeadline) {
-      frameId = requestAnimationFrame(update);
-      return;
-    }
-    frameDeadline = Math.max(frameDeadline + frameStep, now + 1);
+    frameId = requestAnimationFrame(update);
+    if (now + .8 < deadline) return;
+    deadline = Math.max(deadline + FPS_STEP, now + 1);
     const frameMs = now - previous;
     const dt = Math.min(.10, frameMs / 1000);
     previous = now;
-    for (const player of players) {
-      player.state.connected = ctx.demo || player.pad.input.alive;
-      if (!ctx.demo) {
-        sampleShakes(player);
-        if (player.state.connected) updateAim(player, now);
+    if (ctx.paused) {
+      for (const player of players) {
+        player.held = false;
+        sampleShakes(player, false);
       }
+      return;
     }
-    for (const event of advance(mission, dt)) {
-      sound(ctx.audio, event.type);
-      if (event.type === 'damage') {
-        world.incoming(regions.find(({ target }) => target === event.target));
-        const victim = players.find(({ state }) => state === event.player);
-        victim.pad.send({ type: 'haptic', effect: 'damage' });
-        victim.feedback.textContent = '피격됐어요';
-        victim.feedback.dataset.tone = 'warning';
-        victim.sight.dataset.effect = 'damage';
-        victim.effectAt = mission.elapsed;
-      }
+    if (!heardIntro && ctx.audio?.state === 'running') {
+      heardIntro = true;
+      audio.play('intro');
     }
+
     if (mission.result) {
-      if (!ctx.demo) {
-        report(mission.result);
-        return;
+      if (ctx.demo) {
+        ended += dt;
+        if (ended > 1.25) {
+          mission = newMission();
+          players.forEach((p, index) => Object.assign(p, { state: mission.players[index], nextBot: .78 + index * .18 }));
+          ended = 0;
+        }
+      } else {
+        if (ended >= SUMMARY_SECONDS) {
+          report(mission.result);
+          return;
+        }
+        if (!ended) result();
+        ended += dt;
       }
-      mission = createMission(ids, ctx.options);
-      players.forEach((player, i) => Object.assign(player, { state: mission.players[i], nextBot: 4.4, effectAt: -Infinity }));
+    } else {
+      const helpers = [];
+      for (const player of players) {
+        player.state.connected = ctx.demo || player.pad.input.alive;
+        if (ctx.demo) continue;
+        sampleShakes(player, player.state.connected);
+        if (!player.state.connected) {
+          player.held = false;
+          continue;
+        }
+        if (player.state.mode === 'ready') updateAim(player, now);
+        if (!player.held || mission.elapsed - player.heldAt < .18) continue;
+        const ally = rescueTarget(player);
+        if (ally) helpers.push({ from: player.state, to: ally.state.id });
+      }
+      advance(mission, dt).forEach(process);
+      updateRescue(mission, helpers, dt).forEach(process);
     }
-    regions = world.frame(mission, dt);
-    for (const player of players) {
-      if (ctx.demo) bot(player, dt);
-      broadcast(player);
+
+    regions = world.frame(mission, dt, ended);
+    if (!mission.result) {
+      makeSnapshot();
+      for (const player of players) {
+        if (ctx.demo) bot(player, dt);
+        sendStatus(player);
+      }
     }
+    audio.music(mission.floor, !mission.result);
     world.draw(frameMs);
-    renderMarkers();
-    renderHud();
-    frameId = requestAnimationFrame(update);
+    view.update(mission, regions);
   }
   frameId = requestAnimationFrame(update);
+
   return {
     dispose() {
       disposed = true;
       cancelAnimationFrame(frameId);
       observer.disconnect();
-      unsubscribe();
+      input();
       stop();
       world.dispose();
-      board.remove();
+      audio.dispose();
+      view.root.remove();
     }
   };
 }

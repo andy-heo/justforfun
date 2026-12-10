@@ -1,109 +1,139 @@
 import game from './game.js';
+import { ENEMIES, makeEncounter } from './encounters.js';
 
-export const MAGAZINE = 8;
+export const MAGAZINE = 10;
 export const RELOAD = 10;
 export const REVIVE = 50;
-export const WIPE_SECONDS = 48;
-export const SHOT_INTERVAL = .14;
+export const ASSIST_MAX = REVIVE / 2;
+export const RESCUE_SECONDS = 1.5;
+export const WIPE_SECONDS = 14;
+const RESERVE_SECONDS = 6;
+const LINK_SECONDS = 10;
+export const SHOT_INTERVAL = .125;
 const SILENCE_SECONDS = 18;
-const MISSION_SECONDS = 420;
+const MISSION_SECONDS = 330;
 
 export const FLOORS = [
-  { label: '로비', level: '01', briefing: '입구를 확보해요. 노란 조끼는 구조 대상이에요.' },
-  { label: '오픈 오피스', level: '07', briefing: '업무 구역을 지나가요. 구조 대상에게 길을 열어 주세요.' },
-  { label: '서버실', level: '14', briefing: '서버 통로를 확보해요. 충전 중인 로봇부터 멈춰 주세요.' },
-  { label: '옥상', level: 'RF', briefing: '방어 드론의 빛나는 코어를 맞혀요.' }
+  { label: '로비', level: '01', briefing: '방패가 열리면 주황색 렌즈를 노려요.' },
+  { label: '오픈 오피스', level: '07', briefing: '노란 조끼를 피하고 돌격 로봇부터 멈춰요.' },
+  { label: '서버실', level: '14', briefing: '보라색 조준선을 끊으면 팀원을 지킬 수 있어요.' },
+  { label: '옥상', level: 'RF', briefing: '드론의 빛나는 코어 세 개를 모두 꺼요.' }
 ];
 
 const DIFFICULTY = {
-  easy: { hp: 6, windup: 1.8, attack: 5.4, armor: 0 },
-  normal: { hp: 5, windup: 1.38, attack: 4.5, armor: 0 },
-  hard: { hp: 4, windup: 1.08, attack: 3.6, armor: 1 }
+  easy: { hp: 6, windup: .49, attack: 5.25, armor: 0, reserve: 3 },
+  normal: { hp: 5, windup: .24, attack: 4.45, armor: 0, reserve: 2 },
+  hard: { hp: 4, windup: 0, attack: 3.60, armor: 1, reserve: 1 }
 };
 
-const LAYOUTS = [
-  [0, -2, 2, -4, 4, -5.95, 5.95],
-  [-2, 2, 0, 4, -4, 5.95, -5.95],
-  [2, -2, 0, -4, 4, -5.95, 5.95],
-  [-2, 2, 4, -4, 0, 5.95, -5.95]
-];
-
-export function encounter(floor, wave, count, difficulty) {
-  const settings = DIFFICULTY[difficulty] ?? DIFFICULTY.normal;
-  const z = wave ? -9 : -1;
-  if (floor === 3 && wave === 1) {
-    return Array.from({ length: 3 }, (_, i) => ({
-      id: i, kind: 'core', x: (i - 1) * 1.62, z, y: i === 1 ? 2.78 : 2.02,
-      hp: 3 + (count - 1) + settings.armor,
-      attack: 2.9 + i * 1.55, victim: null, downAt: null, hitAt: -Infinity
-    }));
-  }
-  const layout = LAYOUTS[(floor + wave) % LAYOUTS.length];
-  const enemies = (floor === 0 && wave === 0 ? 2 : 3) + (count - 1);
-  // 앞뒤로 어긋난 줄에서도 화면 안의 간격이 줄어들지 않게 맞춰요.
-  const targets = Array.from({ length: enemies }, (_, i) => {
-    const depth = (i % 3) * .34;
-    return {
-      id: i, kind: 'guard', x: layout[i] * (1 + depth / 9.4), z: z - depth,
-      hp: 2 + Math.floor((count - 1) / 2) + (floor > 0 ? settings.armor : 0),
-      attack: 2.9 + i * 1.32, victim: null, downAt: null, hitAt: -Infinity, firedAt: -Infinity,
-      color: (i + floor) % 2
-    };
-  });
-  if (floor < 2) {
-    targets.push({
-      id: enemies, kind: 'civilian', x: layout[enemies] * .943, z: z + .54,
-      hp: 1, hitAt: -Infinity, downAt: null
-    });
-  }
-  return targets;
-}
+export const encounter = (floor, wave, count, difficulty) => makeEncounter(floor, wave, count, DIFFICULTY[difficulty] ?? DIFFICULTY.normal);
 
 export function createMission(ids, options) {
   const difficulty = game.variant(options);
   const settings = DIFFICULTY[difficulty];
   return {
     difficulty, settings, floor: 0, wave: 0, targets: [], phase: 'travel', phaseAt: 0, clock: 0,
-    elapsed: 0, wipe: 0, silence: 0, result: null, nextVictim: 0,
+    elapsed: 0, wipe: 0, wipeLimit: 0, silence: 0, result: null, nextVictim: 0, reserve: settings.reserve,
+    zones: 0, slowUntil: 0,
     players: ids.map((id) => ({
       id, hp: settings.hp, ammo: MAGAZINE, progress: 0, mode: 'ready',
-      shakes: 0, lastShot: -Infinity, connected: true, flashAt: -Infinity, protectedUntil: 0,
-      shots: 0, hits: 0, weak: 0, combo: 0, best: 0, comboPoints: 0, damage: 0, penalties: 0
+      linkTarget: null, linkProgress: 0, assistTo: null, assistUntil: 0, assisted: 0, contributors: new Set(),
+      lastShot: -Infinity, connected: true, flashAt: -Infinity, protectedUntil: 0,
+      shots: 0, hits: 0, weak: 0, combo: 0, best: 0, comboPoints: 0, damage: 0, penalties: 0,
+      covers: 0, saves: 0, kills: 0
     }))
   };
 }
+
+export function laneAim(slot, count) {
+  return { x: count === 1 ? 0 : (slot - 2.5) * .40, y: count === 1 ? 0 : -.14 + (slot % 2) * .15 };
+}
+
+export const rescuePoint = (slot, count) => ({ x: laneAim(slot, count).x, y: .43 });
 
 export function beginReload(player) {
   if (player.mode !== 'ready' || player.ammo === MAGAZINE) return false;
   player.mode = 'reload';
   player.progress = 0;
+  player.assistTo = null;
   return true;
 }
 
-export function addProgress(mission, player, amount) {
-  if (player.mode === 'ready' || mission.result || amount <= 0) return null;
-  const reviving = player.mode === 'down';
-  const goal = reviving ? REVIVE : RELOAD;
-  player.progress = Math.min(goal, player.progress + amount);
-  if (player.progress < goal) return null;
-  player.progress = 0;
+function restore(mission, player) {
+  player.hp = Math.min(3, mission.settings.hp);
   player.mode = 'ready';
   player.ammo = MAGAZINE;
-  if (reviving) {
-    player.hp = Math.min(3, mission.settings.hp);
-    player.protectedUntil = mission.elapsed + 1.6;
-    for (const target of mission.targets) {
-      if (target.victim === player.id) target.victim = null;
-    }
+  player.progress = 0;
+  player.contributors.clear();
+  player.assisted = 0;
+  player.protectedUntil = mission.elapsed + 2.35;
+  for (const helper of mission.players) {
+    if (helper.assistTo !== player.id) continue;
+    helper.assistTo = null;
+    helper.linkTarget = null;
+    helper.linkProgress = 0;
   }
-  return reviving ? 'revive' : 'reload';
+  for (const target of mission.targets) {
+    if (target.victim === player.id) target.victim = null;
+  }
 }
 
-export function syncShakes(mission, player, total, useShakes) {
-  const count = Math.max(0, total - player.shakes);
-  player.shakes = total;
-  if (useShakes) return addProgress(mission, player, count);
-  return null;
+export function updateRescue(mission, helpers, dt) {
+  const events = [];
+  if (mission.result || mission.wipe > 0) return events;
+  for (const player of mission.players) {
+    const held = helpers.find(({ from }) => from === player);
+    const to = held && mission.players.find((target) => target.id === held.to && canAssist(target));
+    const id = player.connected && player.mode === 'ready' && to && to !== player ? to.id : null;
+    if (player.linkTarget !== id) player.linkProgress = 0;
+    player.linkTarget = id;
+    if (id === null || rescueLink(mission, player)?.id === id) continue;
+    player.linkProgress = Math.min(1, player.linkProgress + dt / RESCUE_SECONDS);
+    if (player.linkProgress < 1 - 1e-9) continue;
+    player.assistTo = id;
+    player.assistUntil = mission.elapsed + LINK_SECONDS;
+    events.push({ type: 'link', player, target: to });
+  }
+  return events;
+}
+
+export function rescueLink(mission, player) {
+  if (player.mode !== 'ready' || player.assistTo === null || player.assistUntil <= mission.elapsed) return null;
+  return mission.players.find((ally) => ally.id === player.assistTo && canAssist(ally)) ?? null;
+}
+
+export const canAssist = (ally) => ally.mode === 'down' && ally.connected && ally.assisted < ASSIST_MAX;
+
+export function recover(mission, source, count, assist = true) {
+  if (mission.result || !source.connected || !Number.isSafeInteger(count) || count <= 0) return [];
+  const player = assist ? rescueLink(mission, source) ?? source : source;
+  if (player.mode === 'ready' && !beginReload(player)) return [];
+  const reviving = player.mode === 'down';
+  const goal = reviving ? REVIVE : RELOAD;
+  const first = player.progress;
+  const added = source === player ? count : Math.min(count, ASSIST_MAX - player.assisted);
+  player.progress = Math.min(goal, first + added);
+  const events = Array.from({ length: player.progress - first }, (_, i) => ({
+    type: reviving ? 'charge' : 'round', player, source, count: first + i + 1, goal
+  }));
+  if (source !== player) {
+    player.contributors.add(source);
+    player.assisted += player.progress - first;
+  }
+  if (player.progress !== goal) return events;
+  if (reviving) {
+    const helpers = [...player.contributors];
+    for (const helper of helpers) helper.saves++;
+    restore(mission, player);
+    mission.wipe = mission.wipeLimit = 0;
+    events.push({ type: 'revive', player, helpers });
+  } else {
+    player.mode = 'ready';
+    player.progress = 0;
+    player.ammo = MAGAZINE;
+    events.push({ type: 'reload', player });
+  }
+  return events;
 }
 
 export function damage(mission, player) {
@@ -114,6 +144,9 @@ export function damage(mission, player) {
   if (player.hp === 0) {
     player.mode = 'down';
     player.progress = 0;
+    player.assistTo = null;
+    player.assisted = 0;
+    player.contributors.clear();
   }
 }
 
@@ -123,35 +156,66 @@ export function shoot(mission, player, hit) {
   player.ammo--;
   player.shots++;
   if (player.ammo === 0) beginReload(player);
+
   const target = mission.phase === 'fight' && hit?.target;
   if (!target || target.hp <= 0) {
     player.combo = 0;
-    return 'miss';
+    return { kind: 'miss' };
   }
-  target.hitAt = mission.clock;
   if (target.kind === 'civilian') {
     player.combo = 0;
     player.penalties++;
     target.hp = 0;
     target.downAt = mission.clock;
-    return 'civilian';
+    return { kind: 'civilian' };
   }
+  if (target.archetype === 'shield' && (!target.open || !hit.weak)) {
+    player.combo = 0;
+    return { kind: 'blocked' };
+  }
+
   const weak = hit.weak || target.kind === 'core';
+  const protectedId = target.victim !== player.id ? target.victim : null;
+  const attacking = target.victim !== null;
+  const previous = livePoints(player);
+  target.hitAt = mission.clock;
   target.lastWeak = weak;
+  target.freezeUntil = mission.elapsed + (weak ? .073 : .028);
   player.hits++;
   if (weak) player.weak++;
+  if (protectedId !== null) player.covers++;
   player.combo++;
   player.best = Math.max(player.best, player.combo);
   player.comboPoints += Math.min(8, player.combo - 1) * 20;
   target.hp = Math.max(0, target.hp - (weak && target.kind === 'guard' ? 2 : 1));
   target.victim = null;
-  target.attack = Math.max(target.attack, mission.clock - mission.phaseAt + mission.settings.windup + .75);
-  if (target.hp === 0) target.downAt = mission.clock;
-  return weak ? 'weak' : 'hit';
+  const t = mission.clock - mission.phaseAt;
+  target.attack = Math.max(target.attack, t + target.windup + (attacking ? .92 : .35));
+  if (target.hp === 0) {
+    target.downAt = mission.clock;
+    player.kills++;
+    if (!mission.targets.some((candidate) => candidate.kind !== 'civilian' && candidate.hp > 0)) {
+      mission.slowUntil = mission.elapsed + .27;
+    }
+  }
+  return { kind: weak ? 'weak' : 'hit', kill: target.hp === 0, points: livePoints(player) - previous, protectedId };
 }
 
 export function endMission(mission, result) {
   mission.result ??= result;
+}
+
+function resolveWipe(mission, dt, standing) {
+  if (standing.length) {
+    mission.wipe = mission.wipeLimit = 0;
+    return;
+  }
+  if (!mission.wipe) {
+    mission.wipeLimit = WIPE_SECONDS + (mission.reserve ? RESERVE_SECONDS : 0);
+    if (mission.reserve) mission.reserve--;
+  }
+  mission.wipe += dt;
+  if (mission.wipe >= mission.wipeLimit) endMission(mission, 'failed');
 }
 
 export function advance(mission, dt) {
@@ -159,46 +223,54 @@ export function advance(mission, dt) {
   if (mission.result) return events;
   mission.elapsed += dt;
   const standing = mission.players.filter((p) => p.mode !== 'down');
-  mission.wipe = standing.length ? 0 : mission.wipe + dt;
+  resolveWipe(mission, dt, standing);
   mission.silence = mission.players.some(({ connected }) => connected) ? 0 : mission.silence + dt;
-  if (mission.wipe >= WIPE_SECONDS || mission.silence >= SILENCE_SECONDS || mission.elapsed >= MISSION_SECONDS) {
-    endMission(mission, 'failed');
-    return events;
-  }
-  mission.clock += dt * (standing.length ? 1 : .13);
+  if (mission.silence >= SILENCE_SECONDS || mission.elapsed >= MISSION_SECONDS) endMission(mission, 'failed');
+  if (mission.result) return events;
+
+  mission.clock += dt * (mission.wipe > 0 ? .25 : mission.elapsed < mission.slowUntil ? .42 : 1);
   const t = mission.clock - mission.phaseAt;
   if (mission.phase === 'travel' && t >= travelTime(mission)) {
     mission.targets = encounter(mission.floor, mission.wave, mission.players.length, mission.difficulty);
     mission.phase = 'fight';
     mission.phaseAt = mission.clock;
+    events.push({ type: 'wave' });
   } else if (mission.phase === 'fight') {
     if (!mission.targets.some((target) => target.kind !== 'civilian' && target.hp > 0)) {
       mission.phase = 'clear';
       mission.phaseAt = mission.clock;
-      events.push({ type: 'clear' });
+      mission.zones++;
+      for (const player of standing) player.hp = Math.min(mission.settings.hp, player.hp + 1);
+      events.push({ type: 'zone' });
       return events;
     }
     const available = standing.filter(({ connected, protectedUntil }) => connected && protectedUntil <= mission.elapsed);
     for (const target of mission.targets) {
-      if (target.kind === 'civilian' || target.hp <= 0 || !available.length) continue;
-      if (t < target.attack - mission.settings.windup) continue;
+      if (target.kind === 'civilian' || target.hp <= 0) continue;
+      if (target.archetype === 'shield') {
+        const cycle = (t + target.cycle) % 3.6;
+        target.open = target.victim !== null || (cycle >= .54 && cycle < 1.9);
+      }
+      if (!available.length || t < target.attack - target.windup) continue;
       if (target.victim === null) {
-        const victim = available[mission.nextVictim++ % available.length];
-        target.victim = victim.id;
-        // 충전 표시는 대상이 정해진 뒤 항상 끝까지 보여요.
-        target.attack = Math.max(target.attack, t + mission.settings.windup);
+        const picked = available[mission.nextVictim++ % available.length];
+        target.victim = picked.id;
+        target.attack = Math.max(target.attack, t + target.windup);
+        events.push({ type: 'warning', player: picked, target });
       } else if (t >= target.attack) {
-        const victim = available.find(({ id, mode }) => id === target.victim && mode !== 'down');
+        const picked = available.find(({ id, mode }) => id === target.victim && mode !== 'down');
         target.victim = null;
-        target.attack = t + mission.settings.attack;
-        if (victim) {
-          target.firedAt = mission.clock;
-          damage(mission, victim);
-          events.push({ type: 'damage', player: victim, target });
+        target.attack = t + mission.settings.attack * ENEMIES[target.archetype].attack;
+        if (!picked) continue;
+        target.firedAt = mission.clock;
+        const victims = target.archetype === 'runner' ? available.filter(({ mode }) => mode !== 'down') : [picked];
+        for (const player of victims) {
+          damage(mission, player);
+          events.push({ type: player.mode === 'down' ? 'down' : 'damage', player, target });
         }
       }
     }
-  } else if (mission.phase === 'clear' && t >= 1.25) {
+  } else if (mission.phase === 'clear' && t >= 1.35) {
     if (mission.floor === FLOORS.length - 1 && mission.wave === 1) {
       endMission(mission, 'clear');
     } else {
@@ -212,18 +284,31 @@ export function advance(mission, dt) {
   return events;
 }
 
-export function travelTime(mission) {
-  return mission.wave === 0 ? 3.6 : 2.65;
+export const travelTime = (mission) => mission.floor === 0 && mission.wave === 0 ? 2.62 : mission.wave ? 1.72 : 2.08;
+
+export function livePoints(player) {
+  return player.hits * 110 + player.weak * 85 + player.comboPoints + player.covers * 180 + player.saves * 320;
 }
 
 export function scoreFor(mission, player) {
   const accuracy = player.shots ? player.hits / player.shots : 0;
   const completion = mission.result === 'clear' && player.hits > 0
-    ? 1500 + Math.max(0, 1800 - mission.elapsed * 12)
+    ? 1450 + Math.max(0, 1700 - mission.elapsed * 12)
     : 0;
-  const score = player.hits * 110 + player.weak * 85 + player.comboPoints + accuracy * 650
-    + completion - player.penalties * 430 - player.damage * 95;
+  const score = livePoints(player) + accuracy * 650 + completion - player.penalties * 430 - player.damage * 65;
   return { score: Math.max(0, Math.round(score)), accuracy: Math.round(accuracy * 100) };
+}
+
+export function teamResult(mission) {
+  const score = mission.players.reduce((total, player) => total + scoreFor(mission, player).score, 0);
+  const shots = mission.players.reduce((total, player) => total + player.shots, 0);
+  const hits = mission.players.reduce((total, player) => total + player.hits, 0);
+  const accuracy = shots ? hits / shots : 0;
+  const mistakes = mission.players.reduce((total, player) => total + player.penalties, 0);
+  const grade = mission.result !== 'clear' ? '–'
+    : accuracy >= .83 && !mistakes && mission.reserve === mission.settings.reserve ? 'S'
+      : accuracy >= .67 && mistakes < 2 ? 'A' : accuracy >= .41 ? 'B' : 'C';
+  return { score, grade, accuracy: Math.round(accuracy * 100) };
 }
 
 export function pickHit(regions, x, y) {
