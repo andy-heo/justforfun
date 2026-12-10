@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { foamCan } from './hazard-art.js';
 
 function billboards(capacity, additive) {
   const geometry = new T.PlaneGeometry(1,1);
@@ -57,11 +58,14 @@ export function createEffects(scene, world, cold) {
   const active = [], marks = [];
   let last = 0;
   const hazardMeshes = new Map();
-  const foamGeo = new T.CylinderGeometry(.42,.55,1.04,9);
-  const rivetGeo = new T.ConeGeometry(.29,1.28,8).rotateX(Math.PI/2);
-  const targetGeo = new T.TorusGeometry(1.65,.13,9,30).rotateX(Math.PI/2);
-  const colored = ['#e6dc60','#ff6844','#ff8eaf'].map(color =>
-    new T.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.2, roughness: .4, metalness: .3 }));
+  let makeFoam;
+  const foamResources = new Set();
+  const rivetGeo = new T.LatheGeometry([[0,-.57],[.16,-.56],[.19,-.47],[.145,-.42],[.145,.23],
+    [.27,.30],[.24,.39],[.19,.44],[.10,.61],[0,.69]].map(([r,y])=>new T.Vector2(r,y)),14).rotateX(Math.PI/2);
+  const targetGeo = new T.RingGeometry(1.53,1.64,30).rotateX(-Math.PI/2);
+  const rivetMat = new T.MeshStandardMaterial({color:'#d59871',emissive:'#ff643a',emissiveIntensity:.57,
+    roughness:.35,metalness:.6});
+  const targetMat = new T.MeshBasicMaterial({color:'#ff8eaf',transparent:true,opacity:.72,depthWrite:false,toneMapped:false});
 
   function stamp(mesh,i,x,y,z,sx,sy,sz,yaw = 0) {
     particle.position.set(x,y,z);
@@ -141,27 +145,55 @@ export function createEffects(scene, world, cold) {
       alpha.needsUpdate = true;
       mesh.instanceColor.needsUpdate = true;
     }
-    for (const [h, model] of hazardMeshes) if (!hazards.includes(h)) {
-      scene.remove(model);
+    for (const [h, {group,trace}] of hazardMeshes) if (!hazards.includes(h)) {
+      scene.remove(group);
+      if (trace) scene.remove(trace);
       hazardMeshes.delete(h);
     }
     for (const h of hazards) {
-      const type = h.item === 'foam' ? 0 : h.item === 'rivet' ? 1 : 2;
-      let model = hazardMeshes.get(h);
-      if (!model) {
-        model = new T.Mesh([foamGeo,rivetGeo,targetGeo][type],colored[type]);
-        scene.add(model);
-        hazardMeshes.set(h,model);
+      let visual = hazardMeshes.get(h);
+      if (!visual) {
+        if (h.item === 'foam') {
+          makeFoam ??= foamCan();
+          visual = makeFoam();
+          visual.group.traverse(({geometry,material})=>{
+            if (!geometry) return;
+            foamResources.add(geometry).add(material);
+            for (const map of [material.map,material.normalMap,material.roughnessMap]) {
+              if (map) foamResources.add(map);
+            }
+          });
+          foamResources.add(visual.trace.geometry).add(visual.trace.material).add(visual.trace.material.map);
+          scene.add(visual.trace);
+        } else {
+          const mesh = h.item === 'rivet' ? new T.Mesh(rivetGeo,rivetMat) : new T.Mesh(targetGeo,targetMat);
+          visual = { group:mesh };
+        }
+        scene.add(visual.group);
+        hazardMeshes.set(h,visual);
       }
-      const i = race.track.locate(h.x,h.z,h.owner.index).index;
-      const elevation = type === 2 ? h.target.car.ground + h.target.car.y + h.ttl * 9 :
-        race.track.elevation(i,h.x,h.z) + (type === 1 ? .78 : .58);
-      model.position.set(h.x,elevation,h.z);
-      model.rotation.y = type === 1 ? Math.atan2(h.vx,h.vz) : time * 3;
+      const { group,trace } = visual;
+      const { track } = race;
+      const i = track.locate(h.x,h.z,h.owner.index).index;
+      const ground = track.elevation(i,h.x,h.z);
+      if (trace) {
+        const slope = (track.y[(i+1)%track.size]-track.y[(i+track.size-1)%track.size])*track.size/(2*track.length);
+        trace.position.set(h.x,ground+.038,h.z);
+        trace.rotation.set(-Math.atan(slope),track.heading(i),0,'YXZ');
+        trace.visible = h.settle <= 0;
+        group.position.set(h.x,ground,h.z);
+        group.rotation.y = h.settle > 0 ? time*7 : h.owner.number*1.26;
+      } else if (h.item === 'rivet') {
+        group.position.set(h.x,ground+.78,h.z);
+        group.rotation.y = Math.atan2(h.vx,h.vz);
+      } else {
+        group.position.set(h.x,h.target.car.ground+h.target.car.y+h.ttl*9,h.z);
+        group.scale.setScalar(1+h.ttl*.34);
+      }
     }
   }
   function dispose() {
-    [foamGeo,rivetGeo,targetGeo,...colored].forEach(resource => resource.dispose());
+    for (const resource of [rivetGeo,rivetMat,targetGeo,targetMat,...foamResources]) resource.dispose();
   }
   return { burst, draw, dispose };
 }

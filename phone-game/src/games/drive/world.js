@@ -5,6 +5,7 @@ import { mesaGroundUV, mesaTrackside, paintMesaGround } from './mesa.js';
 import { createPadDecals } from './pad-decals.js';
 import { createPickups } from './pickups-view.js';
 import { courierProgress } from './courier.js';
+import { firBough, makeSignBoards, reflectorLens, rockProfile, trackWalls } from './track-props.js';
 
 function ribbon(track, a, b, height, mat, repeat = 4) {
   const xyz = [], uv = [], faces = [];
@@ -78,6 +79,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
   const paper = surface('#e2d6b7', { type: 'metal', roughness: .69 });
   const foliage = surface(cold ? '#7b9fb0' : '#6a866b', { seed: 235 });
   const stripe = new T.MeshStandardMaterial({ color: '#ddd2ac', roughness: .92 });
+  const signBoard = makeSignBoards(cold);
   const base = (key === 'mesa' ? new T.PlaneGeometry(2000,2000,64,64) : new T.PlaneGeometry(2000,2000)).rotateX(-Math.PI/2);
   const uv = base.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 210, uv.getY(i) * 210);
@@ -91,6 +93,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
     mesaGroundUV(shoulder.geometry);
   }
   scene.add(ground,shoulder,ribbon(track,-track.width,track.width,0,asphalt,roadMap ? 8 : 4));
+  if (key !== 'coast' && track.course.rises) trackWalls(scene,track,edge,stone);
   if (track.course.shortcut) {
     const { side } = track.course.shortcut;
     const branch = i => side * (track.width + track.shortcutWidth(i,side));
@@ -104,7 +107,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
   }
 
   const random = randomSource(cold ? 628 : 574);
-  const blocks = [], rail = [], dashes = [], anchors = [], hills = [], plants = [], twigs = [], rubble = [], foundations = [];
+  const blocks = [], rail = [], dashes = [], anchors = [], hills = [], plants = [], twigs = [], rubble = [];
   const reflectors = [], posts = [], pennants = [];
   const postSpacing = Math.max(2,Math.round(6 * track.size / track.length));
   for (let i = 0; i < track.size; i++) {
@@ -112,10 +115,6 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
     if (i % 3 === 0) {
       const [x,z] = track.point(i);
       dashes.push([x,track.y[i]+.012,z,.075,.014,1.32,heading]);
-    }
-    if (i % 2 === 0 && track.y[i] > .75 && key !== 'coast') {
-      const [x,z] = track.point(i);
-      foundations.push([x,track.y[i]*.5-.22,z,track.width*2,track.y[i],4.26,heading]);
     }
     for (const side of [-1, 1]) {
       const gap = track.shortcutWidth(i,side);
@@ -131,7 +130,8 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
         const tall = i % (postSpacing*4) === 0;
         const h = tall ? 2.95 : 1.15;
         posts.push([px,track.y[i]+h*.5,pz,.16,h,.17,heading,tall ? '#e4d6bb' : '#817d8e']);
-        reflectors.push([px,track.y[i]+h*.83,pz,.24,.26,.28,heading,i%(postSpacing*2) ? '#fff3d1' : palette?.curb ?? (cold ? '#74dcff' : '#ff985f')]);
+        reflectors.push([px,track.y[i]+h*.83,pz,.26,.19,.28,heading,
+          i%(postSpacing*2) ? '#fff8ea' : palette?.curb ?? (cold ? '#a4ddff' : '#ff985f')]);
         if (tall) {
           pennants.push([px+Math.cos(heading)*side*.43,track.y[i]+h-.37,pz-Math.sin(heading)*side*.43,
             .91,.65,.12,heading,palette?.curb ?? (cold ? '#4f9fcc' : '#d66842')]);
@@ -144,7 +144,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
         if (cold) {
           twigs.push([px,.55 * size,pz,.13 * size,1.5 * size,.13 * size]);
           for (let j = 0; j < 3; j++) plants.push([px,(.9 + j * .45) * size,pz,
-            size * (.62 - j * .14),size * .85,size * (.62 - j * .14),random(),j % 2 ? '#92c6cf' : '#597483']);
+            size * (.62 - j * .14),size * .85,size * (.62 - j * .14),random()*6,j % 2 ? '#bdced1' : '#aec6c7']);
         } else {
           twigs.push([px,.54 * size,pz,.24 * size,1.4 * size,.24 * size,random(),'#718764']);
           twigs.push([px + .31*size,.66*size,pz,.18*size,.57*size,.18*size,0,'#8c9b73']);
@@ -165,22 +165,27 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
   instances(scene, box, frame, rail);
   instances(scene, box, frame, anchors);
   instances(scene, box, frame, posts);
-  instances(scene, box, new T.MeshBasicMaterial({color:'#ffffff'}), reflectors);
+  instances(scene, box, reflectorLens(), reflectors);
   instances(scene, new T.ConeGeometry(.6,1,3).rotateZ(Math.PI/2), curb, pennants);
   instances(scene, box, stripe, dashes);
-  instances(scene,box,stone,foundations);
   instances(scene, new T.IcosahedronGeometry(1, 1), stone, rubble);
-  instances(scene, new T.CylinderGeometry(.62,1,1,9), stone, hills);
-  instances(scene, new T.ConeGeometry(1,1,9), foliage, plants);
+  if (hills.length) {
+    const cliff = surface(cold ? '#e5f1fa' : '#e6a57d',{type:cold ? 'snow' : 'stone',seed:49});
+    cliff.vertexColors = true;
+    instances(scene,rockProfile(cold),cliff,hills);
+  }
+  if (plants.length) {
+    const fir = surface('#cbdcc7',{type:'snow',seed:327});
+    fir.vertexColors = true;
+    instances(scene,firBough(),fir,plants);
+  }
   instances(scene, new T.CapsuleGeometry(.75, .65, 3, 7), foliage, twigs);
 
   if (palette) decorateCourse(scene,track,key);
   if (key === 'mesa') courseBackdrop(scene,track,key);
-  const animateMesa = key === 'mesa' ? mesaTrackside(scene,track,{
-    frame,stone,rubber:surface('#37323b',{type:'rubber',roughness:.94})
-  }) : null;
+  const animateMesa = key === 'mesa' ? mesaTrackside(scene,track,{frame,stone,signBoard}) : null;
   if (key === 'mesa' || cold) {
-    const benches = [], frames = [], heads = [], coats = [];
+    const benches = [], frames = [], heads = [], coats = [], ears = [];
     const banks = key === 'mesa' ? [[.054,1],[.39,-1],[.951,-1],[.978,1]] : [[.054,1],[.39,-1]];
     for (const [fraction,side] of banks) {
       const i = Math.round(fraction*track.size);
@@ -198,7 +203,10 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
           const cx = x+nx*row*.82+dx*dist, cz = z+nz*row*.82+dz*dist;
           if ((row*3+chair)%7 === 0) continue;
           coats.push([cx,y+rise+.34,cz,.35,.68,.48,heading,seatColors[(row+chair*2)%seatColors.length]]);
-          heads.push([cx,y+rise+.78,cz,.25,.25,.25,heading,seatColors[(row*3+chair)%seatColors.length]]);
+          const fur = ['#d8b995','#b68b75','#b5a2b0','#d9ccad'][(row+chair)%4];
+          heads.push([cx+nx*.11,y+rise+.78,cz+nz*.11,.235,.215,.25,heading,fur]);
+          for (const s of [-1,1]) ears.push([cx+nx*.10+dx*s*.155,y+rise+.94,cz+nz*.10+dz*s*.155,
+            .09,.105,.09,heading,fur]);
         }
       }
       frames.push([x+nx*.6,y+4.05,z+nz*.6,3.4,.2,12.6,heading,cold ? '#8db9d7' : '#d08967']);
@@ -209,7 +217,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
     instances(scene,box,frame,frames);
     instances(scene,box,stone,benches);
     instances(scene,new T.CapsuleGeometry(.66,.28,2,7),surface('#eee1d1',{type:'fabric'}),coats);
-    instances(scene,new T.SphereGeometry(1,8,6),new T.MeshLambertMaterial(),heads);
+    instances(scene,new T.SphereGeometry(1,10,7),surface('#fff3e0',{type:'fabric'}),heads.concat(ears));
   }
   const supports = [], housings = [], windows = [], roofs = [], uplinks = [];
   const glass = surface(cold ? '#7399b3' : '#687483', { type: 'metal', clearcoat: .66, roughness: .23, metalness: .45 });
@@ -237,10 +245,8 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
       roofs.push([x,h+3.03,z,2.2,.31,1.24,angle]);
       housings.push([x,h+2.65,z,1.82,.64,.95,angle,'#efd6a0']);
     }
-    const notice = new T.Mesh(new T.PlaneGeometry(3.1,1.54), new T.MeshStandardMaterial({
-      map:labelTexture(cold ? '관측소' : '우편 분류', cold ? 'ICE ARRAY' : 'DUSK POST','#fbebd0',cold ? '#29516b' : '#745063'),
-      roughness:.72
-    }));
+    const notice = signBoard(3.1,1.54,
+      labelTexture(cold ? '관측소' : '우편 분류', cold ? 'ICE ARRAY' : 'DUSK POST','#fbebd0',cold ? '#29516b' : '#745063'));
     const side = Math.sign(offset);
     notice.rotation.y = angle + side * Math.PI / 2;
     notice.position.set(x + rx*side*3.43,1.4,z + rz*side*3.43);
@@ -286,11 +292,10 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
       makePart(1.35,.6,1.28,post,5.15,0,paper);
     }
     makePart((track.width+1.8)*2,.95,1.17,0,5.9,0,frame);
-    const sign = new T.Mesh(new T.PlaneGeometry(i === 0 ? 9.8 : 5.4, i === 0 ? 2.45 : 1.65),
-      new T.MeshStandardMaterial({ map: i && emblem ? emblem : labelTexture(i === 0 ? track.course.name :
+    const sign = signBoard(i === 0 ? 9.8 : 5.4,i === 0 ? 2.45 : 1.65,
+      i && emblem ? emblem : labelTexture(i === 0 ? track.course.name :
         (i > track.size * .5 ? 'SPARK WORKS' : cold ? 'NORTH ARRAY' : 'DUSK POST'),
-      i === 0 ? 'S P A R K   /   W O R K S' : '←    •    →', '#fcf0da', cold ? '#274c6a' : '#633d61'),
-      roughness: .63 }));
+      i === 0 ? 'S P A R K   /   W O R K S' : '←    •    →','#fcf0da',cold ? '#274c6a' : '#633d61'));
     sign.rotation.y = Math.PI;
     sign.position.set(0,5.87,-.62);
     gate.add(sign);
@@ -325,7 +330,7 @@ export function createWorld(renderer, track, key, tiles, hazards, pace, laps) {
   const animatePads = createPadDecals(scene,track,tiles);
   const pickupView = createPickups(scene,track,tiles,halo);
 
-  const animateHazards = hazardModels(scene,hazards);
+  const animateHazards = hazardModels(scene,track,hazards);
   function animate(time, effects, elapsed) {
     animatePads(time);
     animateHazards(time);

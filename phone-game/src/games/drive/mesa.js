@@ -1,6 +1,7 @@
 import * as T from 'three';
-import { labelTexture, randomSource, surface } from './materials.js';
+import { labelTexture, randomSource } from './materials.js';
 import { courseTexture, instances } from './scenery.js';
+import { stackTyre } from './track-props.js';
 
 export function paintMesaGround(material) {
   material.map.dispose();
@@ -80,7 +81,7 @@ function dustDevils(scene,track) {
   };
 }
 
-export function mesaTrackside(scene,track,{ frame,stone,rubber }) {
+export function mesaTrackside(scene,track,{ frame,stone,signBoard }) {
   const box = new T.BoxGeometry();
   const post = [], signs = [], tyreRows = [], curb = [], awnings = [];
   const signTypes = [
@@ -103,19 +104,20 @@ export function mesaTrackside(scene,track,{ frame,stone,rubber }) {
       const px = x+dx*(off+2.0)-rx*side*.6;
       const pz = z+dz*(off+2.0)-rz*side*.6;
       for (let row=0;row<2+(n%3===1);row++) {
-        tyreRows.push([px,y+.26+row*.32,pz,1,1,1,heading,'#6a5c56']);
+        const wear = (n+row+Math.round(off*5)+16)%3;
+        tyreRows.push([px+rx*row*.031,y+.27+row*.306,pz+dz*row*.029,
+          1-wear*.023,1,1-wear*.023,heading+row*.51,['#f2ebe2','#e9dace','#fff1dd'][wear]]);
       }
       curb.push([px,y+.08,pz,1.16,.17,1.16,heading,'#d3a88c']);
     }
   }
+  const overheadLabel = labelTexture('우편 순환로','SPARK WORKS','#ffe4a1','#7a4545');
   for (const fraction of [.17,.53,.84]) {
     const i = Math.round(track.size*fraction), y = track.y[i], heading = track.heading(i);
     const [x,z] = track.point(i);
     const span = track.wall+.75;
     awnings.push([x,y+4.97,z,span*2.14,.22,.47,heading,'#edb56e']);
-    const marker = new T.Mesh(new T.PlaneGeometry(4.55,.93),new T.MeshBasicMaterial({
-      map:labelTexture('우편 순환로','SPARK WORKS','#ffe4a1','#7a4545'),side:T.DoubleSide
-    }));
+    const marker = signBoard(4.55,.93,overheadLabel);
     marker.position.set(x,y+4.55,z);
     marker.rotation.y = heading+Math.PI;
     scene.add(marker);
@@ -129,11 +131,11 @@ export function mesaTrackside(scene,track,{ frame,stone,rubber }) {
   instances(scene,box,frame,post);
   instances(scene,box,stone,awnings);
   instances(scene,box,stone,curb);
-  instances(scene,new T.TorusGeometry(.38,.15,8,16).rotateX(-Math.PI/2),rubber,tyreRows);
-  const geo = new T.PlaneGeometry(2.36,1.19);
-  const marks = signTypes.map(args => new T.MeshBasicMaterial({ map:labelTexture(...args), side:T.DoubleSide }));
+  const tyres = stackTyre();
+  instances(scene,tyres.geometry,tyres.material,tyreRows);
+  const marks = signTypes.map(args => labelTexture(...args));
   for (const sign of signs) {
-    const board = new T.Mesh(geo,marks[sign.n]);
+    const board = signBoard(2.36,1.19,marks[sign.n]);
     board.position.set(sign.x,sign.y,sign.z);
     board.rotation.y = sign.heading+Math.PI;
     scene.add(board);

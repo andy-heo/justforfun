@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { MeshBasicMaterial, Raycaster, Scene, Vector3 } from 'three';
 import { CAR, bump, createCar, stepCar } from '../src/games/drive/car.js';
 import { applyCourseHazards, makeCourseHazards, moveCourseHazards } from '../src/games/drive/course-hazards.js';
 import game, { courses } from '../src/games/drive/game.js';
@@ -12,6 +13,7 @@ import { HIT_DURATION, boostPunch, createMotion, spinPose, stepMotion } from '..
 import { FINISH_WINDOW, RACE_LIMIT, STEP, advance, createRace, launchResult, secondsLeft, standings, stepRace } from '../src/games/drive/race.js';
 import { podiumRacers, raceResults, resultGroups, resultLine, roomHeadline } from '../src/games/drive/standings.js';
 import { createTrack } from '../src/games/drive/track.js';
+import { trackWalls } from '../src/games/drive/track-props.js';
 import { onRaceTile, pickupAppearance, raceTiles } from '../src/games/drive/track-tiles.js';
 import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
@@ -373,6 +375,34 @@ test('The bridge and attic climb, and the caldera inside lane shortens the bend'
     return side * (track.width+3) * Math.max(0,Math.min(1,t*6,(1-t)*6));
   });
   assert.ok(inside < length(() => 0)-7);
+});
+
+test('Elevated Attic and Caldera slopes expose sidewalls without putting crosspieces through the road', () => {
+  for (const key of ['attic','caldera']) {
+    const course = courses[key];
+    const circuit = createTrack(course.points,course);
+    const edge = side => i => side*(circuit.wall+.4+circuit.shortcutWidth(i,side));
+    const scene = new Scene();
+    const material = new MeshBasicMaterial();
+    trackWalls(scene,circuit,edge,material);
+    const [wall] = scene.children;
+    const ray = new Raycaster();
+
+    for (let i=0;i<circuit.size;i+=2) {
+      if (circuit.y[i] < 1) continue;
+      const [x,z] = circuit.point(i);
+      ray.set(new Vector3(x,circuit.y[i]+1,z),new Vector3(0,-1,0));
+      assert.equal(ray.intersectObject(wall).length,0,key);
+      for (const side of [-1,1]) {
+        const [ox,oz] = circuit.point(i,edge(side)(i)+side);
+        const inward = new Vector3(x-ox,0,z-oz).normalize();
+        ray.set(new Vector3(ox,circuit.y[i]-.25,oz),inward);
+        assert.ok(ray.intersectObject(wall).some(hit => hit.distance < 1.2),key);
+      }
+    }
+    wall.geometry.dispose();
+    material.dispose();
+  }
 });
 
 test('Terrain hazards telegraph, slow grounded karts and leave jumping karts alone', () => {

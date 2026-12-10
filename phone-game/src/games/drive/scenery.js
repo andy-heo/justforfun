@@ -1,6 +1,9 @@
 import * as T from 'three';
 import { courseImage } from './course-art.js';
 import { canvasTexture, randomSource, surface } from './materials.js';
+import { courseHazardArt, paperSpoolEnds, wrappedSpool } from './hazard-art.js';
+import { boardwalkRoof, charredBasalt, lavaCrust, neonWindows, palmFrond, paperEdges,
+  reflectorLens, rockProfile, timbers } from './track-props.js';
 
 export const palettes = {
   neon: { top:'#1b2254', horizon:'#674987', skyGround:'#323153', sun:'#c5d9ff', light:1.75, ambient:'#a1aaff',
@@ -43,7 +46,7 @@ export function courseTexture(key, layer) {
 export function courseBackdrop(scene,track,key) {
   const map = courseTexture(key,'backdrop');
   map.wrapS = T.MirroredRepeatWrapping;
-  map.repeat.x = 4;
+  map.repeat.x = key === 'coast' ? 1 : 4;
   const alphaMap = canvasTexture(4,64,(ctx,w,h) => {
     const edge = ctx.createLinearGradient(0,0,0,h);
     edge.addColorStop(0,key === 'attic' ? '#ffffff' : '#000000');
@@ -56,7 +59,16 @@ export function courseBackdrop(scene,track,key) {
   alphaMap.colorSpace = T.NoColorSpace;
   const height = { mesa:252, neon:91, coast:69, caldera:104, attic:155 }[key];
   const mat = new T.MeshBasicMaterial({ map,alphaMap,side:T.BackSide,fog:false,toneMapped:false,transparent:true,depthWrite:false });
-  const ring = new T.Mesh(new T.CylinderGeometry(325,325,height,48,1,true),mat);
+  const geometry = new T.CylinderGeometry(325,325,height,48,1,true);
+  if (key === 'coast') {
+    const uv=geometry.getAttribute('uv');
+    // 해변 그림의 앞쪽 잎과 지붕 끝은 파노라마 이음새에서 빼요.
+    for(let i=0;i<uv.count;i++){
+      const fold=1-Math.abs(uv.getX(i)*4%2-1);
+      uv.setX(i,.20+.71*fold);
+    }
+  }
+  const ring = new T.Mesh(geometry,mat);
   ring.position.set((Math.min(...track.x)+Math.max(...track.x))/2,key === 'mesa' ? 60 : height*.51-7,
     (Math.min(...track.z)+Math.max(...track.z))/2);
   ring.rotation.y = Math.PI * .32;
@@ -68,7 +80,7 @@ export function decorateCourse(scene,track,key) {
   const random = randomSource({neon:92,coast:72,caldera:36,attic:16}[key]);
   const box = new T.BoxGeometry();
   if (key === 'neon') {
-    const towers = [], windows = [], roofs = [], posts = [];
+    const towers = [], windows = [], roofs = [], posts = [], lamps = [];
     for (let i=2;i<track.size;i+=9) for (const side of [-1,1]) {
       const [x,z]=track.point(i,side*(track.wall+5+random()*8));
       const yaw=track.heading(i), height=7+random()*21, width=5+random()*5;
@@ -77,53 +89,64 @@ export function decorateCourse(scene,track,key) {
       roofs.push([x,height+.16,z,width+1,.35,10.5,yaw,'#9790b5']);
       for(let tier=1.4;tier<height-.4;tier+=2.4) {
         const dx=Math.cos(yaw)*street*(width*.5+.03), dz=-Math.sin(yaw)*street*(width*.5+.03);
-        windows.push([x+dx,tier,z+dz,.04,.65,6.65,yaw,tier%2>1?'#f66cc4':'#72dffc']);
+        windows.push([x+dx,tier,z+dz,1,.76,6.65,yaw,tier%2>1?'#fb94d7':'#8de7ff']);
       }
       const [px,pz]=track.point(i,side*(track.wall+.7));
       posts.push([px,2,pz,.19,4,.19,yaw,'#787aa3']);
-      windows.push([px,4.03,pz,.66,.26,.66,yaw,'#a4f3ff']);
+      lamps.push([px,4.03,pz,.60,.23,.61,yaw,'#adf4ff']);
     }
     const structure=surface('#b2a8c2',{type:'metal',roughness:.53});
-    const luminous=new T.MeshBasicMaterial({ color:'#ffffff' });
     instances(scene,box,structure,towers,true);
     instances(scene,box,structure,roofs);
     instances(scene,box,structure,posts);
-    instances(scene,box,luminous,windows);
+    instances(scene,new T.PlaneGeometry(1,1).rotateY(Math.PI/2),neonWindows(),windows);
+    instances(scene,box,reflectorLens(),lamps);
   } else if (key === 'coast') {
-    const trunks=[], fronds=[], huts=[], roofs=[], supports=[];
+    const trunks=[], fronds=[], huts=[], roofs=[], supports=[], stormWindows=[];
     for (let i=3;i<track.size;i+=8) for (const side of [-1,1]) {
       const [x,z]=track.point(i,side*(track.wall+3+random()*8));
       const height=3+random()*4;
       trunks.push([x,height*.5,z,.38,height,.38,0,'#8e7050']);
       for(let blade=0;blade<6;blade++) {
         const yaw=blade*Math.PI/3+i;
-        fronds.push([x+Math.sin(yaw)*1.2,height,z+Math.cos(yaw)*1.2,.67,.20,1.65,yaw,blade%2?'#7bba74':'#4c9c73']);
+        fronds.push([x,height-.10,z,1+blade%2*.17,.86+blade%3*.15,1+blade%2*.15,yaw,
+          blade%2?'#c4db93':'#afd690']);
       }
       if(i%3===0) {
-        huts.push([x,2.5,z,3.7,2.4,3.6,i,'#de6f51']);
-        roofs.push([x,3.85,z,4.4,.65,4.3,i,'#fff0ca']);
+        const yaw=track.heading(i), fx=Math.sin(yaw), fz=Math.cos(yaw);
+        huts.push([x,2.55,z,3.7,2.3,3.63,yaw,'#d4755a']);
+        roofs.push([x,3.69,z,2.17,.96,2.12,yaw,'#dca481']);
+        for(const a of [-1.44,1.44]) for(const b of [-1.42,1.42]){
+          supports.push([x+fz*a+fx*b,.65,z-fx*a+fz*b,.19,1.47,.19,yaw,'#b28a63']);
+        }
+        supports.push([x,1.43,z,4.08,.19,3.99,yaw,'#b78d66']);
+        for(const s of [-1,1]) stormWindows.push([x+s*fx*1.835,2.69,z+s*fz*1.835,1.26,.79,.10,yaw,'#75928c']);
       }
       const [px,pz]=track.point(i,side*(track.width-1));
       supports.push([px,track.y[i]*.3-.42,pz,.44,track.y[i]*1.4+.9,.44,i,'#a08065']);
     }
-    const wood=surface('#d9b48d',{type:'stone'});
+    const wood=timbers();
+    const leaves=surface('#c7d18e',{seed:841,type:'fabric',roughness:.86});
+    leaves.side=T.DoubleSide;
+    leaves.vertexColors=true;
     instances(scene,new T.CylinderGeometry(.3,.55,1,7),wood,trunks);
-    instances(scene,new T.SphereGeometry(1,6,3),surface('#b7e7a2'),fronds);
+    instances(scene,palmFrond(),leaves,fronds);
     instances(scene,box,wood,huts,true);
-    instances(scene,box,wood,roofs,true);
+    instances(scene,boardwalkRoof(),wood,roofs,true);
     instances(scene,box,wood,supports);
+    instances(scene,box,surface('#8da5a2',{type:'metal',roughness:.24}),stormWindows);
   } else if (key === 'caldera') {
     const columns=[], magma=[];
     for(let i=3;i<track.size;i+=6) for(const side of [-1,1]) {
       const [x,z]=track.point(i,side*(track.wall+8+random()*9));
       const h=5+random()*14, ri=2+random()*3;
-      columns.push([x,h*.34,z,ri,h,ri,i,random()>.5?'#80606e':'#6c5569']);
-      magma.push([x,.03,z,ri*1.5,.075,ri*2,i,random()>.3?'#dd4d18':'#ff923c']);
+      columns.push([x,h*.31,z,ri,h,ri,i,random()>.5?'#d8a38d':'#b69b9d']);
+      magma.push([x,.03,z,ri*1.5,.075,ri*2,i,random()>.3?'#db9b81':'#ffc38b']);
     }
-    instances(scene,new T.CylinderGeometry(.74,1,1,6),surface('#8f7380'),columns,true);
-    instances(scene,new T.CylinderGeometry(.95,1,1,9),new T.MeshBasicMaterial(),magma);
+    instances(scene,rockProfile(false),charredBasalt(),columns,true);
+    instances(scene,new T.CylinderGeometry(.95,1,1,12),lavaCrust(),magma);
   } else {
-    const books=[], pages=[], spools=[], rims=[];
+    const books=[], pages=[], spools=[];
     for(let i=3;i<track.size;i+=9) for(const side of [-1,1]) {
       const [x,z]=track.point(i,side*(track.wall+4+random()*6));
       const yaw=track.heading(i)+(random()-.5)*.55;
@@ -131,65 +154,48 @@ export function decorateCourse(scene,track,key) {
         const stack=2+Math.floor(random()*4);
         for(let tier=0;tier<stack;tier++) {
           books.push([x,.9+tier*1.45,z,8-tier*.7,1.45,10-tier*.7,yaw,['#ba6654','#5a9690','#ac7963'][tier%3]]);
-          pages.push([x,.9+tier*1.45,z,8.05-tier*.7,.98,9.4-tier*.7,yaw,'#f2deb9']);
+          pages.push([x,.9+tier*1.45,z,8.05-tier*.7,.98,9.4-tier*.7,yaw,'#fff5db']);
         }
       } else {
-        spools.push([x,2.8,z,2.9,5.6,2.9,yaw,'#5f9c99']);
-        rims.push([x,.3,z,3.9,.6,3.9,yaw,'#c69262'],[x,5.4,z,3.9,.6,3.9,yaw,'#e1b480']);
+        spools.push([x,2.8,z,2.13,2,2.13,yaw,'#a1c5b8']);
       }
     }
     const fabric=surface('#e9e0c6',{type:'fabric'});
-    const cylinder=new T.CylinderGeometry(1,1,1,14);
     instances(scene,box,fabric,books,true);
-    instances(scene,box,surface('#fff0d4'),pages);
-    instances(scene,cylinder,fabric,spools);
-    instances(scene,cylinder,surface('#dab386'),rims,true);
+    instances(scene,box,paperEdges(),pages);
+    for(const [geometry,material] of wrappedSpool({thread:fabric,wood:paperSpoolEnds()})){
+      instances(scene,geometry,material,spools,true);
+    }
   }
 }
 
-export function hazardModels(scene,hazards) {
+export function hazardModels(scene,track,hazards) {
   if (!hazards.length) return () => {};
-  const orange=new T.MeshStandardMaterial({color:'#ff7028',roughness:.8,emissive:'#b72a00',emissiveIntensity:.21});
-  const stripe=new T.MeshStandardMaterial({color:'#fff0ce'});
-  const wave=new T.MeshStandardMaterial({color:'#72e9ee',roughness:.28,transparent:true,opacity:.68,depthWrite:false});
-  const rock=new T.MeshStandardMaterial({color:'#633c49',roughness:.65});
-  const yarn=surface('#c76576',{type:'fabric'});
   const warning=new T.MeshBasicMaterial({color:'#ffda70',transparent:true,opacity:.75,depthWrite:false});
-  const cone=new T.ConeGeometry(.79,1.9,9);
-  const band=new T.CylinderGeometry(.39,.58,.3,9);
-  const waveShape=new T.SphereGeometry(1,12,5);
-  const boulder=new T.IcosahedronGeometry(1.8,0);
-  const spool=new T.CylinderGeometry(1.38,1.38,2.4,12).rotateZ(Math.PI/2);
-  const rim=new T.CylinderGeometry(1.64,1.64,.23,12).rotateZ(Math.PI/2);
   const marker=new T.RingGeometry(.72,1,24).rotateX(-Math.PI/2);
+  const art=new Map();
   const models=hazards.map(hazard => {
     const group=new T.Group();
+    group.rotation.order='YXZ';
     const mark=new T.Mesh(marker,warning);
     mark.scale.setScalar(hazard.radius);
-    if(hazard.kind==='cone') {
-      const coneMesh=new T.Mesh(cone,orange); coneMesh.position.y=.95;
-      const marking=new T.Mesh(band,stripe); marking.position.y=.65;
-      group.add(coneMesh,marking);
-    } else if(hazard.kind==='wash') {
-      const swelling=new T.Mesh(waveShape,wave); swelling.scale.set(2.65,.36,3.5);
-      group.add(swelling);
-    } else if(hazard.kind==='rock') {
-      group.add(new T.Mesh(boulder,rock));
-    } else {
-      group.add(new T.Mesh(spool,yarn));
-      const a=new T.Mesh(rim,stripe), b=new T.Mesh(rim,stripe);
-      a.position.x=-1.17; b.position.x=1.17;
-      group.add(a,b);
-    }
+    if (!art.has(hazard.kind)) art.set(hazard.kind,courseHazardArt(hazard.kind));
+    art.get(hazard.kind)(group);
     scene.add(group,mark);
     return { group,mark,hazard };
   });
   return time => {
     for(const {group,mark,hazard:h} of models) {
       group.visible=h.visible;
-      const elevation=h.kind==='cone'?0:h.kind==='wash'?.10:1.42;
+      const elevation=h.kind==='cone'?0:h.kind==='wash'?.045:1.42;
       group.position.set(h.x,h.y+h.height+elevation,h.z);
-      if(h.kind==='spool'||h.kind==='rock') group.rotation.z=time*2.5;
+      group.rotation.y=track.heading(h.index);
+      if(h.kind==='rock') group.rotation.z=time*2.5;
+      if(h.kind==='spool'){
+        const lateral=(h.z-track.z[h.index])*track.tx[h.index]-(h.x-track.x[h.index])*track.tz[h.index];
+        group.rotation.y+=.22;
+        group.rotation.z=-(lateral-h.lane)/1.6;
+      }
       mark.position.set(h.x,h.y+.05,h.z);
       mark.visible=h.warning;
     }
