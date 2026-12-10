@@ -1,9 +1,17 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { upVector, wheelAngle } from '../../shared/steering.js';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { itemShake } from './item-gesture.js';
 import { ITEMS } from './items.js';
 import '../../platform/pixel.css';
 import './pedals.css';
+
+const patterns = {
+  launch:[31,42], go:[62], pickup:[25,33,58], boost:[160,85,144], hit:[106,46,83],
+  haze:[34,21,52,18], block:[69,31], bump:[20], reset:[48,56], stall:[90,22],
+  strike:[36,68], miss:[63,18], cone:[71], wash:[72,35,26], time:[18,18,50],
+  win:[47,47,165], silver:[56,56,82], bronze:[36,94], finish:[50,90], loss:[105,28]
+};
 
 export function createPad(ctx) {
   const panel = document.createElement('section');
@@ -29,13 +37,15 @@ export function createPad(ctx) {
       <button type="button" class="pixel-button" data-control="right" aria-label="오른쪽으로 조향">▶</button>
     </div>
     <div class="drive-help">
-      <p class="drive-hint">가속 중 두 번 흔들어도 써요. 두 페달을 꾹 누르면 돌아와요.</p>
+      <p class="drive-hint"><span>⚡ 흔들기 ×2</span><span>⟲ 두 페달 꾹</span></p>
       <p class="drive-confirm" role="status" hidden></p>
-    </div>`;
+    </div>
+    <div class="drive-finish" hidden role="status"><span></span><strong></strong><small></small></div>`;
   const $ = selector => panel.querySelector(selector);
   const status = $('.drive-position'), lap = $('.drive-lap'), itemButton = $('.drive-item'), touch = $('.drive-touch');
   const progress = $('.pixel-meter'), glyph = $('.drive-item b'), label = $('.drive-item span');
   const aim = $('.drive-aim'), hint = $('.drive-hint'), confirmation = $('.drive-confirm');
+  const finish = $('.drive-finish');
   const buttons = Object.fromEntries([...panel.querySelectorAll('[data-control]')].map(button => [button.dataset.control,button]));
   const pedals = { gas: BUTTON.B, brake: BUTTON.A, drift: BUTTON.CENTER };
   const pointers = new Map(), keys = new Set();
@@ -43,12 +53,29 @@ export function createPad(ctx) {
   const events = { signal: abort.signal };
   const shake = { count:ctx.sensors.shakes, angle:null, at:-Infinity };
   let held = new Set(), rear = false, aimChosen = false, item = null, raceReady = false, fallback = false;
-  let pendingUntil = 0, noteTimer, frame;
-  $('.drive-slot').textContent = `P${ctx.player.slot}`;
+  let pendingUntil = 0, noteTimer, frame, previousRank = null, hintUntil = 0, podiumShown = false;
+  let rankMark = '', rankUntil = 0;
+  let buzzTimers = [], buzzPriority = 0, buzzUntil = 0;
+  $('.drive-slot').append(avatarIcon(ctx.player.avatar),document.createTextNode(`P${ctx.player.slot}`));
+
+  function pulse(list, priority = 1) {
+    const now = performance.now();
+    if (!list || ctx.paused || now < buzzUntil && priority < buzzPriority) return;
+    buzzTimers.forEach(clearTimeout);
+    buzzTimers = [];
+    buzzPriority = priority;
+    let delay = 0;
+    for (const duration of list) {
+      if (!delay) ctx.vibrate(duration);
+      else buzzTimers.push(setTimeout(() => { if (!ctx.paused) ctx.vibrate(duration); },delay));
+      delay += duration+35;
+    }
+    buzzUntil = now+delay;
+  }
 
   function renderItem() {
     const metadata = ITEMS[item];
-    itemButton.disabled = !metadata || !raceReady || performance.now() < pendingUntil;
+    itemButton.disabled = !metadata || !raceReady || ctx.paused || performance.now() < pendingUntil;
     itemButton.dataset.ready = String(!itemButton.disabled);
     glyph.textContent = metadata?.icon ?? '◇';
     label.textContent = metadata?.name ?? '아이템 없음';
@@ -62,10 +89,12 @@ export function createPad(ctx) {
   }
 
   function activate(control, wasBraking = false) {
+    if (ctx.paused) return;
     if (control === 'aim') {
       aimChosen = true;
       setAim(!rear);
-      ctx.vibrate(12);
+      ctx.send({ type:'aim' });
+      pulse([18]);
     }
     if (control !== 'item' || itemButton.disabled) return;
     if (ctx.send({ type:'item', item, rear:rear || held.has('brake') || wasBraking })) {
@@ -82,7 +111,7 @@ export function createPad(ctx) {
       if (down === previous.has(control)) continue;
       buttons[control].classList.toggle('down',down);
       ctx.setButton(bit,down);
-      if (down) ctx.vibrate(12);
+      if (down) pulse(control === 'gas' ? [9] : control === 'brake' ? [23] : [13,13],0);
     }
     if (fallback && (held.has('left') !== previous.has('left') || held.has('right') !== previous.has('right'))) {
       ctx.setValues([Number(held.has('right')) - Number(held.has('left'))]);
@@ -104,7 +133,7 @@ export function createPad(ctx) {
   }
 
   panel.addEventListener('pointerdown',event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || ctx.paused) return;
     const control = controlAt(event.clientX,event.clientY);
     if (!control) return;
     event.preventDefault();
@@ -151,6 +180,8 @@ export function createPad(ctx) {
 
   const skipped = ctx.player.calibration.some(step => step.skipped);
   function sample(now) {
+    if (ctx.paused && held.size) clearContacts();
+    if (hintUntil && now > hintUntil) hint.hidden = true;
     const orientation = ctx.sensors.orientation;
     const nextFallback = skipped || !orientation;
     if (nextFallback !== fallback) {
@@ -172,11 +203,19 @@ export function createPad(ctx) {
       renderItem();
     }
     if (itemShake(shake,{ count:ctx.sensors.shakes, angle, now,
-      armed:held.has('gas') && !itemButton.disabled })) activate('item');
+      armed:held.has('gas') && !itemButton.disabled && !ctx.paused })) activate('item');
     frame = requestAnimationFrame(sample);
   }
 
   const unsub = ctx.onMessage(message => {
+    if (message?.type === 'kart-feedback') {
+      pulse(patterns[message.action],['hit','boost','pickup'].includes(message.action) ? 2 : 1);
+      return;
+    }
+    if (message?.type === 'kart-finished') {
+      showFinish(message.place,message.time,message.record);
+      return;
+    }
     if (message?.type === 'kart-item-used') {
       item = null;
       pendingUntil = 0;
@@ -184,9 +223,9 @@ export function createPad(ctx) {
       hint.hidden = true;
       confirmation.hidden = false;
       confirmation.textContent = `${ITEMS[message.item]?.name ?? '아이템'} · 사용했어요!`;
-      ctx.vibrate(48);
+      pulse([48,17]);
       clearTimeout(noteTimer);
-      noteTimer = setTimeout(() => { confirmation.hidden = true; hint.hidden = false; },1250);
+      noteTimer = setTimeout(() => { confirmation.hidden = true; hint.hidden = performance.now() >= hintUntil; },1250);
       return;
     }
     if (message?.type !== 'kart') return;
@@ -194,15 +233,41 @@ export function createPad(ctx) {
       item = message.item;
       pendingUntil = 0;
       if (!aimChosen) setAim(item === 'foam');
+      if (item) itemButton.animate([
+        { transform:'scale(.94)',filter:'brightness(1.85)' },
+        { transform:'scale(1.035)',offset:.58 },
+        { transform:'scale(1)' }
+      ],{ duration:320 });
     }
-    raceReady = (!message.phase || message.phase === 'go') && !message.done;
+    const now = performance.now();
+    if (!hintUntil) hintUntil = now+5000;
+    if (message.done) showFinish(message.rank,message.time);
+    raceReady = (!message.phase || message.phase === 'go') && !message.done && !podiumShown;
     renderItem();
     const position = `${message.rank}위`;
+    const rise = previousRank === null ? 0 : previousRank-message.rank;
+    if (rise) {
+      rankMark = rise > 0 ? ' ↑' : ' ↓';
+      rankUntil = now+620;
+    }
+    if (!message.phase) previousRank = message.rank;
     status.textContent = message.phase === 'grid' ? (message.launch ? '지금 가속해요!' : `${message.number}초 뒤 출발해요`) :
-      message.phase === 'go' ? '출발!' : message.done ? `${position}로 완주했어요` : position;
+      message.phase === 'go' ? '출발!' : message.done ? `${position}로 완주했어요` : position+(now < rankUntil ? rankMark : '');
     lap.textContent = `${message.lap} / ${message.laps} 바퀴`;
     progress.value = message.progress ?? 0;
   });
+
+  function showFinish(place,time,record) {
+    if (podiumShown) return;
+    podiumShown = true;
+    clearContacts();
+    finish.dataset.medal = place <= 3 ? String(place) : '';
+    finish.children[0].textContent = ['🏆','🥈','🥉'][place-1] ?? '⚑';
+    finish.children[1].textContent = `${place}위`;
+    finish.children[2].textContent = time ? `${time}${record ? ' · 신기록!' : ''}` : '경주가 끝났어요';
+    finish.hidden = false;
+    pulse(patterns[time ? ['win','silver','bronze'][place-1] ?? 'finish' : 'loss'],3);
+  }
 
   ctx.root.append(panel);
   frame = requestAnimationFrame(sample);
@@ -210,6 +275,7 @@ export function createPad(ctx) {
     dispose() {
       cancelAnimationFrame(frame);
       clearTimeout(noteTimer);
+      buzzTimers.forEach(clearTimeout);
       clearContacts();
       ctx.setValues([]);
       unsub();

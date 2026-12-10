@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { canvasTexture, contactTexture, haloTexture, labelTexture, makeSky, randomSource, surface } from './materials.js';
-import { courseTexture, decorateCourse, hazardModels, instances, palettes } from './scenery.js';
+import { courseBackdrop, courseTexture, decorateCourse, hazardModels, instances, palettes } from './scenery.js';
 
 function ribbon(track, a, b, height, mat, repeat = 4) {
   const xyz = [], uv = [], faces = [];
@@ -95,6 +95,8 @@ export function createWorld(renderer, track, key, tiles, hazards) {
 
   const random = randomSource(cold ? 628 : 574);
   const blocks = [], rail = [], dashes = [], anchors = [], hills = [], plants = [], twigs = [], rubble = [], foundations = [];
+  const reflectors = [], posts = [], pennants = [];
+  const postSpacing = Math.max(2,Math.round(6 * track.size / track.length));
   for (let i = 0; i < track.size; i++) {
     const heading = track.heading(i);
     if (i % 3 === 0) {
@@ -113,6 +115,17 @@ export function createWorld(renderer, track, key, tiles, hazards) {
         const [rx,rz] = track.point(i,side*(track.wall+.08+gap));
         rail.push([rx,track.y[i]+.46,rz,.21,.22,4.1,heading,i%12?'#b7c6cb':'#e6b868']);
         anchors.push([rx,track.y[i]+.35,rz,.24,.79,.23,heading]);
+      }
+      if (i % postSpacing === 0 && i > 4 && i < track.size-4) {
+        const [px,pz] = track.point(i,side*(track.wall+.43+gap));
+        const tall = i % (postSpacing*4) === 0;
+        const h = tall ? 2.95 : 1.15;
+        posts.push([px,track.y[i]+h*.5,pz,.16,h,.17,heading,tall ? '#e4d6bb' : '#817d8e']);
+        reflectors.push([px,track.y[i]+h*.83,pz,.24,.26,.28,heading,i%(postSpacing*2) ? '#fff3d1' : palette?.curb ?? (cold ? '#74dcff' : '#ff985f')]);
+        if (tall) {
+          pennants.push([px+Math.cos(heading)*side*.43,track.y[i]+h-.37,pz-Math.sin(heading)*side*.43,
+            .91,.65,.12,heading,palette?.curb ?? (cold ? '#4f9fcc' : '#d66842')]);
+        }
       }
       if (!palette && i % 5 === 2 && random() > .22) {
         const [px,pz] = track.point(i, side * (16 + random() * 9));
@@ -141,6 +154,9 @@ export function createWorld(renderer, track, key, tiles, hazards) {
   instances(scene, box, curb, blocks);
   instances(scene, box, frame, rail);
   instances(scene, box, frame, anchors);
+  instances(scene, box, frame, posts);
+  instances(scene, box, new T.MeshBasicMaterial({color:'#ffffff'}), reflectors);
+  instances(scene, new T.ConeGeometry(.6,1,3).rotateZ(Math.PI/2), curb, pennants);
   instances(scene, box, stripe, dashes);
   instances(scene,box,stone,foundations);
   instances(scene, new T.IcosahedronGeometry(1, 1), stone, rubble);
@@ -149,6 +165,38 @@ export function createWorld(renderer, track, key, tiles, hazards) {
   instances(scene, new T.CapsuleGeometry(.75, .65, 3, 7), foliage, twigs);
 
   if (palette) decorateCourse(scene,track,key);
+  if (key === 'mesa') courseBackdrop(scene,track,key);
+  if (key === 'mesa' || cold) {
+    const benches = [], frames = [], heads = [], coats = [];
+    for (const [fraction,side] of [[.054,1],[.39,-1]]) {
+      const i = Math.round(fraction*track.size);
+      const heading = track.heading(i);
+      const [dx,dz] = [Math.sin(heading),Math.cos(heading)];
+      const [nx,nz] = [side * Math.cos(heading),-side * Math.sin(heading)];
+      const [x,z] = track.point(i,-side*(track.wall+3.2));
+      const y = track.y[i];
+      const seatColors = ['#e39b73','#85a5af','#e3c179','#a785b1','#aac195'];
+      for (let row=0;row<3;row++) {
+        const rise = .93 + row*.73;
+        benches.push([x+nx*row*.82,y+rise*.5,z+nz*row*.82,.83,rise,12,heading,cold ? '#6d87a1' : '#9f7264']);
+        for(let chair=0;chair<15;chair++) {
+          const dist = chair*.77-5.38;
+          const cx = x+nx*row*.82+dx*dist, cz = z+nz*row*.82+dz*dist;
+          if ((row*3+chair)%7 === 0) continue;
+          coats.push([cx,y+rise+.34,cz,.35,.68,.48,heading,seatColors[(row+chair*2)%seatColors.length]]);
+          heads.push([cx,y+rise+.78,cz,.25,.25,.25,heading,seatColors[(row*3+chair)%seatColors.length]]);
+        }
+      }
+      frames.push([x+nx*.6,y+4.05,z+nz*.6,3.4,.2,12.6,heading,cold ? '#8db9d7' : '#d08967']);
+      for (const end of [-5.9,5.9]) for (const row of [0,1.8]) {
+        frames.push([x+nx*row+dx*end,y+2,z+nz*row+dz*end,.19,4,.19,heading]);
+      }
+    }
+    instances(scene,box,frame,frames);
+    instances(scene,box,stone,benches);
+    instances(scene,new T.CapsuleGeometry(.66,.28,2,7),surface('#eee1d1',{type:'fabric'}),coats);
+    instances(scene,new T.SphereGeometry(1,8,6),new T.MeshLambertMaterial(),heads);
+  }
   const supports = [], housings = [], windows = [], roofs = [], uplinks = [];
   const glass = surface(cold ? '#7399b3' : '#687483', { type: 'metal', clearcoat: .66, roughness: .23, metalness: .45 });
   for (const [fraction, offset, length] of [[.09,22,9],[.15,31,12],[.45,-23,8],[.74,23,10]]) {

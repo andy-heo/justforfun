@@ -1,10 +1,13 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { upVector, wheelAngle } from '../../shared/steering.js';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { clamp, wrapAngle } from './car.js';
 import { courses } from './game.js';
 import { createHud, timeText } from './hud.js';
 import { ITEMS } from './items.js';
-import { STEP, createRace, stepRace, standings } from './race.js';
+import { drivers, kartType, kartTypes } from './garage.js';
+import { STEP, createRace, secondsLeft, stepRace, standings } from './race.js';
+import { bestKey, saveBest } from './records.js';
 import { createRenderer } from './renderer.js';
 import { raceSound } from './sound.js';
 import { createTrack } from './track.js';
@@ -13,12 +16,15 @@ import './drive.css';
 
 const botNames = ['소라', '모루', '누룽', '보미', '깜빡', '연두'];
 const botColors = ['#c375fa', '#f9ac81', '#7bbde4', '#e0d986', '#bfcad7', '#baec9f'];
+const avatars = Object.keys(drivers);
+const chassis = Object.keys(kartTypes);
+const accents = { mesa:'#ffca85', frost:'#a4e8ff', neon:'#ff9ae4', coast:'#92ffe5', caldera:'#ff9a70', attic:'#e8d8a0' };
 const labels = {
   boost: '부스트!', stall: '너무 일찍 밟았어요', hit: '아이템에 맞았어요!',
   block: '방패로 막았어요', reset: '코스로 돌아왔어요', haze: '비눗안개가 피었어요', finish: '완주했어요!',
-  cone: '공사 콘에 닿았어요', wash: '파도에 속도가 줄었어요'
+  cone: '공사 콘에 닿았어요', wash: '파도에 속도가 줄었어요', strike: '명중했어요!', miss: '빗나갔어요'
 };
-const vibration = { pickup: 43, boost: 55, hit: 125, haze: 84, block: 62, bump: 22, reset: 50, finish: 105 };
+const feedbackActions = new Set(['pickup','boost','hit','haze','block','bump','reset','stall','strike','miss','cone','wash']);
 
 function angle(o) { return o ? wheelAngle(o[1],o[2]) : 0; }
 
@@ -35,35 +41,39 @@ function wheel(racer, orientation) {
 
 export function createGame(ctx) {
   const entrants = ctx.players.map((player,i) => ({
-    player, id: player.id, name: ctx.demo ? botNames[i] : player.name, color: player.color, bot: ctx.demo
+    player, id: player.id, name: ctx.demo ? botNames[i] : player.name, color: player.color, bot: ctx.demo,
+    avatar: player.avatar ?? avatars[i], tune:kartType(player.role ?? chassis[i%chassis.length])
   }));
   if (ctx.demo || ctx.options.bots !== 'off') {
-    for (let i = entrants.length; i < 6; i++) entrants.push({ id: `ai-${i}`, name: botNames[i], color: botColors[i], bot: true });
+    for (let i = entrants.length; i < 6; i++) entrants.push({
+      id:`ai-${i}`, name:botNames[i], color:botColors[i], bot:true, avatar:avatars[(i+2)%avatars.length], tune:kartType(chassis[i%chassis.length])
+    });
   }
   const key = Object.hasOwn(courses,ctx.options.track) ? ctx.options.track : 'mesa';
   const course = courses[key];
   const track = createTrack(course.points,course);
   const laps = [2,3,4].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 3;
-  const race = createRace(track,entrants,{ laps, emit });
+  const storageKey = bestKey(key,laps,ctx.options.bots);
+  const race = createRace(track,entrants,{ laps, emit, rearStart:!ctx.demo });
   const views = race.racers.filter(racer => racer.player);
   const controls = new Map();
-  const sound = raceSound(ctx.audio);
+  const sound = raceSound(ctx.audio,key);
 
   const canvas = document.createElement('canvas');
   canvas.className = 'kart-canvas';
   canvas.setAttribute('aria-label','스파크 카트 경기 화면');
   const overlay = document.createElement('div');
-  overlay.className = 'kart-overlay pixel-ui';
+  overlay.className = 'kart-overlay';
   const moment = document.createElement('div');
-  moment.className = 'kart-moment pixel-ui';
+  moment.className = 'kart-moment';
   const card = document.createElement('div');
-  card.className = 'kart-moment-card pixel-panel';
+  card.className = 'kart-moment-card';
   moment.append(card);
   ctx.stage.append(canvas,overlay,moment);
   const remove = () => { canvas.remove(); overlay.remove(); moment.remove(); };
   let display;
   try {
-    display = createRenderer(ctx.stage,canvas,track,key,race,views);
+    display = createRenderer(ctx.stage,canvas,track,key,race,views,ctx.presentation);
   } catch (error) {
     console.error(error);
     moment.dataset.phase = 'podium';
@@ -73,7 +83,7 @@ export function createGame(ctx) {
     const stop = ctx.onEnd(fail);
     return { dispose() { clearTimeout(timer); stop(); remove(); } };
   }
-  const hud = createHud(overlay,views,track,race);
+  const hud = ctx.presentation ? null : createHud(overlay,views,track,race,accents[key]);
   for (const racer of views) {
     const calibration = racer.player.calibration ?? [];
     racer.neutral = calibration.find(step => step.kind === 'hold')?.orientation;
@@ -117,6 +127,8 @@ export function createGame(ctx) {
 
   const unpad = ctx.onPadEvent((player,event) => {
     const racer = views.find(r => r.id === player.id);
+    if (ctx.paused) return;
+    if (racer && event?.type === 'aim') sound.play('aim');
     if (racer && event?.type === 'item' && race.phase === 'race' && racer.item &&
       (!event.item || event.item === racer.item)) racer.queued = { rear:event.rear === true };
   });
@@ -126,18 +138,26 @@ export function createGame(ctx) {
     if (label) {
       racer.note = label;
       racer.noteTone = ['stall','hit','haze','cone','wash'].includes(action) ? 'warning' : '';
-      racer.noteUntil = race.elapsed + 1.35;
+      racer.noteUntil = race.elapsed + 1.2;
     }
     if (action === 'use') racer.player?.send({ type:'kart-item-used', item });
     if (action === 'hit' || action === 'bump') {
       if (action === 'hit' || racer.shakeUntil < race.elapsed) display.burst(racer,action === 'hit' ? 24 : 6);
-      racer.shakeUntil = race.elapsed + (action === 'hit' ? .55 : .11);
+      racer.shakeUntil = race.elapsed + (action === 'hit' ? .48 : .22);
+      if (action === 'hit') racer.holdPoseUntil = race.elapsed + .08;
     }
-    if (racer === views[0] || action === 'finish') sound.play(action);
-    if (racer.player && !ctx.demo && vibration[action] &&
+    if (action === 'finish') {
+      const place = standings(race.racers).indexOf(racer)+1;
+      const winner = place === 1;
+      if (!racer.bot && !racer.assisted) racer.record = saveBest(storageKey,racer.finishedAt);
+      racer.player?.send({ type:'kart-finished', place, time:timeText(racer.finishedAt), record:racer.record });
+      display.burst(racer,winner ? 54 : 20,'confetti');
+      if (winner || !racer.bot) sound.play(winner ? 'win' : place === race.racers.length ? 'loss' : 'finish');
+    } else if (racer === views[0] || racer.player && ['hit','strike','boost','pickup'].includes(action)) sound.play(action);
+    if (racer.player && !ctx.demo && feedbackActions.has(action) &&
       (action !== 'bump' || race.elapsed - racer.lastBuzz > .25)) {
       racer.lastBuzz = race.elapsed;
-      racer.player.buzz(vibration[action]);
+      racer.player.send({ type:'kart-feedback', action });
     }
   }
 
@@ -146,64 +166,89 @@ export function createGame(ctx) {
     if (finished || ctx.demo) return;
     finished = true;
     const ordered = standings(race.racers);
-    ctx.finish(views.map(racer => ({
+    ctx.finish(ordered.filter(racer => racer.player).map(racer => ({
       playerId: racer.id, score: racer.assisted ? null : racer.finishedAt,
+      place: ordered.indexOf(racer)+1,
+      recap: racer.finishedAt !== null ? `${ordered.indexOf(racer)+1}위 · ${timeText(racer.finishedAt)}${racer.record ? ' · 신기록!' : ''}` :
+        `${ordered.indexOf(racer)+1}위 · ${Math.min(racer.laps+1,laps)} / ${laps} 바퀴`,
       detail: `${ordered.indexOf(racer)+1}위 · ${racer.assisted ? 'AI가 대신 달렸어요' :
         racer.finishedAt === null ? '완주 전 종료했어요' : timeText(racer.finishedAt)}`
     })));
   }
   const end = ctx.onEnd(finish);
-  let lastMoment = '';
+  let lastMoment = '', lastCue = '';
   function updateOverlay() {
     const phase = race.phase === 'race' ? (race.elapsed < .72 ? 'go' : '') : race.phase;
     const number = Math.max(1,Math.ceil(-race.elapsed));
     const launch = phase === 'grid' && race.elapsed >= -.64 && race.elapsed <= -.12;
     const momentKey = phase === 'grid' ? phase + number + launch : phase;
+    const remaining = secondsLeft(race);
+    if (ctx.presentation) {
+      overlay.hidden = true;
+      moment.hidden = !phase;
+      moment.dataset.phase = phase;
+      return;
+    }
     if (momentKey !== lastMoment) {
       lastMoment = momentKey;
       moment.dataset.phase = phase;
       moment.dataset.launch = String(launch);
-      moment.hidden = !phase;
+      moment.hidden = phase !== 'podium' && !phase;
       if (phase === 'grid') {
-        card.innerHTML = `<span class="kart-moment-title pixel-badge">${course.name}</span><strong>${launch ? '지금!' : number}</strong>
-          <small>${launch ? '가속해서 부스트를 받아요' : '출발 직전에 가속하면 부스트가 나와요'}</small>`;
-        sound.play('tick');
+        sound.play(launch ? 'ready' : 'tick');
       } else if (phase === 'go') {
-        card.innerHTML = '<strong>출발!</strong>';
         sound.play('go');
       } else if (phase === 'podium') {
-        card.innerHTML = '<span class="kart-moment-title pixel-badge">경기가 끝났어요</span><ol></ol>';
+        card.innerHTML = '<h2></h2><ol></ol>';
+        const winner = race.ordered[0];
+        const heading = card.querySelector('h2');
+        heading.textContent = winner.finishedAt !== null ? `1위  ${winner.name}!` : '경주 결과';
+        card.style.setProperty('--winner',winner.color);
         const list = card.querySelector('ol');
         for (const racer of race.ordered) {
           const row = document.createElement('li');
           row.style.setProperty('--player-color',racer.color);
           const name = document.createElement('b');
-          name.className = 'kart-podium-name pixel-player';
-          name.textContent = racer.name;
+          name.append(avatarIcon(racer.avatar),document.createTextNode(`${race.ordered.indexOf(racer)+1}위  ${racer.name}`));
           const time = document.createElement('span');
           time.textContent = racer.finishedAt === null ? '미완주' : timeText(racer.finishedAt);
-          row.append(name,time);
+          const split = document.createElement('small');
+          const gap = race.ordered[0].finishedAt;
+          split.textContent = racer.record ? '★ 신기록!' : racer.finishedAt !== null && gap !== null && racer !== winner ?
+            `+${(racer.finishedAt-gap).toFixed(2)}초` : racer.bestLap !== null ? `최고 랩 ${timeText(racer.bestLap)}` : '—';
+          if (racer.record) split.className = 'kart-record';
+          if (racer.bestLap !== null && (racer.record || racer !== winner)) split.textContent += ` · 랩 ${timeText(racer.bestLap)}`;
+          row.append(name,time,split);
           list.append(row);
         }
+        for (const racer of views) if (racer.finishedAt === null) racer.player.send({
+          type:'kart-finished', place:race.ordered.indexOf(racer)+1, time:null
+        });
+        if (views[0]?.finishedAt === null) sound.play('loss');
       }
     }
+    const cue = phase === 'grid' && launch ? 'launch' : phase === 'go' ? 'go' : phase === '' && remaining <= 30 ? 'time' : '';
+    if (cue && cue !== lastCue) for (const racer of views) racer.player.send({ type:'kart-feedback', action:cue });
+    lastCue = cue;
     overlay.hidden = phase === 'podium';
-    hud.update();
+    if (phase !== 'podium') hud.update(remaining,phase,number,launch);
     for (const racer of views) racer.player.send({ type: 'kart', rank: race.ordered.indexOf(racer)+1,
       item: racer.item, lap: Math.min(racer.laps+1,laps), laps, phase, number, launch, done: racer.finishedAt !== null,
+      time:racer.finishedAt === null ? null : timeText(racer.finishedAt),
       progress: clamp(racer.progress / (track.size * laps),0,1) });
   }
 
   function rewindDemo() {
-    const next = createRace(track,entrants,{ laps, emit });
+    const next = createRace(track,entrants,{ laps, emit, rearStart:false });
     race.racers.forEach((racer,i) => {
       const { heading,ground } = next.racers[i].car;
-      Object.assign(racer,next.racers[i],{ noteUntil:-Infinity, shakeUntil:-Infinity, view:heading, cameraY:ground });
+      Object.assign(racer,next.racers[i],{ noteUntil:-Infinity, shakeUntil:-Infinity, holdPoseUntil:-Infinity,
+        view:heading, cameraY:ground, cameraKick:0, kickVelocity:0, record:false });
     });
     for (const tile of race.tiles) tile.cooldown = 0;
     race.courseHazards.forEach((hazard,i) => Object.assign(hazard,next.courseHazards[i]));
     race.hazards.length = 0;
-    race.ordered = race.racers;
+    race.ordered = standings(race.racers);
     race.phase = next.phase;
     race.elapsed = next.elapsed;
   }
@@ -215,6 +260,12 @@ export function createGame(ctx) {
     const frame = now - previous;
     const dt = Math.min(.15,Math.max(0,frame / 1000));
     previous = now;
+    if (ctx.paused) {
+      keys.clear();
+      for (const racer of views) racer.queued = null;
+      sound.update(null,'pause');
+      return;
+    }
     visualTime += dt;
     owed += dt;
     while (owed >= STEP) {
@@ -224,17 +275,22 @@ export function createGame(ctx) {
     }
     if (race.phase === 'podium') {
       podiumAt ??= visualTime;
-      if (visualTime - podiumAt > 5) {
+      if (visualTime - podiumAt > 7) {
         if (!ctx.demo) { finish(); return; }
         rewindDemo();
         podiumAt = null;
       }
     }
-    if (race.phase !== before || visualTime - statusAt > .18) {
+    if (race.phase !== before || visualTime - statusAt > (race.phase === 'grid' ? .065 : .16)) {
       updateOverlay();
       statusAt = visualTime;
     }
-    sound.update(views[0]?.car.speed ?? 0,race.phase === 'race');
+    const focus = views[0];
+    if (focus) {
+      focus.car.surface = focus.surface;
+      focus.car.rev = focus.holding;
+    }
+    sound.update(focus?.car,race.phase);
     display.draw(visualTime,dt,frame);
   });
 

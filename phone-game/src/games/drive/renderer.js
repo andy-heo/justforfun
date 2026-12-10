@@ -1,17 +1,19 @@
-import { ACESFilmicToneMapping, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, MeshLambertMaterial, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { clamp, wrapAngle } from './car.js';
 import { createEffects } from './effects.js';
 import { createKartModel, createWheelSet, kartMaterials } from './kart.js';
+import { createPodium } from './podium.js';
 import { viewLayout, viewportRect } from './view-layout.js';
 import { createWorld } from './world.js';
 
 const tiers = [
-  { scale:.43, shadow:0, effects:false }, { scale:.55, shadow:0, effects:false },
-  { scale:.66, shadow:0, effects:false }, { scale:.8, shadow:512, effects:true }, { scale:1, shadow:1024, effects:true }
+  { scale:.55, shadow:0, effects:false }, { scale:.67, shadow:0, effects:false },
+  { scale:.78, shadow:0, effects:false }, { scale:.9, shadow:0, effects:true },
+  { scale:1, shadow:0, effects:true }, { scale:1, shadow:1024, effects:true }
 ];
 
-export function createRenderer(stage, canvas, track, key, race, views) {
-  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+export function createRenderer(stage, canvas, track, key, race, views, presentation) {
+  const renderer = new WebGLRenderer({ canvas, antialias: views.length < 3, powerPreference: 'high-performance' });
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.17;
   renderer.outputColorSpace = SRGBColorSpace;
@@ -20,16 +22,20 @@ export function createRenderer(stage, canvas, track, key, race, views) {
   renderer.info.autoReset = false;
   renderer.autoClear = false;
   const world = createWorld(renderer,track,key,race.tiles,race.courseHazards);
+  const podium = createPodium(world.scene,track);
   const fx = createEffects(world.scene, world, key === 'frost');
   const mats = kartMaterials();
   const poseWheels = createWheelSet(world.scene,race.racers.length,mats);
   for (const racer of race.racers) {
-    racer.look = createKartModel(racer.color,racer.number,mats,world.halo);
+    racer.look = createKartModel(racer.color,racer.number,mats,world.halo,racer.avatar,racer.tune?.style);
     racer.look.root.rotation.order = 'YXZ';
     racer.camera = new PerspectiveCamera(58,1,.25,780);
     racer.view = racer.car.heading;
     racer.cameraY = racer.car.ground;
     racer.shakeUntil = -Infinity;
+    racer.cameraKick = 0;
+    racer.kickVelocity = 0;
+    racer.holdPoseUntil = -Infinity;
     world.scene.add(racer.look.root);
   }
 
@@ -39,20 +45,21 @@ export function createRenderer(stage, canvas, track, key, race, views) {
     world.scene.traverse(mesh => {
       const original = mesh.material;
       if (!original?.isMeshStandardMaterial || originalMaterials.has(mesh)) return;
-      const { color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite } = original;
-      mesh.material = new MeshLambertMaterial({ color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite });
+      const { color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite, side, fog } = original;
+      mesh.material = new MeshLambertMaterial({ color, map, emissive, emissiveMap, emissiveIntensity, transparent, opacity, depthWrite, side, fog });
       originalMaterials.set(mesh,original);
     });
   }
   const updateTier = () => {
     const setting = tiers[quality];
-    renderer.setPixelRatio(setting.scale);
+    const shadowSize = setting.shadow;
+    renderer.setPixelRatio(setting.scale * Math.min(1,window.devicePixelRatio || 1));
     renderer.setSize(Math.max(1,stage.clientWidth),Math.max(1,stage.clientHeight),false);
-    renderer.shadowMap.enabled = Boolean(setting.shadow);
-    if (setting.shadow && world.sun.shadow.mapSize.x !== setting.shadow) {
+    renderer.shadowMap.enabled = Boolean(shadowSize);
+    if (shadowSize && world.sun.shadow.mapSize.x !== shadowSize) {
       world.sun.shadow.map?.dispose();
       world.sun.shadow.map = null;
-      world.sun.shadow.mapSize.setScalar(setting.shadow);
+      world.sun.shadow.mapSize.setScalar(shadowSize);
     }
     if (!setting.shadow && !originalMaterials.size) simplifyMaterials();
     canvas.dataset.quality = String(quality);
@@ -61,53 +68,109 @@ export function createRenderer(stage, canvas, track, key, race, views) {
   resize.observe(stage);
   updateTier();
 
-  function pose(racer, dt) {
+  function pose(racer, dt, time) {
     const { car, look, camera } = racer;
     const spin = car.hit ? Math.sin(car.hit / .62 * Math.PI) * 1.2 : 0;
     const up = track.y[(racer.index+1)%track.size];
     const down = track.y[(racer.index+track.size-1)%track.size];
     const slope = (up-down) * track.size / (2*track.length) * Math.cos(car.heading-track.heading(racer.index));
     look.root.position.set(car.x,car.ground + car.y + Math.sin(race.elapsed*19+racer.number)*Math.min(.038,Math.abs(car.speed)*.002),car.z);
-    look.root.rotation.y = car.heading + spin;
+    look.root.visible = true;
+    const celebrating = racer.finishedAt !== null;
+    const elapsed = celebrating ? race.elapsed - racer.finishedAt : 0;
+    const age = celebrating && race.ordered[0] === racer ? elapsed-Math.min(1,elapsed)*.5 : elapsed;
+    if (race.elapsed >= racer.holdPoseUntil) look.root.rotation.y = car.heading + spin + (celebrating ? Math.min(age,1.12)*Math.PI*2/1.12 : 0);
     look.root.rotation.x = -Math.atan(slope) * (1 - Math.min(1,car.y));
     look.body.rotation.z = car.steer * (car.drifting ? .16 : .08) + spin * .17;
-    look.body.rotation.x = car.boost ? -.045 : car.air * .12;
+    look.body.rotation.x = car.boost ? -.075 : car.air * .15;
+    look.head.rotation.y = -car.steer * .40;
+    look.head.rotation.z = car.steer * .18;
     look.guard.visible = car.guard > 0;
     look.jet.visible = car.boost > 0;
-    look.glow.visible = look.jet.visible && tiers[quality].effects;
-    look.jet.scale.z = .6 + Math.sin(race.elapsed*31)*.24;
+    look.glow.visible = look.jet.visible;
+    look.jet.scale.z = .95 + Math.sin(time*62)*.28 + Math.min(.4,car.speed*.008);
     for (const pivot of look.pivots) pivot.rotation.y = -car.steer * .47;
-    for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .48;
+    if (race.elapsed >= racer.holdPoseUntil) for (const wheel of look.wheels) wheel.rotation.x += car.speed * dt / .48;
 
     racer.view += wrapAngle(car.heading - racer.view) * (1 - Math.exp(-7 * dt));
     racer.cameraY += (car.ground + car.y - racer.cameraY) * (1 - Math.exp(-5 * dt));
-    const shake = race.elapsed < racer.shakeUntil ? Math.sin(race.elapsed * 71) * .13 : 0;
-    const backing = car.boost ? 7.4 : 6.7;
-    camera.position.set(car.x - Math.sin(racer.view) * backing + shake,3.18 + racer.cameraY + shake * .3,
-      car.z - Math.cos(racer.view) * backing);
-    camera.lookAt(car.x+Math.sin(racer.view)*5.2,1.18+racer.cameraY+slope*3,car.z+Math.cos(racer.view)*5.2);
-    camera.fov = 56 + clamp(car.speed,0,44) * .21 + (car.boost ? 4 : 0);
+    const target = car.boost && !celebrating ? 1 : 0;
+    // Substep the spring so a long browser frame cannot launch the camera.
+    for (let remaining = dt; remaining > 0;) {
+      const step = Math.min(remaining,1/90);
+      racer.kickVelocity += ((target-racer.cameraKick)*195-racer.kickVelocity*17)*step;
+      racer.cameraKick += racer.kickVelocity*step;
+      remaining -= step;
+    }
+    const grid = clamp((-race.elapsed+.55)/.8,0,1);
+    const shake = Math.sin(time * 75) * clamp((racer.shakeUntil - race.elapsed)*.7,0,.27);
+    const backing = 6.25 + racer.cameraKick*1.35 + grid*1.55;
+    const orbit = celebrating ? Math.min(age,1) * 2.18 : 0;
+    const angle = racer.view + orbit + (presentation === 'hero' ? .55 : 0);
+    camera.position.set(car.x - Math.sin(angle)*backing + shake,3.05 + racer.cameraY + grid*1.62 + shake*.37,
+      car.z - Math.cos(angle)*backing);
+    const ahead = celebrating || presentation === 'hero' ? .45 : 5.15;
+    camera.lookAt(car.x+Math.sin(racer.view)*ahead,1.20+racer.cameraY+slope*2.6,car.z+Math.cos(racer.view)*ahead);
+    camera.fov = 54 + clamp(car.speed,0,44)*.19 + racer.cameraKick*14;
   }
 
   const samples = [];
-  let phase = race.phase, layout = viewLayout(phase,views.length), renderCount = 0;
+  const point = new Vector3(), worldPoint = new Vector3();
+  let phase = race.phase, layout = viewLayout(phase,views.length), renderCount = 0, podiumStart = 0;
+  let slowWindows = 0, podiumBurst = 0;
+  function markers(racer) {
+    const hud = racer.hud;
+    if (!hud) return;
+    const { car, camera } = racer;
+    const dx = Math.sin(car.heading), dz = Math.cos(car.heading);
+    let target = null, closest = Infinity;
+    for (const [rival,tag] of hud.tags) {
+      const x = rival.car.x - car.x, z = rival.car.z - car.z;
+      const distance = Math.hypot(x,z);
+      const ahead = x * dx + z * dz;
+      worldPoint.set(rival.car.x,rival.car.ground+rival.car.y+2.35,rival.car.z);
+      point.copy(worldPoint).project(camera);
+      const visible = distance < 40 && point.z < 1 && point.z > 0 && Math.abs(point.x) < .89 && Math.abs(point.y) < .7;
+      tag.hidden = !visible;
+      tag.classList.remove('kart-target');
+      if (!visible) continue;
+      tag.style.left = `${(point.x*.5+.5)*100}%`;
+      tag.style.top = `${(.5-point.y*.5)*100}%`;
+      if (ahead > 2 && Math.abs(dx*z-dz*x) < Math.max(2,ahead*.28) && distance < closest) {
+        target = tag;
+        closest = distance;
+      }
+    }
+    target?.classList.add('kart-target');
+  }
   function draw(time,dt,frame) {
-    for (const racer of race.racers) pose(racer,dt);
-    poseWheels(race.racers);
-    const setting = tiers[quality];
-    world.animate(time,setting.effects);
-    fx.draw(race,dt,setting.effects,time);
-
     if (phase !== race.phase) {
       phase = race.phase;
       layout = viewLayout(phase,views.length);
       samples.length = 0;
+      if (phase === 'podium') { podiumStart = time; podiumBurst = 0; }
     }
     const { shared, boxes } = layout;
     if (!boxes.length) return;
     const focused = shared ? race.ordered[0] : views[0];
+    podium.stage.visible = shared;
+    if (shared) {
+      const age = time - podiumStart;
+      podium.pose(race,age);
+      if (age >= podiumBurst * .48 && podiumBurst < 3 && focused.finishedAt !== null) {
+        const { x,y,z } = focused.look.root.position;
+        fx.burst({ car:{ x,z,y:0,ground:y,heading:podium.stage.rotation.y } },34,'confetti');
+        podiumBurst++;
+      }
+    }
+    else for (const racer of race.racers) pose(racer,dt,time);
+    poseWheels(race.racers);
+    const setting = tiers[quality];
+    world.animate(time,setting.effects);
+    fx.draw(race,dt,setting.effects,time);
     if (setting.shadow && renderCount++ % 2 === 0) {
-      world.followSun(focused.car.x,focused.car.z);
+      const center = shared ? podium.stage.position : focused.car;
+      world.followSun(center.x,center.z);
       renderer.shadowMap.needsUpdate = true;
     }
     const pixelRatio = renderer.getPixelRatio();
@@ -121,20 +184,24 @@ export function createRenderer(stage, canvas, track, key, race, views) {
       const [x,y,w,h] = viewportRect(box,canvas.width,canvas.height);
       renderer.setViewport(x / pixelRatio,y / pixelRatio,w / pixelRatio,h / pixelRatio);
       renderer.setScissor(x / pixelRatio,y / pixelRatio,w / pixelRatio,h / pixelRatio);
-      racer.camera.aspect = w / Math.max(1,h);
-      racer.camera.updateProjectionMatrix();
-      renderer.render(world.scene,racer.camera);
+      const camera = shared ? podium.camera : racer.camera;
+      camera.aspect = w / Math.max(1,h);
+      camera.updateProjectionMatrix();
+      renderer.render(world.scene,camera);
+      if (!shared && !presentation) markers(racer);
     }
 
-    if (!shared && document.visibilityState === 'visible' && frame > 0) samples.push(frame);
-    if (samples.length >= (quality ? 36 : 72)) {
+    if (!shared && phase === 'race' && race.elapsed > 1 && document.visibilityState === 'visible' && frame > 0) samples.push(frame);
+    if (samples.length >= 60) {
       samples.sort((a,b) => a-b);
       const median = samples[Math.floor(samples.length * .5)], p95 = samples[Math.floor(samples.length * .95)];
       canvas.dataset.frameMedianMs = median.toFixed(1);
       canvas.dataset.frameP95Ms = p95.toFixed(1);
       canvas.dataset.measuredTier = String(quality);
       canvas.dataset.calls = String(renderer.info.render.calls);
-      if (quality > 0 && (median > 19 || p95 > 29)) {
+      slowWindows = median > 17.5 || p95 > 27 ? slowWindows+1 : 0;
+      if (quality > 0 && (median > 23 || slowWindows >= 2)) {
+        slowWindows = 0;
         quality--;
         updateTier();
       }

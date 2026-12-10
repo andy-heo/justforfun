@@ -5,7 +5,8 @@ import { applyCourseHazards, makeCourseHazards, moveCourseHazards } from '../src
 import game, { courses } from '../src/games/drive/game.js';
 import { itemShake } from '../src/games/drive/item-gesture.js';
 import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
-import { STEP, advance, createRace, launchResult, standings, stepRace } from '../src/games/drive/race.js';
+import { kartTypes } from '../src/games/drive/garage.js';
+import { FINISH_WINDOW, RACE_LIMIT, STEP, advance, createRace, launchResult, secondsLeft, standings, stepRace } from '../src/games/drive/race.js';
 import { createTrack } from '../src/games/drive/track.js';
 import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
@@ -14,6 +15,42 @@ const input = { gas: 1, brake: 0, steer: 0 };
 const silent = new Map();
 const entrant = (id, bot = true) => ({ id, bot });
 const raceWith = (...entrants) => createRace(track, entrants, { random: () => .65 });
+
+test('each kart has a measurable advantage and the three choices can be shared', () => {
+  const entries = Object.values(kartTypes).map(tune => createCar(0,0,0,tune));
+  const [comet,dart,spool] = entries;
+  for (let i=0;i<40;i++) for (const car of entries) stepCar(car,input,true,STEP);
+  assert.ok(spool.speed > comet.speed && spool.speed > dart.speed);
+  for (let i=0;i<250;i++) for (const car of entries) stepCar(car,input,true,STEP);
+  assert.ok(comet.speed > dart.speed && comet.speed > spool.speed);
+  for (const car of entries) stepCar(car,{ ...input, steer:.70 },true,STEP);
+  assert.ok(Math.abs(dart.heading) > Math.abs(spool.heading));
+  assert.equal(game.roles.length,3);
+  assert.ok(game.roles.every(role => role.roleHint && role.limit == null));
+});
+
+test('the finish countdown uses the earliest human finish and the global race deadline', () => {
+  const race = raceWith(entrant(1,false),entrant(2,false),entrant(3));
+  race.elapsed = 213;
+  assert.equal(secondsLeft(race),27);
+  race.racers[0].finishedAt = 212;
+  race.racers[1].finishedAt = 201;
+  race.racers[2].finishedAt = 200;
+  race.ordered = standings(race.racers);
+  assert.equal(secondsLeft(race),201+FINISH_WINDOW-race.elapsed);
+  race.elapsed = RACE_LIMIT;
+  assert.equal(secondsLeft(race),0);
+});
+
+test('a reverse crossing cannot overwrite the best lap with a partial split', () => {
+  const racer = { index:99, progress:99, laps:0, timedLaps:0, lapStarted:2, finishedAt:null };
+  advance(racer,0,100,3,22);
+  assert.equal(racer.bestLap,20);
+  advance(racer,99,100,3,22.6);
+  advance(racer,0,100,3,23);
+  assert.equal(racer.bestLap,20);
+  assert.equal(racer.lapStarted,22);
+});
 
 test('Each player gets a camera from the grid onward and only the podium shares a camera', () => {
   const full = [0,0,1,1];

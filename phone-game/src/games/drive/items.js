@@ -22,12 +22,12 @@ export function drawItem(position, count, roll) {
 
 export function hit(racer, kind, emit) {
   const { car } = racer;
-  if (car.grace || racer.finishedAt !== null) return;
+  if (car.grace || racer.finishedAt !== null) return false;
   if (car.guard) {
     car.guard = 0;
     car.grace = .45;
     emit(racer, 'block');
-    return;
+    return false;
   }
   if (kind === 'haze') car.fog = 2.5;
   else {
@@ -37,6 +37,7 @@ export function hit(racer, kind, emit) {
     car.vz *= .55;
   }
   emit(racer, kind === 'haze' ? 'haze' : 'hit');
+  return true;
 }
 
 export function useItem(racer, rear, race) {
@@ -47,11 +48,15 @@ export function useItem(racer, rear, race) {
   const { racers, hazards, emit, ordered } = race;
   emit(racer, 'use', item);
   if (item === 'shell') car.guard = 6;
-  if (item === 'jet') car.boost = 1.7;
+  if (item === 'jet') {
+    car.boost = 1.7;
+    emit(racer,'boost');
+  }
   if (item === 'haze') racers.filter(other => other !== racer).forEach(other => hit(other, item, emit));
   if (item === 'parcel') {
     const target = ordered.find(other => other !== racer && other.finishedAt === null);
     if (target) hazards.push({ item, owner: racer, target, x: target.car.x, z: target.car.z, ttl: .85 });
+    else emit(racer,'miss');
   }
   if (item === 'rivet' || item === 'foam') {
     const heading = car.heading + (rear ? Math.PI : 0);
@@ -70,7 +75,7 @@ export function stepHazards(race, dt) {
     if (h.target) {
       h.x = h.target.car.x;
       h.z = h.target.car.z;
-      if (h.ttl <= 0) hit(h.target, h.item, race.emit);
+      if (h.ttl <= 0) race.emit(h.owner,hit(h.target, h.item, race.emit) ? 'strike' : 'miss');
     } else {
       h.x += h.vx * dt;
       h.z += h.vz * dt;
@@ -83,10 +88,14 @@ export function stepHazards(race, dt) {
       const target = race.racers.find(r => r !== h.owner && r.finishedAt === null &&
         !r.car.grace && r.car.y < 1.35 && Math.hypot(r.car.x - h.x, r.car.z - h.z) < 2.05);
       if (target && (h.item === 'rivet' || h.settle <= 0)) {
-        hit(target, h.item, race.emit);
+        h.connected = hit(target, h.item, race.emit);
+        race.emit(h.owner,h.connected ? 'strike' : 'miss');
         h.ttl = 0;
       }
     }
-    if (h.ttl <= 0) race.hazards.splice(i, 1);
+    if (h.ttl <= 0) {
+      if (h.item === 'rivet' && h.connected == null) race.emit(h.owner,'miss');
+      race.hazards.splice(i, 1);
+    }
   }
 }

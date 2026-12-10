@@ -1,15 +1,52 @@
 import * as T from 'three';
 
+function billboards(capacity, additive) {
+  const geometry = new T.PlaneGeometry(1,1);
+  const alpha = new T.InstancedBufferAttribute(new Float32Array(capacity),1);
+  geometry.setAttribute('fade',alpha);
+  const material = new T.ShaderMaterial({
+    transparent:true, depthWrite:false, toneMapped:false,
+    blending:additive ? T.AdditiveBlending : T.NormalBlending,
+    vertexShader:`
+      attribute float fade;
+      varying vec2 vUV;
+      varying vec4 tint;
+      void main() {
+        vUV = uv;
+        tint = vec4(instanceColor, fade);
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        center.xy += position.xy * vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader:`
+      varying vec2 vUV;
+      varying vec4 tint;
+      void main() {
+        vec2 p = vUV * 2.0 - 1.0;
+        float glow = max(0.0, 1.0 - dot(p,p));
+        float cloud = glow * glow * (0.86 + 0.14*sin(6.0*p.x)*cos(8.0*p.y));
+        gl_FragColor = vec4(tint.rgb, tint.a * cloud);
+        #include <colorspace_fragment>
+      }`
+  });
+  const mesh = new T.InstancedMesh(geometry,material,capacity);
+  mesh.setColorAt(0,new T.Color());
+  return { mesh, alpha };
+}
+
 export function createEffects(scene, world, cold) {
   const ground = new T.PlaneGeometry(1,1).rotateX(-Math.PI / 2);
-  const sparkMat = new T.MeshBasicMaterial({ color: '#ffd088', toneMapped: false });
-  const dustMat = new T.MeshStandardMaterial({ color: cold ? '#d8eff9' : '#c99879', transparent: true, opacity: .62 });
   const skidMat = new T.MeshBasicMaterial({ color: '#211a20', transparent: true, opacity: .39, depthWrite: false });
   const shadowMat = new T.MeshBasicMaterial({ map: world.contact, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -3 });
   const shadows = new T.InstancedMesh(ground,shadowMat,6);
-  const sparks = new T.InstancedMesh(new T.IcosahedronGeometry(1,0),sparkMat,120);
-  const dust = new T.InstancedMesh(new T.IcosahedronGeometry(1,0),dustMat,60);
+  const light = billboards(256,true), vapor = billboards(200,false);
+  const sparks = light.mesh, dust = vapor.mesh;
+  const colors = Object.fromEntries(Object.entries({
+    spark:'#ffe598',dust:cold ? '#e1f6ff' : '#d0ac94',smoke:'#96b3c9',jet:'#37ceff',
+    blue:'#41dfff',orange:'#ff8743',violet:'#e074ff',
+    confetti:'#ffb46c',mint:'#65eed4',rose:'#ff80b4'
+  }).map(([key,value]) => [key,new T.Color(value)]));
   const skids = new T.InstancedMesh(ground,skidMat,240);
   for (const mesh of [sparks,dust,skids,shadows]) {
     mesh.frustumCulled = false;
@@ -36,11 +73,17 @@ export function createEffects(scene, world, cold) {
 
   function burst(racer, strength, kind = 'spark') {
     const { car } = racer;
+    const jet = kind === 'jet', confetti = kind === 'confetti';
+    const dx = Math.sin(car.heading), dz = Math.cos(car.heading);
     for (let i=0;i<strength;i++) {
-      const x = car.x - Math.sin(car.heading) * 1.15 + (Math.random()-.5) * 1.6;
-      const z = car.z - Math.cos(car.heading) * 1.15 + (Math.random()-.5) * 1.6;
-      active.push({kind,x,z,y:car.ground + car.y + .38,ground:car.ground,vx:(Math.random()-.5)*8,vy:Math.random()*4,
-        vz:(Math.random()-.5)*8,age:0,life:.26+Math.random()*.36});
+      const offset = (i % 2 ? 1 : -1) * (.53 + Math.random()*.3);
+      const x = car.x - dx * 1.52 + dz * offset, z = car.z - dz * 1.52 - dx * offset;
+      active.push({kind:confetti && i%3 ? (i%3 === 1 ? 'mint' : 'rose') : kind,x,z,
+        y:car.ground + car.y + (confetti ? 1.8 : .52),ground:car.ground,
+        vx:(Math.random()-.5)*(confetti ? 13 : 3) - dx*(jet ? 5 : 0),
+        vy:confetti ? 5+Math.random()*7 : jet ? 0 : .4+Math.random()*3.5,
+        vz:(Math.random()-.5)*(confetti ? 13 : 3) - dz*(jet ? 5 : 0),
+        age:0,life:confetti ? 1.1+Math.random() : .24+Math.random()*.28});
     }
   }
 
@@ -52,13 +95,17 @@ export function createEffects(scene, world, cold) {
     shadows.count = racers.length;
     shadows.instanceMatrix.needsUpdate = true;
 
-    if (time - last > .055) {
+    if (time - last > (effects ? .042 : .065)) {
       last = time;
       for (const racer of racers) {
         const { car } = racer;
+        if (car.boost && car.speed > 4) burst(racer,effects ? 4 : 2,'jet');
         if (car.y > .2 || car.speed < 5) continue;
-        if (effects && car.drifting) burst(racer,2);
-        if (effects && !racer.surface) burst(racer,2,'dust');
+        if (car.drifting) {
+          burst(racer,effects ? 4 : 2,car.charge > 1.18 ? 'violet' : car.charge > .8 ? 'orange' : 'blue');
+          burst(racer,effects ? 3 : 1,'smoke');
+        }
+        if (!racer.surface) burst(racer,effects ? 7 : 3,'dust');
         if (car.drifting) for (const side of [-1,1]) {
           marks.push({ x: car.x - Math.sin(car.heading) - Math.cos(car.heading)*side*1.13,
             z: car.z - Math.cos(car.heading) + Math.sin(car.heading)*side*1.13, y:car.ground, yaw:car.heading, time });
@@ -74,13 +121,22 @@ export function createEffects(scene, world, cold) {
       const p = active[i];
       p.age += dt;
       if (p.age >= p.life) { active.splice(i,1); continue; }
-      p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt; p.vy -= 9 * dt;
-      const mesh = p.kind === 'spark' ? sparks : dust;
+      const mist = p.kind === 'dust' || p.kind === 'smoke', jet = p.kind === 'jet';
+      p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt; p.vy -= (mist ? 1 : jet ? 0 : 9) * dt;
+      const { mesh, alpha } = mist ? vapor : light;
       if (mesh.count >= mesh.instanceMatrix.count) continue;
-      const size = p.kind === 'spark' ? .09 * (1 - p.age/p.life) : .16 + p.age * .72;
-      stamp(mesh,mesh.count++,p.x,Math.max(p.ground+.13,p.y),p.z,size,size,size * 1.7);
+      const fade = 1 - p.age / p.life;
+      const size = mist ? .40 + p.age * 1.6 : jet ? .72 * fade + .15 : .30 * fade + .05;
+      const instance = mesh.count++;
+      stamp(mesh,instance,p.x,Math.max(p.ground+.13,p.y),p.z,size * (mist ? 1.25 : jet ? 1.65 : .52),size,size);
+      mesh.setColorAt(instance,colors[p.kind]);
+      alpha.setX(instance,fade*(mist ? .46 : .92));
     }
     sparks.instanceMatrix.needsUpdate = dust.instanceMatrix.needsUpdate = true;
+    for (const {mesh,alpha} of [light,vapor]) {
+      alpha.needsUpdate = true;
+      mesh.instanceColor.needsUpdate = true;
+    }
     for (const [h, model] of hazardMeshes) if (!hazards.includes(h)) {
       scene.remove(model);
       hazardMeshes.delete(h);
