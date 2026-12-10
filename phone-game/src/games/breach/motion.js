@@ -4,6 +4,7 @@ const smooth = (n) => {
   return t * t * (3 - 2 * t);
 };
 const TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
 
 export const ENTRANCES = [
   ['door', 'run', 'vault', 'slide', 'peek', 'run'],
@@ -16,10 +17,39 @@ export function entranceFor(floor, wave, id) {
   return ENTRANCES[floor][(id + wave * 2) % 6];
 }
 
-export function coverFor(actor, entrance) {
-  if (entrance === 'peek') return { x: actor.x, z: actor.z + .53, height: .89 };
-  if (entrance === 'vault') return { x: actor.x, z: actor.z - 1.32, height: .74 };
-  return null;
+export function enemyRoute(archetype, x, z, id) {
+  const side = x === 0 ? (id % 2 ? 1 : -1) : Math.sign(x);
+  const runner = archetype === 'runner';
+  const sentry = archetype === 'sentry';
+  const entry = runner ? 1.50 : sentry ? 1.02 : 1.46;
+  const origin = { x: runner ? -side * 5.45 : x + side * .62, z: z - (runner ? 3.8 : 2.25) };
+  const next = { x: x - side * (runner ? 2.45 : sentry ? 2.32 : 1.61), z: z + (runner ? 2.07 : 1.71) };
+  const cover = [
+    { x, z: z + .63, height: sentry ? .98 : .78 },
+    { x: next.x, z: next.z + .65, height: sentry ? .97 : .73 }
+  ];
+  return { origin, next, cover, entry, side, phase: id % 4 * .32 };
+}
+
+function routePosition(target, age, clock) {
+  const { entry, origin, next, phase, side } = target.route;
+  const enter = clamp(age / entry);
+  const step = (Math.max(0, age - entry) + phase) % 7.3;
+  const out = clamp((step - .76) / 1.42);
+  const back = clamp((step - 4.66) / 1.50);
+  const slide = smooth(out) - smooth(back);
+  const stride = enter < 1 ? Math.sin(Math.PI * enter) : Math.max(Math.sin(Math.PI * out), Math.sin(Math.PI * back));
+  let x = lerp(origin.x, target.x, smooth(enter)) + (next.x - target.x) * slide;
+  let z = lerp(origin.z, target.z, smooth(enter)) + (next.z - target.z) * slide;
+  const rushing = target.archetype === 'runner' && target.victim !== null;
+  const charge = rushing ? smooth((age - target.attack + target.windup) / target.windup) : 0;
+  const retreat = target.archetype === 'runner' ? 1 - smooth((clock - (target.firedAt ?? -Infinity)) / 1.28) : 0;
+  if (rushing || retreat > 0) {
+    z += Math.max(charge, retreat) * 2.35;
+    x -= side * charge * .78;
+  }
+  const turn = enter < 1 ? Math.sign(target.x - origin.x) * .86 * stride : -side * .72 * stride * (out === 1 ? -1 : 1);
+  return { x, z, enter, stride: Math.max(stride, rushing || retreat > 0 ? .86 : 0), turn };
 }
 
 export function characterMotion(target, floor, wave, clock, encounterAge, evacuating = false) {
@@ -106,7 +136,19 @@ export function characterMotion(target, floor, wave, clock, encounterAge, evacua
     turn += maneuvre * .28 * side;
   }
 
-  if (pedestrian && target.crossing && downAt === null && !evacuating) {
+  if (target.route) {
+    const path = routePosition(target, encounterAge, clock);
+    const sentry = target.archetype === 'sentry';
+    const shield = target.archetype === 'shield';
+    moveX = path.x + swing * .043;
+    moveZ = path.z;
+    moveY = sentry && path.enter < 1 ? (1 - smooth(path.enter)) * (id % 2 ? 2.30 : -1.15) : 0;
+    turn = path.turn * (charging ? .40 : 1) + swing * .048;
+    stride = path.stride * (shield ? .48 : 1);
+    crouch = charging ? .10 : sentry ? .51 * (1 - path.stride) : .14 + .21 * path.stride;
+    pitch = path.stride * (shield ? .09 : .28);
+    tilt = path.stride * (shield ? .04 : .12) * side;
+  } else if (pedestrian && target.crossing && downAt === null && !evacuating) {
     const dash = smooth((encounterAge - 1.22) / 2.02);
     moveX = x * (1 - 2 * dash);
     turn = side * 1.12;
@@ -174,5 +216,16 @@ export function characterMotion(target, floor, wave, clock, encounterAge, evacua
   return {
     moveX, moveY, moveZ, turn, tilt, pitch, stride, crouch, lift, aim, waveHand, crawl, scale, visible,
     step, hit, recoil, headTurn: !charging ? swing * .24 : 0
+  };
+}
+
+export function droneFlight(age) {
+  const angle = age * 1.23 - .62;
+  return {
+    x: Math.sin(angle) * 2.03,
+    y: Math.sin(angle * 1.72) * .29,
+    z: (Math.cos(angle) - 1) * 1.32,
+    yaw: Math.sin(angle - .7) * .31,
+    roll: Math.sin(angle + .85) * .093
   };
 }

@@ -1,3 +1,5 @@
+import { enemyRoute } from './motion.js';
+
 export const ENEMIES = {
   shield: { title: '방패', hint: '빛나는 렌즈', windup: 1.24, attack: 1.4, tone: '#ffc675', symbol: '◇' },
   runner: { title: '돌격', hint: '다가오기 전에', windup: .97, attack: .92, tone: '#76f4da', symbol: '»' },
@@ -22,15 +24,16 @@ export function makeEncounter(floor, wave, count, settings) {
       3 + Math.floor(count / 2) + Number(count > 1) * settings.armor, 4.1 + i * 1.18, .14, { y: i === 1 ? 2.78 : 2.02 }));
   }
   const opening = floor === 0 && wave === 0;
-  const size = Math.min(4, (opening ? 2 : 3) + Math.floor(count / 2));
-  const plan = FORMATIONS[floor * 2 + wave];
+  const soloOpening = opening && count === 1;
+  const size = soloOpening ? 1 : Math.min(4, (opening ? 2 : 3) + Math.floor(count / 2));
+  const plan = soloOpening ? [['runner', 1.45, .92]] : FORMATIONS[floor * 2 + wave];
   const targets = plan.slice(0, size).map(([archetype, x, offset], i) => {
     const armor = floor > 0 && archetype === 'shield' ? settings.armor : 0;
     const hp = archetype === 'runner' ? 1 + Number(count >= 3) : 2 + armor;
-    const start = (opening ? 4.5 : 4.0) + i * 1.14;
+    const start = (soloOpening ? 8.4 : opening ? 4.5 : 4.0) + i * 1.14;
     return makeTarget(i, archetype, x, depth - offset, hp, start, settings.windup);
   });
-  if (floor < 2) {
+  if (floor < 2 && !soloOpening) {
     const left = wave === 0;
     targets.push({
       id: size, kind: 'civilian', x: left ? -5.45 : 5.45, z: depth + .81,
@@ -45,6 +48,7 @@ function makeTarget(id, archetype, x, z, hp, attack, grace, extra = {}) {
     id, kind: archetype === 'core' ? 'core' : 'guard', archetype, x, z, hp, maxHp: hp,
     attack, windup: ENEMIES[archetype].windup + grace,
     victim: null, downAt: null, hitAt: -Infinity, firedAt: -Infinity,
-    open: archetype !== 'shield', cycle: id * .64, ...extra
+    open: archetype !== 'shield', cycle: id * .64,
+    route: archetype === 'core' ? null : enemyRoute(archetype, x, z, id), ...extra
   };
 }

@@ -210,7 +210,9 @@ export function createInterface(stage, canvas, players, options, presentation) {
     set(headline, label);
     set(level, number);
     const practice = mission.phase === 'practice';
-    set(brief, practice ? '연습 표적을 겨누고 한 번 눌러요.' : briefing);
+    const soloOpening = players.length === 1 && mission.floor === 0 && mission.wave === 0;
+    set(brief, practice ? '연습 표적을 겨누고 한 번 눌러요.'
+      : soloOpening ? '가까이 오는 돌격 로봇을 멈춰요.' : briefing);
     set(reserve, `예비 실드 ×${mission.reserve}`);
     route.forEach((node, i) => {
       node.toggleAttribute('data-passed', i < mission.floor);
