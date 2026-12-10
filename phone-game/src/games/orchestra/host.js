@@ -14,6 +14,7 @@ import { planBot } from './bot.js';
 import { PartJudge, Score, ensembleGrade, meterStep, windowsFor } from './judge.js';
 import { createStage } from './stage.js';
 import { createHostHud } from './host-ui.js';
+import { markOrchestraResults } from './results.js';
 import { createSynth, GAME_VOLUME } from './synth.js';
 
 const SLOT_COLORS = ['#f2c14e', '#35c9a5', '#f0624d', '#5b8def'];
@@ -293,8 +294,6 @@ export function createGame(ctx) {
   }
 
   function resultRows() {
-    const grade = ensemble();
-    const best = record ? ' · 방 최고 ' + record.grade : '';
     const completedShow = phase === 'finale';
     const ranks = humans().map((part) => part.score.total(difficulty));
     return ctx.players.map((player) => {
@@ -305,10 +304,8 @@ export function createGame(ctx) {
       const distinctions = awards.get(player.id) ?? [];
       const points = part?.score.total(difficulty) ?? 0;
       const place = ranks.filter((score) => score > points).length + 1;
-      const recap = completedShow
-        ? `${instrument} 정확도 ${accuracy}% · 최고 ${combo}콤보 · 합주 ${grade.letter} · 별 ${starsFor(grade.letter)}/3${best}`
-          + (distinctions.length ? ' · ' + distinctions.join(' · ') : '')
-        : `중간 종료 · ${instrument} 정확도 ${accuracy}% · 최고 ${combo}콤보`;
+      const recap = `${instrument} 정확도 ${accuracy}%\n최고 ${combo} 콤보`
+        + (distinctions.length ? ' · ' + distinctions.join(' · ') : '');
       return { playerId: player.id, score: completedShow && part?.score.counted ? points : null, place, recap, detail: recap };
     });
   }
@@ -316,6 +313,7 @@ export function createGame(ctx) {
   function finishNow() {
     if (finished) return;
     finished = true;
+    markOrchestraResults(document.getElementById('scene-content'));
     ctx.finish(resultRows(), { team: verdict ?? teamResult(false) });
   }
 
@@ -491,7 +489,11 @@ export function createGame(ctx) {
     };
     if (phase === 'play' && t < 0) {
       const x = -t / chart.spb;
-      if (x <= (chapter ? 1 : chart.beatsPerBar) + .05) view.count = { n: Math.ceil(x), k: Math.ceil(x) - x };
+      const beats = chapter ? 1 : chart.beatsPerBar;
+      if (x <= beats + .05) {
+        const n = Math.min(beats, Math.ceil(x));
+        view.count = { n, k: Math.max(0, n - x) };
+      }
     }
     stage.draw(view);
     hud.draw(view);

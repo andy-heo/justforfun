@@ -15,10 +15,12 @@ export const PIANO_LANES = 4;
 // 박 위치별 연주 규칙: [박, 소리, 난이도(0=쉬움에도 포함, 1=보통부터, 2=어려움에서만)]
 const DRUM_GROOVES = {
   rock: [[0, 'kick', 0], [.5, 'hat', 2], [1, 'snare', 1], [1.5, 'hat', 2], [2, 'kick', 0], [2.5, 'hat', 2], [3, 'snare', 1], [3.5, 'hat', 2]],
+  quiet: [[0, 'kick', 0], [1, 'hat', 1], [2, 'hat', 2], [3, 'snare', 0]],
   waltz: [[0, 'kick', 0], [1, 'hat', 1], [1.5, 'hat', 2], [2, 'snare', 0], [2.5, 'hat', 2]]
 };
 const GUITAR_PATTERNS = {
   folk: [[0, 'D', 0], [1, 'D', 1], [1.5, 'U', 2], [2, 'D', 0], [2.5, 'U', 1], [3, 'D', 1], [3.5, 'U', 2]],
+  quiet: [[0, 'D', 0], [1.5, 'U', 1], [2, 'D', 0], [3.5, 'U', 2]],
   waltz: [[0, 'D', 0], [1, 'D', 1], [1.5, 'U', 2], [2, 'D', 0], [2.5, 'U', 2]]
 };
 const BELL_BEATS = {
@@ -65,14 +67,15 @@ export function buildChart(songId, difficultyId) {
       const at = base + bar * song.beats;
       const time = (beat) => (at + beat) * spb;
       const phrase = bar % 4 === 0;
+      const quiet = song.sections?.findLast((section) => section.bar <= bar)?.quiet;
       // 피아노 왼손 저음과 드럼 심벌은 언제나 컴퓨터가 쳐요.
       parts.piano.push({ t: time(0), dur: song.beats * spb, midi: chord.bass + lift, lane: 0, auto: true, bass: true, vel: .5 });
       if (song.beats === 4) parts.piano.push({ t: time(2), dur: 2 * spb, midi: chord.bass + 7 + lift, lane: 0, auto: true, bass: true, vel: .38 });
-      if (phrase) parts.drum.push({ t: time(0), lane: -1, voice: 'crash', auto: true, vel: .8 });
-      const fill = bar % 4 === 3;
-      for (const [beat, voice, lv] of DRUM_GROOVES[song.drums]) {
+      if (phrase && !quiet) parts.drum.push({ t: time(0), lane: -1, voice: 'crash', auto: true, vel: .8 });
+      const fill = !quiet && bar % 4 === 3;
+      for (const [beat, voice, lv] of DRUM_GROOVES[quiet ? 'quiet' : song.drums]) {
         if (fill && beat >= song.beats - 1.5 && voice !== 'kick') continue;
-        parts.drum.push({ t: time(beat), lane: DRUM_VOICES.indexOf(voice), voice, auto: lv > level, vel: beat % 1 ? .6 : .9 });
+        parts.drum.push({ t: time(beat), lane: DRUM_VOICES.indexOf(voice), voice, auto: lv > level, vel: quiet ? .56 : beat % 1 ? .6 : .9 });
       }
       if (fill) {
         const start = song.beats - 1.5;
@@ -81,8 +84,8 @@ export function buildChart(songId, difficultyId) {
           parts.drum.push({ t: time(beat), lane: DRUM_VOICES.indexOf(voice), voice, auto: lv > level, vel: .85 });
         }
       }
-      for (const [beat, dir, lv] of GUITAR_PATTERNS[song.guitar]) {
-        parts.guitar.push({ t: time(beat), dur: spb, midi: chord.guitar.map((m) => m + lift), dir, auto: lv > level, vel: dir === 'D' ? .85 : .6 });
+      for (const [beat, dir, lv] of GUITAR_PATTERNS[quiet ? 'quiet' : song.guitar]) {
+        parts.guitar.push({ t: time(beat), dur: spb, midi: chord.guitar.map((m) => m + lift), dir, auto: lv > level, vel: quiet ? .52 : dir === 'D' ? .85 : .6 });
       }
       BELL_BEATS[song.beats].forEach(([beat, lv], index) => {
         const pitch = chord.bell[(bar + index) % chord.bell.length] + lift;

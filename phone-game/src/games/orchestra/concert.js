@@ -73,6 +73,7 @@ export const readRoomBest = (room, song) => bests.get(room + '/' + song);
 
 export function songSections(chart) {
   const { song, bars, duration } = chart;
+  if (song.sections) return song.sections.map(({ bar, label }) => ({ bar, label, t: bar / bars * duration }));
   const refrain = song.highlight.startBar - 1;
   const marks = refrain ? [0, Math.floor(refrain / 2), refrain, Math.floor((bars + refrain) / 2)]
     : [0, 1, 2, 3].map((i) => Math.floor(i * bars / 4));
@@ -80,8 +81,9 @@ export function songSections(chart) {
 }
 
 export function scoreAwards(parts) {
-  const people = parts.filter((part) => part.owner && part.score.counted);
+  const people = parts.filter((part) => part.owner && !part.bot && part.score.counted);
   const owners = new Map();
+  if (people.length < 2) return owners;
   for (const [label, value] of [
     ['정확도 왕', (part) => part.score.accuracy],
     ['콤보 왕', (part) => part.score.maxCombo],

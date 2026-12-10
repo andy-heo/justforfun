@@ -10,6 +10,7 @@ export default {
   controlHint: '폰으로 악기를 연주해요. 합주 소리는 컴퓨터에서 나와요.',
   players: [1, 4],
   pose: 'upright',
+  ownsStartSequence: true,
   roles: [
     { id: 'piano', name: '피아노', roleHint: '색이 같은 건반을 눌러요', limit: 1 },
     { id: 'drum', name: '드럼', roleHint: '고리가 닿는 북이나 심벌을 눌러요', limit: 1 },
@@ -17,7 +18,7 @@ export default {
     { id: 'bell', name: '종', roleHint: '폰을 흔들거나 종을 눌러요', limit: 1 }
   ],
   options: [
-    { id: 'song', name: '노래', choices: [...SONGS.map(({ id, title }) => ({ id, name: title })), { id: MEDLEY, name: MEDLEY_TITLE }], default: SONGS[0].id },
+    { id: 'song', name: '노래', choices: [...SONGS.map(({ id, title, full }) => ({ id, name: full ? title : title + ' · 짧게' })), { id: MEDLEY, name: MEDLEY_TITLE }], default: SONGS[0].id },
     { id: 'difficulty', name: '난이도', choices: DIFFICULTIES.map(({ id, name }) => ({ id, name })), default: 'normal' },
     { id: 'display', name: '화면', choices: [{ id: 'score', name: '총보' }, { id: 'stage', name: '무대' }], default: 'score' }
   ],

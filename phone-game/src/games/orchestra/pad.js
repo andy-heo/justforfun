@@ -8,6 +8,7 @@ import { PartJudge, Score, windowsFor } from './judge.js';
 import { difficultyById } from './songs.js';
 import { createPadArt } from './pad-art.js';
 import { createPadHud } from './pad-ui.js';
+import { markOrchestraResults } from './results.js';
 import { StrumDetector } from './strum.js';
 
 const GUIDE = {
@@ -29,6 +30,7 @@ function eventTime(event) {
 }
 
 export function createPad(ctx) {
+  markOrchestraResults(ctx.root.closest('#pad-content'));
   const inst = ctx.player.role ?? 'piano';
   const color = ctx.player.color;
   const wrap = document.createElement('div');
@@ -385,9 +387,10 @@ export function createPad(ctx) {
     const playing = phase === 'play' && T0 !== null && judge;
     const tv = playing ? (pauseAt ?? visTime()) - T0 - latency : 0;
     const countBeat = playing ? -(tv + latency) / chart.spb : 0;
-    const n = tv < 0 && countBeat <= chart.beatsPerBar + .3 ? Math.max(1, Math.ceil(countBeat)) : null;
+    const beats = chapter > 0 ? 1 : chart?.beatsPerBar ?? 0;
+    const n = countBeat > 0 && countBeat <= beats + .05 ? Math.min(beats, Math.ceil(countBeat)) : null;
     drawHud({
-      phase, score, difficulty, grade, meter, n, step: n === null ? 0 : n - countBeat,
+      phase, score, difficulty, grade, meter, n, step: n === null ? 0 : Math.max(0, n - countBeat),
       result: pop && time - pop.at < .6 ? pop.grade : null,
       substitute: sub, mode, clockReady: clock.ready, final
     });

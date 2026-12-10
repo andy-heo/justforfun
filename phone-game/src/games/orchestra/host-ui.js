@@ -36,6 +36,9 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
   songInfo.append(element('h1', '', title), element('span', 'pixel-badge', difficulty.name));
   const time = displayValue('남은 시간', 'orch-time');
   const ensemble = displayValue('합주 등급', 'orch-ensemble-grade');
+  const liveStars = element('span', 'orch-live-stars', '☆☆☆');
+  liveStars.setAttribute('role', 'img');
+  ensemble.group.append(liveStars);
   const ensembleMeter = meter('함께 맞추는 정도');
   const rating = element('div', 'orch-concert-rating');
   const challengeStar = element('strong', 'orch-challenge-star', '★');
@@ -77,9 +80,11 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     const cueText = element('span');
     const cueMeter = meter('다음 음까지');
     cue.append(cueText, cueMeter);
-    const hit = element('strong', 'orch-station-pop');
+    const hit = element('strong', display === 'stage' ? 'orch-station-verdict' : 'orch-station-pop');
     head.append(element('strong', '', part.inst.name), marker);
-    card.append(head, numbers, cue, hit);
+    card.append(head, numbers, cue);
+    if (display === 'stage') numbers.append(hit);
+    else card.append(hit);
     card.dataset.instrument = part.inst.id;
     stations.append(card);
     return { card, marker, accuracy, combo, cueText, cueMeter, hit };
@@ -142,6 +147,10 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     layer.hidden = !!view.clean;
     if (view.clean) return;
     setText(ensemble.value, view.grade);
+    const earnedStars = starsFor(view.grade);
+    const starLabel = `별 ${earnedStars}/3 · A 등급부터 별 세 개`;
+    if (liveStars.getAttribute('aria-label') !== starLabel) liveStars.setAttribute('aria-label', starLabel);
+    setText(liveStars, '★'.repeat(earnedStars) + '☆'.repeat(3 - earnedStars));
     setText(time.value, view.remaining);
     ensembleMeter.value = view.meter;
     const achieved = view.challenge?.met === true;
@@ -176,7 +185,7 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
         hit.dataset.grade = streak ? 'streak' : part.pop.grade;
         setText(hit, streak ? streak + ' 콤보!' : FEEDBACK[part.pop.grade]);
         hit.style.opacity = streak ? 1 : Math.min(1, (1 - age / .56) * 2.5);
-        hit.style.transform = 'translate(-50%, ' + Math.round(-52 * Math.min(age, .56)) + 'px)';
+        if (display === 'score') hit.style.transform = 'translate(-50%, ' + Math.round(-52 * Math.min(age, .56)) + 'px)';
       }
     }
 
@@ -204,7 +213,7 @@ export function createHostHud(stage, parts, title, difficulty, setlist, goal, di
     if (goal) setText(goals, (achieved ? '도전 성공! ★ · ' : '이번 도전 · ') + view.challenge.detail);
     for (const entry of entries) {
       setText(entry.score, entry.part.score.total(view.difficulty).toLocaleString('ko-KR'));
-      setText(entry.detail, '정확도 ' + Math.round(entry.part.score.accuracy * 100) + '% · 최대 ' + entry.part.score.maxCombo + ' 콤보');
+      setText(entry.detail, `정확도 ${Math.round(entry.part.score.accuracy * 100)}%\n최고 ${entry.part.score.maxCombo} 콤보`);
       setText(entry.award, (view.awards.get(entry.part.owner.id) ?? []).join(' · '));
     }
     cards.hidden = false;

@@ -214,7 +214,7 @@ test('game metadata follows the contract', () => {
 
 test('songs: corrected melodies keep their bar counts and opening notes', () => {
   const bars = Object.fromEntries(SONGS.map((song) => [song.id, parseScore(song.melody).length / song.beats]));
-  assert.deepEqual(bars, { 'jingle-bells': 24, 'joy-to-the-world': 19, 'deck-the-halls': 16, 'we-wish-you': 9 });
+  assert.deepEqual(bars, { 'jingle-bells': 24, 'joy-to-the-world': 19, 'deck-the-halls': 16, 'we-wish-you': 9, 'jingle-bells-full': 60 });
   const joy = parseScore(SONGS.find((s) => s.id === 'joy-to-the-world').melody).notes;
   assert.deepEqual(joy.slice(0, 3).map((n) => [n.midi, n.dur]), [[noteToMidi('C5'), 2], [noteToMidi('B4'), 1.5], [noteToMidi('A4'), .5]]);
   assert.equal(joy.length, 57);
@@ -238,10 +238,10 @@ test('songs: each bar chord shares a pitch class with the strong-beat melody not
   }
 });
 
-test('songs: lengths with repeats stay between 30 and 90 seconds', () => {
+test('songs: short and full arrangements stay within their intended lengths', () => {
   for (const song of SONGS) {
     const chart = buildChart(song.id, 'normal');
-    assert.ok(chart.duration >= 30 && chart.duration <= 90, `${song.id} ${chart.duration}`);
+    assert.ok(chart.duration >= 30 && chart.duration <= (song.full ? 125 : 90), `${song.id} ${chart.duration}`);
     for (const { id } of INSTRUMENTS) assert.ok(chart.parts[id].at(-1).t < chart.duration);
   }
 });

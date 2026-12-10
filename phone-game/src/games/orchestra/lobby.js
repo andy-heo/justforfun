@@ -4,7 +4,7 @@ import { buildNotation, scorePages } from './engraving.js';
 import { buildHighlight, scheduleHighlight } from './highlight.js';
 import { ellipse } from './instruments.js';
 import { line, paper, staff } from './score-ink.js';
-import { songById, DIFFICULTIES, SONGS } from './songs.js';
+import { songById, songDuration, DIFFICULTIES, SONGS } from './songs.js';
 import { MEDLEY, MEDLEY_TITLE, buildSetlist } from './setlist.js';
 import { instrumentIcon } from './pixel-ui.js';
 import '../../platform/pixel.css';
@@ -73,7 +73,9 @@ export function createLobby(ctx) {
       ellipse(ink, x, y, 3.6, 2.7, '#fff0c9');
       line(ink, x + 3, y, x + 3, y - 8, '#fff0c9');
     }
-    jacket.append(picture, element('strong', '', track.title), element('span', '', track.bpm + ' BPM'));
+    const length = track.id === MEDLEY
+      ? '메들리' : (track.full ? '전체' : '짧게') + ' · ' + Math.round(songDuration(track)) + '초';
+    jacket.append(picture, element('strong', '', track.title), element('span', '', length + ' / ' + track.bpm + ' BPM'));
     jackets.append(jacket);
     return jacket;
   });

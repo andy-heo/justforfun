@@ -2,24 +2,26 @@
 // melody: 한 번 연주하는 가락(박 단위), chords: 마디마다 코드, repeat/lift: 반복과 반복마다 올리는 반음 수.
 // highlight: 총보에 적힌 마디 번호(1부터)와 이어서 들려줄 마디 수.
 
-export const SONGS = [
+const JINGLE_VERSE = [
+  'G4/1 E5/1 D5/1 C5/1 | G4/3 G4/.5 G4/.5 | G4/1 E5/1 D5/1 C5/1 | A4/3 A4/1 |',
+  'A4/1 F5/1 E5/1 D5/1 | B4/3 B4/1 | G5/1 G5/1 F5/1 D5/1 | E5/3 r/1 |'
+].join(' ');
+const JINGLE_REFRAIN = [
+  'E5/1 E5/1 E5/2 | E5/1 E5/1 E5/2 | E5/1 G5/1 C5/1.5 D5/.5 | E5/4 |',
+  'F5/1 F5/1 F5/1.5 F5/.5 | F5/1 E5/1 E5/1 E5/.5 E5/.5 | E5/1 D5/1 D5/1 E5/1 | D5/2 G5/2 |',
+  'E5/1 E5/1 E5/2 | E5/1 E5/1 E5/2 | E5/1 G5/1 C5/1.5 D5/.5 | E5/4 |',
+  'F5/1 F5/1 F5/1.5 F5/.5 | F5/1 E5/1 E5/1 E5/.5 E5/.5 | G5/1 G5/1 F5/1 D5/1 | C5/4 |'
+].join(' ');
+const JINGLE_CHORDS = 'C C C F F G G C C C C C F C G G C C C C F C G C'.split(' ');
+const SHORT_SONGS = [
   {
     id: 'jingle-bells',
     title: '징글벨',
     highlight: { startBar: 9, bars: 5 }, // 종소리 후렴
     bpm: 120,
     beats: 4,
-    melody: [
-      // 첫 소절
-      'G4/1 E5/1 D5/1 C5/1 | G4/3 G4/.5 G4/.5 | G4/1 E5/1 D5/1 C5/1 | A4/3 A4/1 |',
-      'A4/1 F5/1 E5/1 D5/1 | B4/3 B4/1 | G5/1 G5/1 F5/1 D5/1 | E5/3 r/1 |',
-      // 후렴
-      'E5/1 E5/1 E5/2 | E5/1 E5/1 E5/2 | E5/1 G5/1 C5/1.5 D5/.5 | E5/4 |',
-      'F5/1 F5/1 F5/1.5 F5/.5 | F5/1 E5/1 E5/1 E5/.5 E5/.5 | E5/1 D5/1 D5/1 E5/1 | D5/2 G5/2 |',
-      'E5/1 E5/1 E5/2 | E5/1 E5/1 E5/2 | E5/1 G5/1 C5/1.5 D5/.5 | E5/4 |',
-      'F5/1 F5/1 F5/1.5 F5/.5 | F5/1 E5/1 E5/1 E5/.5 E5/.5 | G5/1 G5/1 F5/1 D5/1 | C5/4 |'
-    ].join(' '),
-    chords: 'C C C F F G G C  C C C C F C G G  C C C C F C G C'.split(/[ ]+/),
+    melody: JINGLE_VERSE + ' ' + JINGLE_REFRAIN,
+    chords: JINGLE_CHORDS,
     repeat: 1,
     drums: 'rock',
     guitar: 'folk',
@@ -87,6 +89,31 @@ export const SONGS = [
     colors: ['#8a4fc7', '#e9b44c']
   }
 ];
+
+// 여덟 마디 브리지에서 반주를 낮췄다가 마지막 후렴과 코다로 돌아와요.
+const jingleFull = {
+  ...SHORT_SONGS[0],
+  id: 'jingle-bells-full',
+  title: '징글벨 · 전체 버전',
+  full: true,
+  colors: ['#9d403d', '#ffd990'],
+  highlight: { startBar: 41, bars: 5 },
+  melody: [
+    SHORT_SONGS[0].melody,
+    'A4/1 C5/1 E5/2 | F5/1.5 E5/.5 C5/2 | D5/1 F5/1 A4/1 C5/1 | B4/1 D5/1 G5/2 |',
+    'E5/1 C5/1 A4/1 C5/1 | A4/1 C5/1 F5/2 | F5/1 E5/1 D5/2 | B4/1 D5/1 G4/2 |',
+    JINGLE_VERSE, JINGLE_REFRAIN,
+    'G5/1 E5/1 C5/2 | F5/1 D5/1 A4/2 | G4/1 B4/1 D5/1 B4/1 | C5/4 |'
+  ].join(' '),
+  chords: [...JINGLE_CHORDS, ...'Am F Dm G Am F Dm G'.split(' '), ...JINGLE_CHORDS, 'C', 'Dm', 'G7', 'C'],
+  sections: [
+    { bar: 0, label: '첫 소절' }, { bar: 8, label: '후렴' }, { bar: 24, label: '브리지', quiet: true },
+    { bar: 32, label: '두 번째 소절' }, { bar: 40, label: '마지막 후렴' }, { bar: 56, label: '끝맺음' }
+  ]
+};
+
+export const SONGS = [...SHORT_SONGS, jingleFull];
+export const songDuration = ({ chords, repeat = 1, beats, bpm }) => chords.length * repeat * beats * 60 / bpm;
 
 export const DIFFICULTIES = [
   { id: 'easy', name: '쉬워요', level: 0, perfect: .09, good: .18, look: 2.3, factor: .7 },

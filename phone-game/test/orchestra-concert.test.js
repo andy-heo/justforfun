@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INSTRUMENTS, playable } from '../src/games/orchestra/chart.js';
-import { finaleDeadline, FINALE_TITLES, nextGoal, songSections, starsFor, teamResult } from '../src/games/orchestra/concert.js';
+import { finaleDeadline, FINALE_TITLES, nextGoal, scoreAwards, songSections, starsFor, teamResult } from '../src/games/orchestra/concert.js';
 import { buildNotation } from '../src/games/orchestra/engraving.js';
 import orchestra from '../src/games/orchestra/game.js';
 import { ensembleGrade, Score, windowsFor } from '../src/games/orchestra/judge.js';
@@ -66,6 +66,37 @@ test('Full score is the default and both displays use the same leaderboard varia
   }
 });
 
+test('Ranked awards need two human performances', () => {
+  const makePart = (id, hits, bot = false) => {
+    const score = new Score(25);
+    for (let i = 0; i < 25; i++) score.add(i < hits ? 'perfect' : 'miss');
+    return { owner: { id }, bot, score };
+  };
+  const solo = makePart(1, 8);
+  const accompaniment = makePart(2, 25, true);
+  assert.equal(scoreAwards([solo, accompaniment]).size, 0);
+  const second = makePart(3, 17);
+  assert.deepEqual(scoreAwards([solo, accompaniment, second]).get(3), ['정확도 왕', '콤보 왕', '연속 완벽']);
+});
+
+test('Jingle Bells has a separate two-minute chart with a quieter bridge and a coda', () => {
+  const [short] = buildSetlist('jingle-bells', 'normal');
+  const [full] = buildSetlist('jingle-bells-full', 'normal');
+  const sections = songSections(full);
+  assert.equal(short.duration, 48);
+  assert.equal(full.duration, 120);
+  assert.equal(full.bars, 60);
+  assert.deepEqual(sections.map(({ bar }) => bar), [0, 8, 24, 32, 40, 56]);
+  assert.equal(orchestra.ownsStartSequence, true);
+  assert.notEqual(orchestra.variant({ song: short.song.id }), orchestra.variant({ song: full.song.id }));
+  for (const instrument of ['drum', 'guitar']) {
+    const notes = full.parts[instrument];
+    const count = (start, end) => notes.filter(({ t }) => t >= start && t < end).length;
+    assert.ok(count(48, 64) < count(32, 48));
+    assert.ok(count(104, 120) > count(48, 64));
+  }
+});
+
 test('Scores compare courses with different numbers of notes by accuracy and streak fraction', () => {
   const short = new Score(50);
   const long = new Score(100);
@@ -91,7 +122,7 @@ test('Scores compare courses with different numbers of notes by accuracy and str
 test('Four excerpts retain their arrangements while the medley gets faster', () => {
   const program = buildSetlist(MEDLEY, 'normal');
   assert.equal(program.length, 4);
-  assert.equal(new Set(program.map(({ song }) => song.id)).size, SONGS.length);
+  assert.deepEqual(new Set(program.map(({ song }) => song.id)), new Set(SONGS.filter((song) => !song.full).map((song) => song.id)));
   assert.deepEqual(program.map(({ song }) => song.bpm), [112, 120, 128, 136]);
   assert.ok(program.reduce((sum, chart) => sum + chart.duration, 0) < 45);
   for (const { id } of INSTRUMENTS) {
@@ -103,8 +134,9 @@ test('Four excerpts retain their arrangements while the medley gets faster', () 
   }
 });
 
-test('Every song has four increasing section markers inside its score', () => {
+test('Short arrangements have four increasing section markers inside their scores', () => {
   for (const song of SONGS) {
+    if (song.full) continue;
     const [chart] = buildSetlist(song.id, 'normal');
     const marks = songSections(chart);
     assert.equal(marks.length, 4);

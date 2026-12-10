@@ -1,0 +1,9 @@
+.orch-results[data-scene=results] .podium-recap,
+.orch-results[data-scene=results] .pad-score > p:first-of-type {
+  font-size: 18px;
+  line-height: 1.38;
+  white-space: pre-line;
+}
+
+.orch-results[data-scene=results] .podium-detail { gap: 6px; }
+.orch-results[data-scene=results] .finish-recap { display: none; }

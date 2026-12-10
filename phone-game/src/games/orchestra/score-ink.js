@@ -140,23 +140,38 @@ const spanOf = (event) => {
 };
 
 function hitBurst(g, x, y, age, grade, color, scale) {
-  const progress = age / .34;
-  if (progress < 0 || progress >= 1 || grade === 'auto') return;
   const perfect = grade === 'perfect';
+  const progress = age / (perfect ? .42 : .30);
+  if (progress < 0 || progress >= 1 || grade === 'auto') return;
   const miss = grade === 'miss';
   g.save();
-  g.globalAlpha = (1 - progress) * .82;
-  const radius = scale * (1.4 + 2.2 * progress);
-  const paint = miss ? '#856c78' : perfect ? '#af6e24' : color;
+  g.globalAlpha = perfect ? Math.min(1, (1 - progress) * 1.35) : (1 - progress) * .72;
+  const radius = scale * (1.55 + (perfect ? 2.8 : 1.8) * progress);
+  const paint = miss ? '#856c78' : perfect ? '#92501f' : color;
   g.strokeStyle = paint;
-  g.lineWidth = scale * .17;
+  g.lineWidth = scale * (perfect ? .46 : .17);
   g.beginPath(); g.arc(x, y, radius, 0, Math.PI * 2); g.stroke();
-  for (let i = 0; i < (perfect ? 8 : 4); i++) {
-    const angle = i * Math.PI / (perfect ? 4 : 2) + .21;
-    const gap = scale * (2 + progress * 2.8);
+  if (perfect) {
+    g.strokeStyle = '#ffd576';
+    g.lineWidth = scale * .25;
+    g.stroke();
+  }
+  for (let i = 0; i < (perfect ? 6 : 4); i++) {
+    const angle = i * Math.PI / (perfect ? 3 : 2) + .21;
+    const gap = scale * (2.4 + progress * (perfect ? 4 : 2.8));
     const px = x + Math.cos(angle) * gap;
     const py = y + Math.sin(angle) * gap;
-    dot(g, px, py, scale * (perfect ? .26 : .19), paint);
+    if (perfect) {
+      const size = scale * (1.02 - .45 * progress);
+      g.beginPath();
+      g.moveTo(px, py - size); g.lineTo(px + size * .65, py);
+      g.lineTo(px, py + size); g.lineTo(px - size * .65, py); g.closePath();
+      g.fillStyle = '#ffe186';
+      g.strokeStyle = '#9e5723';
+      g.lineWidth = scale * .13;
+      g.fill();
+      g.stroke();
+    } else dot(g, px, py, scale * .19, paint);
   }
   g.restore();
 }
@@ -220,6 +235,7 @@ function drawMeasure(g, measure, layout) {
     let shifted = false;
     let lastMark = -Infinity;
     let column = 0;
+    let burst;
     heads.forEach((head, i) => {
       shifted = !shifted && head.step - heads[i - 1]?.step === 1;
       const late = beat * spb - head.note.t;
@@ -258,7 +274,7 @@ function drawMeasure(g, measure, layout) {
         g.stroke();
       }
       if (result === 2) line(g, hx - s, hy + s * .9, hx + s * 1.1, hy - s * .88, '#992b37', s * .21);
-      if (!event.continuation && action && action.i === head.note.i) hitBurst(g, hx, hy, now - action.at, action.grade, ink, s);
+      if (!event.continuation && action?.i === head.note.i) burst = { x: hx, y: hy, ink };
       if (event.tie) {
         const next = xAt(event.at + event.length);
         const ty = hy + (up ? 1 : -1) * s;
@@ -270,6 +286,7 @@ function drawMeasure(g, measure, layout) {
         g.stroke();
       }
     });
+    if (burst) hitBurst(g, burst.x, burst.y, now - action.at, action.grade, burst.ink, s);
     if (event.dir) strumMark(g, event.dir, x, yForMark, s * .77, INK);
   }
 }

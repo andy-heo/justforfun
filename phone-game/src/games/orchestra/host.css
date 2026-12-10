@@ -46,8 +46,9 @@
   text-shadow: 2px 2px #684026;
   animation: orch-challenge-flash .65s steps(5, end) both;
 }
-.orch-ensemble-grade { text-align: center; }
-.orch-ensemble-grade strong { color: #a6efc9; }
+.orch-ensemble-grade { text-align: center; gap: 0; line-height: 1; font-size: 14px; }
+.orch-ensemble-grade strong { color: #a6efc9; font-size: 24px; }
+.orch-live-stars { color: #ffd47e; font-size: 15px; letter-spacing: .14em; }
 .orch-concert-track { position: absolute; inset: auto 0 0; }
 .orch-concert-track progress { height: 10px; border: 0; padding: 0; }
 .orch-concert-track i { position: absolute; top: -3px; height: 12px; border-left: 3px solid #ffdd98; }
@@ -105,7 +106,7 @@
   display: block;
 }
 .orch-station-head .pixel-player::before { display: inline-block; margin-right: 6px; }
-.orch-station-stats { margin-block: 2px; }
+.orch-station-stats { position: relative; margin-block: 2px; }
 .orch-accuracy { font-size: 30px; color: #fff5d9; line-height: 1.14; }
 .orch-combo { font-size: 21px; color: var(--player-color); }
 .orch-computer .orch-accuracy { font-size: 20px; color: #e2cdb2; }
@@ -119,6 +120,21 @@
 .orch-next progress { height: 11px; border-width: 1px; border-color: #857185; background: #1b1625; }
 .orch-next progress::-webkit-progress-value { background: var(--cue-color); }
 .orch-next progress::-moz-progress-bar { background: var(--cue-color); }
+.orch-station-verdict {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  color: #f1d9e3;
+  background: #422e43;
+  border: 1px solid #967489;
+  font-size: 17px;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.orch-station-verdict[data-grade=perfect] { color: #38222c; background: #ffdd87; border-color: #fff2c2; font-size: 23px; }
+.orch-station-verdict[data-grade=good] { color: #bdf2d7; background: #243d39; border-color: #66a690; }
+.orch-station-verdict[data-grade=streak] { color: var(--player-color); border-color: var(--player-color); }
 .orch-station-pop {
   position: absolute;
   top: 283px;
@@ -204,6 +220,7 @@
 .orch-goal-recap { color: #f3d7a1; margin: 10px 0 4px; padding: 7px 10px; font-size: 18px; border: 1px solid #805c72; }
 .orch-curtain-call .orch-player-cards { margin-top: 12px; }
 .orch-curtain-call .orch-player-cards article { gap: 5px; padding: 8px; border-color: #987884; background: #251c34; }
+.orch-curtain-call .orch-card-detail { font-size: 18px; line-height: 1.3; white-space: pre-line; }
 .orch-award { font-size: 15px; min-height: 22px; color: #ffe097; }
 
 .orch-confetti { position: absolute; inset: 0; overflow: hidden; z-index: 2; pointer-events: none; }
