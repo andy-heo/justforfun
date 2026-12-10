@@ -23,6 +23,12 @@ const urls = {
 
 const slotSheets = { '#35c9a5': 'mint', '#f0624d': 'coral', '#5b8def': 'blue' };
 export const sheetFor = color => slotSheets[color.toLowerCase()] ?? 'gold';
+const podiumArt = {
+  gold: new URL('./assets/podium-gold.webp', import.meta.url).href,
+  mint: new URL('./assets/podium-mint.webp', import.meta.url).href,
+  coral: new URL('./assets/podium-coral.webp', import.meta.url).href,
+  blue: new URL('./assets/podium-blue.webp', import.meta.url).href
+};
 
 export function loadArt(onReady) {
   const loader = new T.TextureLoader();
@@ -59,30 +65,27 @@ export function flatImage(key) {
   return image;
 }
 
-export function decorateResults(entries, winner, mode) {
-  const screen = document.querySelector('[data-scene="results"]:has(.results-intro)');
+export function decorateResults(winner, mode) {
+  const screen = document.querySelector('[data-scene="results"]:has(.result-hero)');
   if (!screen) return;
   const decorate = () => {
-    const title = screen.querySelector('.results-intro');
-    if (!title || title.classList.contains('duel-score-art')) return;
-    title.classList.add('duel-score-art');
-    const podium = document.createElement('ol');
-    podium.className = 'duel-podium';
-    const ranked = [...entries].sort((a, b) => Number(b === winner) - Number(a === winner) ||
-      b.stats.wins - a.stats.wins || b.stats.hits - a.stats.hits);
-    ranked.slice(0, mode === 'ladder' ? 3 : 1).forEach((entry, i) => {
-      const card = document.createElement('li');
-      card.style.setProperty('--player-color', entry.color);
-      const name = document.createElement('strong');
-      name.textContent = mode === 'solo' ? `${entry.stats.wins}연승` : `${i + 1} · ${entry.name}`;
-      const record = document.createElement('small');
-      record.textContent = `반격 ${entry.stats.counters}회`;
-      card.append(name, record);
-      podium.append(card);
-    });
-    title.after(podium);
+    const hero = screen.querySelector('.result-hero');
+    const list = screen.querySelector('.podium-list');
+    if (!hero || !list || hero.classList.contains('duel-score-art')) return;
+    hero.classList.add('duel-score-art');
+    const card = list.querySelector('[data-winner]');
+    if (card) {
+      const portrait = document.createElement('img');
+      portrait.src = podiumArt[sheetFor(winner?.color ?? '#35c9a5')];
+      portrait.alt = '';
+      portrait.className = 'duel-result-portrait';
+      card.append(portrait);
+    }
+    for (const item of list.children) {
+      if (!item.querySelector('.podium-rank')) item.classList.add('duel-unranked');
+    }
     if (mode === 'solo') {
-      const retry = screen.querySelector('.actions button');
+      const retry = screen.querySelector('.result-actions button');
       if (retry) retry.textContent = '다시 도전';
     }
   };

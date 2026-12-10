@@ -2,6 +2,15 @@ import { lineAngle } from './motion.js';
 import { combat as rules } from './tuning.js';
 
 export const modeFor = (count) => count === 1 ? 'solo' : count === 2 ? 'duel' : 'ladder';
+export function scheduleRounds(players) {
+  const order = players.length === 4 ? [[0,1],[2,3],[0,2],[1,3],[0,3],[1,2]] :
+    [[0,1],[0,2],[1,2]];
+  return order.filter(pair => pair.every(index => players[index])).map(pair => pair.map(index => players[index]));
+}
+
+export const leaguePoints = entry => entry.stats.wins * 3 + (entry.predictions ?? 0);
+export const leagueOrder = (a, b) => leaguePoints(b) - leaguePoints(a) ||
+  b.stats.wins - a.stats.wins || b.stats.hits - a.stats.hits;
 export const currents = [
   { name: '잔물결', hint: '가드를 읽고 밀어내요' },
   { name: '좁아지는 갑판', hint: '8초마다 안전선이 안쪽으로 와요' },

@@ -19,7 +19,8 @@ export function makeField(scene, art) {
     map: art.deck, roughnessMap: art.rough, bumpMap: art.rough, bumpScale: .025, roughness: 1
   });
   const tread = new T.MeshStandardMaterial({ map: art.edge, roughness: .88, metalness: .07 });
-  const teal = new T.MeshBasicMaterial({ color: '#83f2d7', toneMapped: false });
+  const brass = new T.MeshStandardMaterial({ color: '#c49c57', roughness: .41, metalness: .48 });
+  const glow = new T.MeshStandardMaterial({ color: '#fac57c', emissive: '#c3833d', emissiveIntensity: 1.2 });
   mesh(deck, new RoundedBoxGeometry(12, .72, 4.0, 2, .15), hull, 0, -.42, 0);
   mesh(deck, new T.BoxGeometry(11.82, .10, 4.02), hull, 0, -.69, 0);
   mesh(deck, new T.PlaneGeometry(11.62, 3.76), wood, 0, .01, 0).rotation.x = -Math.PI / 2;
@@ -37,7 +38,7 @@ export function makeField(scene, art) {
     const edge = mesh(deck, stripe, tread, side * 5.42, .023, 0);
     edge.rotation.x = -Math.PI / 2;
     rails.push(edge);
-    mesh(deck, beam, teal, 0, -.17, side * 2.02);
+    mesh(deck, beam, brass, 0, -.17, side * 2.02);
     mesh(deck, new T.CylinderGeometry(.044, .094, 2.16, 10), hull, side * 5.65, 1.07, -1.87);
     const pennant = mesh(deck, flagGeo.clone(), flagMaterial, side * 5.0, 1.65, -1.80);
     if (side === 1) pennant.rotation.y = Math.PI;
@@ -52,6 +53,9 @@ export function makeField(scene, art) {
     mesh(deck, bollard, hull, side * 4.61, .10, 1.68);
     const loop = mesh(deck, new T.TorusGeometry(.21, .042, 6, 19), tread, side * 4.79, .17, 1.68);
     loop.rotation.x = -Math.PI / 2;
+    mesh(deck, new T.CylinderGeometry(.1, .13, .28, 9), brass, side * 5.68, .19, -1.59);
+    mesh(deck, new T.CylinderGeometry(.072, .072, .15, 8), glow, side * 5.68, .36, -1.59);
+    mesh(deck, new T.ConeGeometry(.105, .09, 8), brass, side * 5.68, .46, -1.59);
   }
   return { flags, rails, deck };
 }
@@ -92,6 +96,7 @@ export function makeWater(scene, texture) {
         float shade = (1.-smoothstep(1.4,3.08,abs(p.y)))*(1.-smoothstep(5.2,7.4,abs(p.x)));
         col *= 1.-shade*.54;
         float mist = smoothstep(14.,48.,length(cameraPosition-world));
+        col = mix(col,vec3(.24,.53,.59),mist*.53);
         float shore = 1.-smoothstep(.39,.55,screenY);
         gl_FragColor = vec4(col,(1.-mist)*shore*.96);
         #include <tonemapping_fragment>

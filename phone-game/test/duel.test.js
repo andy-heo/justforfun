@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { upVector } from '../src/shared/steering.js';
 import { bladeSample, detectSlash, guardAngle, lineAngle, newDetector, quantize, slashThreshold } from '../src/games/duel/motion.js';
-import { blockedBy, dodge, holdGuard, makeRound, modeFor, points, stats, stepRound, swing } from '../src/games/duel/match.js';
+import { blockedBy, dodge, holdGuard, leagueOrder, leaguePoints, makeRound, modeFor, points, scheduleRounds, stats, stepRound, swing } from '../src/games/duel/match.js';
 
 function trace(samples) {
   let state = newDetector();
@@ -129,4 +129,23 @@ test('파쇄형은 균형형보다 느리지만 더 멀리 밀어요', () => {
   assert.ok(weighted.fighters[0].attack.impact > base.fighters[0].attack.impact);
   for (const round of [base, weighted]) stepRound(round, .25, () => {});
   assert.ok(weighted.fighters[1].depth > base.fighters[1].depth);
+});
+
+test('네 명이 서로 한 번씩 만나고 첫 두 판에 모두 참가해요', () => {
+  const players = Array.from({ length: 4 }, (_, id) => ({ id }));
+  const rounds = scheduleRounds(players);
+  assert.equal(rounds.length, 6);
+  assert.equal(new Set(rounds.map(pair => pair.map(player => player.id).join(':'))).size, 6);
+  assert.equal(new Set(rounds.slice(0, 2).flat()).size, 4);
+  assert.deepEqual(players.map(player => rounds.filter(pair => pair.includes(player)).length), [3, 3, 3, 3]);
+  assert.equal(scheduleRounds(players.slice(0, 3)).length, 3);
+});
+
+test('승점으로 최종 순위를 정하고 동점에서는 승수와 유효타를 확인해요', () => {
+  const a = { stats: { wins: 1, hits: 5 }, predictions: 2 };
+  const b = { stats: { wins: 2, hits: 3 }, predictions: 0 };
+  assert.equal(leaguePoints(a), 5);
+  assert.deepEqual([a, b].sort(leagueOrder), [b, a]);
+  a.predictions = 3;
+  assert.deepEqual([a, b].sort(leagueOrder), [b, a]);
 });

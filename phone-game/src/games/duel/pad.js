@@ -1,4 +1,5 @@
 import { BUTTON } from '../../shared/protocol.js';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { glyphs, labels } from './motion.js';
 import { haptics, stickers } from './feedback.js';
 import { kits } from './match.js';
@@ -33,13 +34,14 @@ export function createPad(ctx) {
     <section class="duel-spectator pixel-panel" hidden>
       <h2>응원석</h2><p></p><div class="duel-live"></div>
       <div class="duel-cheer-picks">${stickers.map((emoji, i) => `<button class="pixel-button" type="button" data-sticker="${i}" aria-label="${['응원 불꽃','박수','놀람','물결'][i]}">${emoji}</button>`).join('')}</div>
+      <p class="duel-weather"></p><ol class="duel-pad-table"></ol>
     </section>
     <div class="duel-pad-outcome" hidden><strong></strong><small></small></div>
     <p class="duel-pad-info" role="status"></p>
   `;
   ctx.root.append(root);
   const get = selector => root.querySelector(selector);
-  get('header span').textContent = ctx.player.displayName ?? ctx.player.name;
+  get('header span').append(avatarIcon(ctx.player.avatar), document.createTextNode(ctx.player.name));
   const guard = get('.duel-guard');
   const touchLines = [...root.querySelectorAll('[data-line]')];
   let held = null;
@@ -140,8 +142,8 @@ export function createPad(ctx) {
     touch = state.touch;
     kitButtons.forEach((button, index) => button.setAttribute('aria-pressed', String(index === state.kit)));
     const calibrating = state.phase === 'calibration';
-    const active = state.phase === 'fight';
-    const replay = state.phase === 'replay';
+    const active = state.phase === 'fight' && !ctx.paused;
+    const replay = state.phase === 'replay' || state.phase === 'finale';
     get('.duel-pad-cal').hidden = !calibrating;
     get('.duel-pad-play').hidden = calibrating || !state.active || replay;
     get('.duel-spectator').hidden = calibrating || state.active;
@@ -165,16 +167,33 @@ export function createPad(ctx) {
         side.type = 'button';
         side.className = 'pixel-button';
         side.style.setProperty('--team-color', item.color);
-        side.append(document.createElement('b'), document.createTextNode(item.name));
-        side.onclick = () => { favorite = index; };
+        side.append(document.createElement('b'), avatarIcon(item.avatar), document.createTextNode(item.name), document.createElement('small'));
+        side.onclick = () => {
+          favorite = index;
+          ctx.send({ type: 'predict', target: item.id });
+        };
         return side;
       }));
     }
     state.live.forEach((item, index) => {
       const side = monitors.children[index];
       side.querySelector('b').textContent = item.guard === null ? '○' : glyphs[item.guard];
-      side.setAttribute('aria-pressed', String(favorite === index));
+      side.querySelector('small').textContent = state.prediction === item.id ? '예측 선택 ✓' : '예측 +1';
+      side.setAttribute('aria-pressed', String(state.prediction === item.id));
     });
+    const table = get('.duel-pad-table');
+    const tableKey = (state.table ?? []).map(row => `${row.id}:${row.points}:${row.played}`).join('/');
+    if (table.dataset.key !== tableKey) {
+      table.dataset.key = tableKey;
+      table.replaceChildren(...(state.table ?? []).map(row => {
+        const item = document.createElement('li');
+        const score = document.createElement('strong');
+        score.textContent = `${row.points}점`;
+        item.append(avatarIcon(row.avatar), document.createTextNode(` ${row.name} · ${row.played}경기`), score);
+        return item;
+      }));
+    }
+    get('.duel-weather').textContent = `다음 경기 파도 투표 · ${state.weatherVotes ?? 0}/3`;
     get('.duel-guard-lines').hidden = !touch;
     get('.duel-slashes').hidden = !touch;
     read.querySelector('strong').textContent = state.rivalGuard === null ? '○' : glyphs[state.rivalGuard];
