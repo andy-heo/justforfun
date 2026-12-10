@@ -2,7 +2,7 @@ import './style.css';
 import { addSample, angle, clamp, readSwing } from './swing.js';
 import { swing } from './tuning.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
-import { BALLS, touchSpeed } from './skill.js';
+import { BALLS, touchHook, touchSpeed } from './skill.js';
 import { reactions, vibration } from './round.js';
 
 const powerAt = ms => 1 - Math.abs((ms % 2100) / 1050 - 1);
@@ -56,7 +56,6 @@ export function createPad(ctx) {
   const simulated=document.body.hasAttribute('data-sim') || new URLSearchParams(location.search).has('sim');
   const skipped=ctx.player.calibration?.some(step=>step.skipped);
   let touch=Boolean(skipped), modeChosen=Boolean(skipped), automatic=touch;
-  let placement;
   let state, holding, reference, raf, lastSample=0, nextPreview=0, trace=[], pulseTimers=[];
   let lastPaused=false;
   let lock=false, error='', adjust=false, guess, mounted=performance.now(), vibrationPriority=0;
@@ -143,7 +142,9 @@ export function createPad(ctx) {
       personalBest=state.own;
       try { localStorage.setItem(roomKey,String(personalBest)); } catch {}
     }
-    els.tokens.textContent=state.phase==='finale' && personalBest ? '내 최고 '+personalBest+'점' : state.spareStreak>1?`연속 스페어 ${state.spareStreak}`:`예측 배지 ${state.guesses}개`;
+    els.tokens.textContent=state.splits ? '스플릿 성공 '+state.splits+'회'
+      : state.phase==='finale' && personalBest ? '내 최고 '+personalBest+'점'
+        : state.spareStreak>1?`연속 스페어 ${state.spareStreak}`:`예측 배지 ${state.guesses}개`;
     const max=Math.max(10,...state.scores.map(row=>row.score));
     els.scores.replaceChildren(...state.scores.slice().sort((a,b)=>b.score-a.score).map(row=>{
       const li=document.createElement('li');
@@ -175,13 +176,13 @@ export function createPad(ctx) {
     send({type:'hold',down:true}); buzz('grab'); preview(holding.time,true); update();
   };
   els.grip.onpointermove=e=>{
-    if(holding?.id===e.pointerId) holding.hook=clamp((e.clientX-holding.x)/122,-1,1);
+    if(holding?.id===e.pointerId) holding.hook=touchHook(e.clientX-holding.x);
   };
   els.grip.onpointerup=e=>{
     if(holding?.id!==e.pointerId) return;
     if (ctx.paused) { cancel(); update(); return; }
     const now=performance.now(), strength=powerAt(now-holding.time);
-    const shot=touch ? {speed:speed(strength),hook:clamp((e.clientX-holding.x)/122,-1,1),heading:0}
+    const shot=touch ? {speed:speed(strength),hook:touchHook(e.clientX-holding.x),heading:0}
       : readSwing(trace,now,state.practice ? undefined : reference);
     if (shot) {
       if (state.practice && !touch) reference={sign:shot.sign,rate:shot.rate,heading:shot.zero,arc:shot.arc,roll:shot.roll};
@@ -239,7 +240,6 @@ export function createPad(ctx) {
     raf=requestAnimationFrame(animate);
   }
   const off=ctx.onMessage(next=>{
-    if(next.type==='placement'){ placement=next; return; }
     if(next.type==='pulse'){buzz(next.kind);return;}
     if(next.type!=='state')return;
     const changed=next.turn!==state?.turn || next.phase!==state?.phase;
@@ -250,28 +250,5 @@ export function createPad(ctx) {
   document.addEventListener('visibilitychange',cancel);
   send({type:'hello'});
   update();raf=requestAnimationFrame(animate);
-  function showPlacement() {
-    if (!placement?.place) return;
-    const content=document.querySelector('#pad-content');
-    if (!content) return;
-    const repair=()=>{
-      if(content.dataset.scene!=='results')return;
-      const card=content.querySelector('.pad-score');
-      if(!card || card.dataset.bowlingPlace)return;
-      card.dataset.bowlingPlace='true';
-      const rank=card.querySelector('.pad-score-rank');
-      if(rank)rank.textContent=(placement.tied?'공동 ':'')+placement.place+'위';
-      const banner=content.querySelector('.game-banner');
-      const title=banner?.querySelector('h1');
-      if(title) title.textContent=placement.place===1 ? (placement.tied?'공동 1위예요!':'이겼어요!') : '다음 판도 함께해요';
-      banner?.toggleAttribute('data-winner',placement.place===1);
-    };
-    const observe=new MutationObserver(()=>{
-      if(content.dataset.scene!=='results') {observe.disconnect();return;}
-      repair();
-    });
-    observe.observe(content,{childList:true,attributes:true,attributeFilter:['data-scene']});
-    repair();
-  }
-  return {dispose(){cancel();cancelAnimationFrame(raf);pulseTimers.forEach(clearTimeout);off();head.remove();document.removeEventListener('visibilitychange',cancel);panel.remove();showPlacement();}};
+  return {dispose(){cancel();cancelAnimationFrame(raf);pulseTimers.forEach(clearTimeout);off();head.remove();document.removeEventListener('visibilitychange',cancel);panel.remove();}};
 }

@@ -76,7 +76,7 @@ function bowl(aim, bumpers = false, hook = 0, nudge = 0) {
   return { ball, rack, pins: rack.filter(p => p.down).length };
 }
 test('lane supports pocket strikes, split leftovers, gutters and bumper rebounds', () => {
-  assert.equal(bowl(.060 / HEAD).pins, 10);
+  assert.equal(bowl(.054 / HEAD).pins, 10);
   const straight = bowl(0);
   assert.ok(straight.pins > 0 && straight.pins < 10);
   assert.equal(bowl(.08).pins, 0);

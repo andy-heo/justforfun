@@ -6,9 +6,9 @@ import { rackAfter, scoresheet, partialScore } from './scoring.js';
 import { clamp, tilt } from './swing.js';
 import { swing } from './tuning.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
-import { BALLS, bandFor, fittedShot, oilFor, trickName, trickRack, trickStars } from './skill.js';
+import { BALLS, bandFor, fittedShot, oilFor, touchSpeed, trickName, trickRack, trickStars } from './skill.js';
 import { createSound } from './audio.js';
-import { orderResults, POCKET, reactions as stickers, summarize, trailFor } from './round.js';
+import { finishRows, orderResults, POCKET, reactions as stickers, splitLeave, summarize, trailFor } from './round.js';
 
 function node(tag, cls, text) {
   const element = document.createElement(tag);
@@ -39,7 +39,7 @@ export function createGame(ctx) {
   const neon = ctx.options.lighting === 'neon';
   const nudging = ctx.options.nudge !== 'off';
   const players = ctx.players.map(player => ({
-    player, frames: Array.from({ length: frameCount }, () => []), practice: false, ball: 'classic', predictions: 0, turkey: false, spareStreak: 0,
+    player, frames: Array.from({ length: frameCount }, () => []), practice: false, ball: 'classic', predictions: 0, turkey: false, spareStreak: 0, splits: 0, split: false,
     x: 0, aim: 0, streak: 0, deliveries: 0
   }));
   let usedPractice = Boolean(ctx.demo || trick);
@@ -91,6 +91,9 @@ export function createGame(ctx) {
   let shot, cue = '', hold = false, startTilt = 0, nudgeZero = null, reactAt = new Map();
   let dailyBest = 0;
   const dailyKey = 'bw-daily-' + new Date().toLocaleDateString('sv-SE');
+  const roomKey='bw-high-'+location.hash+'-'+frameCount+'-'+bumpers;
+  let roomHigh=0;
+  try { roomHigh=Number(localStorage.getItem(roomKey)) || 0; } catch {}
   try { dailyBest = Number(localStorage.getItem(dailyKey)) || 0; } catch {}
   let rolledHaptic = false, replayCursor = 0, revealed = false, resultKind = '', guide, guideShot, finale, earlyTimer;
   let firstContact = -1, slowUntil = -1, celebrationAt = -1, skipVotes = false;
@@ -107,7 +110,6 @@ export function createGame(ctx) {
     best: Math.max(0,...row.frames.flat()),last:row.frames.findLast(f=>f.length)?.[0] ?? 0,
     cells:row.frames.map(f=>({marks:f.length ? ['★'.repeat(f[0]) || '–'] : [],running:null})), totals: row.frames.map(f=>f[0] ?? 0) }
     : summarize(row.frames);
-  const nowPlace = (rows,index) => rows.findIndex(other=>['score','strikes','spares','last'].every(k=>other[k]===rows[index][k]))+1;
   function identity(element,player,suffix='') {
     element.replaceChildren(avatarIcon(player.avatar),document.createTextNode(' '+player.name+suffix));
   }
@@ -122,35 +124,49 @@ export function createGame(ctx) {
     const entries = results();
     finale = orderResults(entries.filter(row => row.deliveries));
     if (!finale.ordered.length) { exitGame(entries); return; }
-    const { ordered, reason, tied } = finale;
+    const { ordered, reason, tied, places } = finale;
     const winner = ordered[0];
     const why = { strikes: '스트라이크 수', spares: '스페어 수', last: '마지막 프레임' }[reason];
-    const name = tied.map(row => row.player.name).join(' · ');
+    const name = tied.length === 1 ? winner.player.name : '';
+    const didSetRecord = !early && !ctx.demo && !trick && winner.score > roomHigh;
+    if (didSetRecord) {
+      roomHigh=winner.score;
+      try { localStorage.setItem(roomKey,String(roomHigh)); } catch {}
+    }
     round = Math.min(round, frameCount-1);
     phase = 'finale';
     playTimer = 0;
     replay = [];
     rack = newRack();
     ball.z = 21;
-    cue = `${name} ${tied.length > 1 ? '공동 우승!' : '우승!'}`;
+    cue = tied.length > 1 ? '공동 우승!' : name+' 우승!';
     layout();
     status.hidden = true;
     release.replaceChildren();
     surface.style.setProperty('--slot', winner.player.color);
     result.dataset.kind = 'winner';
-    result.replaceChildren(node('strong','bw-celebrate',cue),node('p','bw-finale-detail',
-      (why ? why+'로 앞섰어요 · ' : '') + (trick ? '별 '+winner.score+'개' : '스트라이크 '+winner.strikes+'개 · 최고 프레임 '+winner.best+'점')));
-    podium.replaceChildren(...ordered.slice(0,3).map((row,index)=>{
+    const award=node('strong','bw-finale-score',winner.score+(trick?'별':'점'));
+    const accolade=didSetRecord ? '새 방 최고 기록!' : roomHigh && !trick ? '방 최고 '+roomHigh+'점' : '';
+    result.replaceChildren(node('strong','bw-celebrate',cue),award,node('p','bw-finale-detail',
+      [tied.length>1 ? tied.map(row=>row.player.name).join(' · ') : '', why ? why+'로 앞섰어요' : '',
+        !trick ? '스트라이크 '+winner.strikes+'개 · 스플릿 성공 '+winner.splits+'회' : '',accolade].filter(Boolean).join(' · ')));
+    const chips=node('div','bw-victory-confetti');
+    chips.setAttribute('aria-hidden','true');
+    for(let i=0;i<42;i++) {
+      const chip=node('i','');
+      chip.style.cssText='--left:'+((i*43)%100)+'%;--delay:'+(i%13)*.038+'s;--drift:'+(((i*71)%240)-120)+'px;--twist:'+(i*67%720-360)+'deg';
+      chips.append(chip);
+    }
+    feedback.prepend(chips);
+    podium.replaceChildren(...(ordered.length>1 ? ordered.slice(0,3) : []).map(row=>{
       const chip=node('div','bw-podium-chip');
       chip.style.setProperty('--team',row.player.color);
-      chip.append(node('span','bw-mini-trophy',String(nowPlace(ordered,index))),avatarIcon(row.player.avatar),node('strong','',row.player.name));
+      chip.append(node('span','bw-mini-trophy',String(places.get(row))),avatarIcon(row.player.avatar),node('strong','',row.player.name));
       return chip;
     }));
     sound('winner');
     for (const row of players) {
-      const index=ordered.findIndex(entry=>entry.player===row.player);
-      const place=index<0 ? null : nowPlace(ordered,index);
-      row.player.send({type:'placement',place,tied:place!==null && ordered.filter((_,i)=>nowPlace(ordered,i)===place).length>1});
+      const place=places.get(entries.find(entry=>entry.player===row.player));
       row.player.send({type:'pulse',kind:place===1?'winner':'loss'});
     }
     finale.entries = entries;
@@ -163,53 +179,28 @@ export function createGame(ctx) {
     cancelAnimationFrame(raf);
     const rows=finale.ordered;
     const why={strikes:'스트라이크 수',spares:'스페어 수',last:'마지막 프레임'}[finale.reason];
-    ctx.finish(entries.map(row=>{
-      const index=rows.findIndex(q=>q.player===row.player);
-      return {playerId:row.player.id,score:row.deliveries ? row.score : null,
-        place:index>=0 ? nowPlace(rows,index) : undefined,
-        detail:trick ? '트릭 샷 · 별 '+row.score+'개' : '볼링 · '+frameCount+' 프레임',
-        recap:trick ? '별 '+row.score+'개' : [why ? why+'로 순위 결정' : '', '스트라이크 '+row.strikes+' · 스페어 '+row.spares+' · 최고 '+row.best+'점',row.turkey ? '🦃 터키' : ''].filter(Boolean).join(' · ')};
+    ctx.finish(finishRows(entries,finale.places).map((result,index)=>{
+      const row=entries[index];
+      return { ...result, detail:trick ? '트릭 샷 · 별 '+row.score+'개' : '볼링 · '+frameCount+' 프레임',
+        recap:trick ? '별 '+row.score+'개' : [result.place<=2 && why ? why+'로 순위 결정' : '',
+          '스트라이크 '+row.strikes+' · 스페어 '+row.spares+' · 최고 '+row.best+'점',
+          row.splits ? '스플릿 성공 '+row.splits+'회' : '',row.turkey ? '🦃 터키' : ''].filter(Boolean).join(' · ')};
     }));
     const scene=document.querySelector('#scene-content[data-scene="results"]');
     if (!scene || !rows.length) return;
     const panel=node('section','bw-results-details');
     panel.append(node('h2','','프레임 기록'));
-    for (const [index,row] of rows.entries()) {
+    for (const row of rows) {
       const details=node('details','bw-result-entry');
       details.style.setProperty('--slot',row.player.color);
       const summary=node('summary','');
-      identity(summary,row.player,' · '+nowPlace(rows,index)+'위 · '+row.score+(trick?'별':'점'));
+      identity(summary,row.player,' · '+finale.places.get(row)+'위 · '+row.score+(trick?'별':'점'));
       details.append(summary,node('div','',row.cells.map((cell,i)=>(i+1)+' | '+(cell.marks.join(' ')||'–')+' · '+row.totals[i]+(trick?'별':'점')).join('　')));
       panel.append(details);
     }
     const reconcile=()=>{
       const list=scene.querySelector('.result-list');
-      if (!list || list.dataset.bowlingPlaces) return;
-      list.dataset.bowlingPlaces='true';
-      // The arcade uses raw-score ties. Keep the score for records and apply bowling's tie-break to the podium.
-      const cards=new Map([...list.children].map(card=>[card.querySelector('.podium-player h2')?.textContent,card]));
-      const orderedCards=[];
-      for(const [index,row] of rows.entries()) {
-        const card=cards.get(row.player.name);
-        if(!card)continue;
-        const place=nowPlace(rows,index);
-        const tied=rows.filter((_,i)=>nowPlace(rows,i)===place).length>1;
-        const rank=card.querySelector('.podium-rank');
-        if(rank) rank.textContent=(tied?'공동 ':'')+place+'위';
-        if(card.hasAttribute('data-rank')) card.dataset.rank=String(place);
-        if(card.hasAttribute('data-order')) card.dataset.order=String(index+1);
-        card.toggleAttribute('data-winner',place===1);
-        orderedCards.push(card);
-      }
-      list.prepend(...orderedCards);
-      const hero=scene.querySelector('.result-hero');
-      const h1=hero?.querySelector('h1');
-      if(h1 && rows.length>1) {
-        for(const child of [...h1.childNodes]) if(child.nodeType===Node.TEXT_NODE)child.remove();
-        h1.append(document.createTextNode(rows[0].player.name+(finale.tied.length===1?' 님이 이겼어요!':' 외 '+(finale.tied.length-1)+'명 공동 1위예요!')));
-        hero.style.setProperty('--player-color',rows[0].player.color);
-      }
-      list.after(panel);
+      if(list && list.nextElementSibling!==panel) list.after(panel);
     };
     const observer=new MutationObserver(()=>{
       if(scene.dataset.scene!=='results') { observer.disconnect(); panel.remove(); return; }
@@ -231,7 +222,9 @@ export function createGame(ctx) {
       const tr = node('tr', index === slot ? 'is-active' : '');
       tr.style.setProperty('--slot', row.player.color);
       const {cells,score}=info(row);
-      const name=node('th','bw-name'); identity(name,row.player,row.turkey?' 🦃':'');
+      const name=node('th','bw-name');
+      name.append(avatarIcon(row.player.avatar),node('span','bw-sheet-name',row.player.name+(row.turkey?' 🦃':'')));
+      name.title=row.player.name;
       tr.append(name);
       if (finale) tr.style.setProperty('--rank', finale.ordered.findIndex(p=>p.player===row.player));
       for (const [i, cell] of cells.entries()) {
@@ -259,7 +252,7 @@ export function createGame(ctx) {
 
   function stateFor(p) {
     return {
-      type: 'state', phase, active: phase !== 'finale' && p === current(), slot, turn, name: current().player.name, avatar:current().player.avatar,
+      type: 'state', phase, active: phase !== 'finale' && p === current(), slot, turn, name: current().player.name, avatar:current().player.avatar, splits:p.splits, roomHigh,
       color: color(), round: round + 1, frames: frameCount, delivery: roll().length + (phase === 'replay' || revealed ? 0 : 1),
       practiceAvailable: !usedPractice && round===0 && phase==='ready' && p===current() && !roll().length,
       practice: p.practice && p === current(), practiceBall: current().practice, kind: revealed ? resultKind : '', seconds: Math.max(0,Math.ceil(28-playTimer)),
@@ -281,7 +274,7 @@ export function createGame(ctx) {
       dailyBest = best;
       if (!ctx.demo) { try { localStorage.setItem(dailyKey,String(best)); } catch {} }
     }
-    title.lastElementChild.textContent = dailyBest ? '오늘의 최고 프레임 · ' + dailyBest + '점' : '미드나이트 레인';
+    title.lastElementChild.textContent = roomHigh && !trick ? '방 최고 게임 · '+roomHigh+'점' : dailyBest ? '오늘의 최고 프레임 · '+dailyBest+'점' : '미드나이트 레인';
     surface.style.setProperty('--slot', color());
     surface.dataset.phase = phase;
     identity(ballTag,p.player);
@@ -296,7 +289,7 @@ export function createGame(ctx) {
       : `남은 핀 ${rack.length}개 · ${bumpers ? '범퍼를 켰어요' : '레인이 열려 있어요'}`;
     if (phase !== 'replay' || revealed) renderSheet();
     if (trick && phase==='ready') hint.textContent=trickName(round)+' · 한 공으로 도전해요';
-    else if (phase==='ready' && !p.practice) hint.textContent=oilFor(round).name+' · '+BALLS[p.ball].name;
+    else if (phase==='ready' && !p.practice) hint.textContent=[oilFor(round).name,BALLS[p.ball].name,p.split?'스플릿 도전':'',easy?'점선 · 예상 경로':''].filter(Boolean).join(' · ');
     sync();
   }
 
@@ -330,6 +323,10 @@ export function createGame(ctx) {
     const strike = !trick && fresh && pins === 10 && available === 10;
     const spare = !trick && !fresh && pins === available && pins > 0 && rolls.length > 0;
     if (!shot.practice) {
+      if (!trick) {
+        if (!shot.expired && spare && row.split) row.splits++;
+        row.split = !shot.expired && fresh && available===10 && splitLeave(rack);
+      }
       rolls.push(trick ? trickStars(pins,available) : pins);
       if (strike) row.streak++; else if (rackAfter(rolls,final()) === null) row.streak = 0;
       if (spare) row.spareStreak++; else if (rackAfter(rolls,final()) === null) row.spareStreak = 0;
@@ -454,7 +451,7 @@ export function createGame(ctx) {
         }
         break;
       case 'ball':
-        if (!hold && Object.hasOwn(BALLS,event.ball)) { row.ball=event.ball; sound('adjust'); layout(); }
+        if (!hold && Object.hasOwn(BALLS,event.ball)) { row.ball=event.ball; guide=null; sound('adjust'); layout(); }
         break;
       case 'preview':
         if (event.touch && Number.isFinite(event.speed)) {
@@ -471,6 +468,7 @@ export function createGame(ctx) {
         row.x=clamp(position,-swing.positionRange,swing.positionRange);
         const aim=Number.isFinite(event.aimTo) ? event.aimTo : row.aim + number(event.aim,-1,1)*.00328;
         row.aim=clamp(aim,-swing.aimRange,swing.aimRange);
+        guide=null;
         sound('adjust');
         sync();
         break;
@@ -569,10 +567,15 @@ export function createGame(ctx) {
     const image = phase === 'replay' && replay.length
       ? replay[Math.min(replay.length - 1, Math.floor(replayCursor))]
       : { ball, rack };
+    if (easy && phase==='ready' && !guide) {
+      const speed=touchSpeed(bandFor(round,row.streak).center,round,row.streak);
+      guide=trailFor(fittedShot({ x:ball.x, aim:row.aim+startTilt*.018, speed, hook:0 },row.ball,round,true),bumpers);
+    }
     view?.draw({ ...image, phase, aim: guideShot?.aim ?? row.aim + startTilt * .018, guide,
+      pocket: rack.length===10 ? Math.sign(guide?.at(-1)?.x || 1)*POCKET : rack[0]?.x ?? 0,
       color: finale?.ordered[0]?.player.color ?? color(), kind:resultKind, revealed, replayTime:revealed ? elapsed-celebrationAt : 0,
       contact:phase==='roll' && firstContact>=0, slow:elapsed<slowUntil, presentation:ctx.presentation, round,
-      ballColor:BALLS[row.ball].color, trophies:finale?.ordered.length ?? 0,
+      ballColor:BALLS[row.ball].color, trophies:finale?.ordered.length ?? 0, finaleTime:playTimer,
       gutterAge: gutterAt < 0 ? -1 : elapsed-gutterAt }, actual);
     if (flat) {
       flat.querySelector('.bw-flat-ball').style.cssText = `left:${50 + image.ball.x * 67}%;bottom:${4 + clamp(image.ball.z / HEAD, 0, 1) * 80}%`;

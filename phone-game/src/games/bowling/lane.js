@@ -3,7 +3,7 @@ import { clamp } from './swing.js';
 export const HEAD = 18.3;
 export const EDGE = .527;
 export const RADIUS = .108;
-const PIN = .059;
+const PIN = .0645;
 export const STEP = 1 / 240;
 
 export function newRack() {

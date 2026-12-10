@@ -21,6 +21,7 @@ export function touchSpeed(power, frame, streak) {
   const error = Math.min(.55,Math.abs(power-band.center));
   return swing.minSpeed + (swing.maxSpeed-swing.minSpeed)*clamp((8.05-swing.minSpeed)/(swing.maxSpeed-swing.minSpeed)-error*1.05,0,1);
 }
+export const touchHook = drag => clamp(drag / 80, -1, 1);
 export function fittedShot(shot, id, frame, touch) {
   const ball = BALLS[id] ?? BALLS.classic;
   const pattern = oilFor(frame);

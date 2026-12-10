@@ -289,11 +289,17 @@ export function createLaneView(container, bumpers, neon = false) {
   const approachLight = new T.PointLight(0x5bc9ff, 4, 6, 2);
   approachLight.position.set(-1.2, 1.8, -.9);
   scene.add(deckLight, magentaRim, approachLight);
-  const dotPath = new T.InstancedMesh(new T.SphereGeometry(.013,8,5),
-    new T.MeshBasicMaterial({color:0xb9efd9,toneMapped:false}), 36);
+  const dotPath = new T.InstancedMesh(new T.SphereGeometry(.042,8,5),
+    new T.MeshBasicMaterial({color:0x146d99,toneMapped:false}), 36);
   dotPath.instanceMatrix.setUsage(T.DynamicDrawUsage);
   dotPath.frustumCulled = false;
   hall.add(dotPath);
+  const pocketMarker=mesh(new T.RingGeometry(.145,.193,4),
+    new T.MeshBasicMaterial({color:0x31e2ff,toneMapped:false,depthWrite:false,side:T.DoubleSide}),0,.24,HEAD-.53);
+  pocketMarker.rotation.z=Math.PI/4;
+  const sweep=new T.SpotLight(0xffddab,0,5,.5,.6);
+  sweep.visible=false;
+  scene.add(sweep,sweep.target);
   const dotMatrix = new T.Matrix4();
   let previousGuide;
   const trophyStandGeo=new T.CylinderGeometry(.16,.21,.12,28);
@@ -369,13 +375,20 @@ export function createLaneView(container, bumpers, neon = false) {
       award.rotation.z=.10;
       award.scale.setScalar(i===0?1.63:1.24);
     }
+    sweep.visible=finale;
+    if(finale) {
+      sweep.intensity=43;
+      sweep.position.set(-.55+Math.cos(state.finaleTime*2.4)*1.3,1.3,-17.85);
+      sweep.target.position.set(-.57,.52,-18.7);
+    }
     if (previousGuide !== state.guide) {
       previousGuide = state.guide;
       dotPath.count = state.guide?.length ?? 0;
-      state.guide?.forEach((position,i)=>dotPath.setMatrixAt(i,dotMatrix.makeTranslation(position.x,.026,position.z)));
+      state.guide?.forEach((position,i)=>dotPath.setMatrixAt(i,dotMatrix.makeTranslation(position.x,.043,position.z)));
       dotPath.instanceMatrix.needsUpdate = true;
     }
-    dotPath.visible = state.phase === 'ready' && Boolean(state.guide);
+    dotPath.visible = pocketMarker.visible = state.phase === 'ready' && Boolean(state.guide) && !state.presentation;
+    pocketMarker.position.x=state.pocket;
     const z = b.z;
     ball.position.set(b.x, b.gutter ? RADIUS - .115*Math.min(1,Math.max(0,state.gutterAge)*5) : RADIUS, z);
     ball.rotation.x = -z / RADIUS;
@@ -419,7 +432,7 @@ export function createLaneView(container, bumpers, neon = false) {
         gutter ? .93+shake : .68, -Math.min(z - 2.8, 15.1));
       lookWant.set(b.x * .23, .12, -Math.min(z + 7, 19));
     } else {
-      cameraWant.set(state.presentation ? -.33 : -.23,state.presentation ? .42 : .71,state.presentation ? 1.72 : 2.42);
+      cameraWant.set(state.presentation ? -.33 : -.23,state.presentation ? .42 : state.guide ? 1.02 : .71,state.presentation ? 1.72 : 2.42);
       lookWant.set(0,state.presentation ? .22 : .17,-10);
     }
     const pace = 1 - Math.exp(-(replay || state.contact ? 17 : 7) * delta);

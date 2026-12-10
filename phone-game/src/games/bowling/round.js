@@ -1,7 +1,7 @@
 import { newBall, stepLane, HEAD, STEP } from './lane.js';
 import { partialScore, scoresheet } from './scoring.js';
 
-export const POCKET = .060;
+export const POCKET = .054;
 export const reactions = ['👏', '🔥', '💎', '🙈'];
 export const vibration = { grab: 12, release: 24, roll: [12,45,12], impact: 48, gutter: [75,45,18], miss: [25,55,25], pins: 36,
   spare: [35,35,65], strike: [42,45,42,45,110], turkey: [45,40,45,40,45,40,145], winner: [95,55,170], loss: [24,55,45] };
@@ -34,6 +34,30 @@ export function orderResults(entries) {
   const [first] = ordered;
   const tied = ordered.filter(row=>keys.every(k=>row[k]===first[k]));
   const second = ordered[tied.length];
-  return { ordered, reason: second && keys.find(k=>first[k]!==second[k]),
+  const places = new Map(ordered.map(row => [
+    row, ordered.findIndex(other => keys.every(key => row[key] === other[key])) + 1
+  ]));
+  return { ordered, places, reason: second && keys.find(k=>first[k]!==second[k]),
     tied };
+}
+
+export function finishRows(entries, places) {
+  return entries.map(row => ({
+    playerId: row.player.id,
+    score: row.deliveries ? row.score : null,
+    place: places.get(row)
+  }));
+}
+
+export function splitLeave(rack) {
+  if (!rack[0]?.down) return false;
+  const standing = rack.filter(pin => !pin.down);
+  if (standing.length < 2) return false;
+  const joined = new Set([standing[0]]);
+  for (const pin of joined) {
+    for (const other of standing) {
+      if (Math.hypot(pin.x - other.x, pin.z - other.z) < .318) joined.add(other);
+    }
+  }
+  return joined.size < standing.length;
 }
