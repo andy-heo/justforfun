@@ -251,6 +251,21 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
 - Assets are built as code (procedural Three.js meshes, SVG) or with real tools; no placeholder
   boxes in the finished game, no stock images of unknown licence.
 
+## Owner decisions (do not change without the coordinator)
+
+The owner decided these. A review finding, a simpler design or a refactor is not a reason to
+change them. If one blocks your task, stop and ask.
+
+- `cover.webp` is illustrated key art made with an image generation tool, never a screenshot or
+  capture of the game. If the game's characters or look change, generate new key art that shows
+  them; do not replace the cover with a capture. Record the prompt next to the asset.
+- Tower Breach: a reload takes exactly 10 shakes and reviving a teammate takes exactly 50
+  (`RELOAD` and `REVIVE` in `src/games/breach/rules.js`).
+- Christmas Orchestra: the host screen is real engraved sheet music. 총보 (the full score) is the
+  default; 무대 is an optional mode.
+- Assets are never an existing part stretched, squashed, recoloured or reused to stand in for a
+  different one, and never clay-like placeholder figures. Make the real asset.
+
 ## Working rules
 
 - Keep pure logic (physics, scoring, charts, detectors) in modules without DOM / three imports and
