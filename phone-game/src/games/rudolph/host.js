@@ -2,13 +2,14 @@ import { playerColors } from '../../platform/catalog.js';
 import { avatarForSlot, avatarIcon } from '../../platform/player-avatar.js';
 import { RUN_LIMIT, dailySeed, regionIndex, regions, utcDay } from './course.js';
 import {
-  EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, landingInputTime, newRunner, raceOrder,
+  EXIT_LENGTH, actionLead, applyPressure, clockText, courseFromSeed, landingInputTime, newRunner, passStat, raceOrder,
   resolveObstacle, roundOutcome, runnerAction, runnerPose, scoreRank, scoreTime, setRunnerHold, speedText, villageChain
 } from './run.js';
 import { makeWinterTrack } from './winter.js';
 import { winterBeat } from './beat.js';
 import { rememberRun } from './room-records.js';
 import { makeRankStrip } from './rank-strip.js';
+import { markResultView } from './ui.js';
 import '../../platform/pixel.css';
 import './rudolph.css';
 
@@ -17,6 +18,7 @@ const DEMO_SEED = 726951;
 const priorRanks = new WeakMap();
 
 export function createGame(ctx) {
+  if (!ctx.demo) markResultView(document.querySelector('#scene-content'));
   const canvas = document.createElement('canvas');
   canvas.className = 'rd-track';
   canvas.setAttribute('aria-label', '오로라 아래 펼쳐진 눈길');
@@ -85,7 +87,7 @@ export function createGame(ctx) {
     const target = racer.course[racer.next];
     const eta = (target?.at ?? Infinity) - clock;
     return {
-      type: 'status', hearts: runner.hearts, time: scoreTime(runner, clock), combo: runner.combo,
+      type: 'status', hearts: runner.hearts, gifts:runner.gifts, time: scoreTime(runner, clock), combo: runner.combo,
       pose: runnerPose(runner, clock), out: runner.ended !== null, speed: speedText(runner.ended ?? clock),
       cue: target && eta <= .67 && eta >= 0 ? {
         direction: target.kind, gift: target.type === 'gift', pressure: Boolean(target.pressure), eta
@@ -237,6 +239,7 @@ export function createGame(ctx) {
     recapAt = now;
     order = [...racers].sort((a, b) => scoreRank(b.runner, clock) - scoreRank(a.runner, clock));
     const first = scoreRank(order[0].runner, clock);
+    const opponents = order.map(({ runner }) => runner);
     let place = 0;
     let previous;
     result = order.map(({ player, runner, course }, index) => {
@@ -249,17 +252,18 @@ export function createGame(ctx) {
       const delta = solo || prior === undefined ? 0 : prior - place;
       if (!solo) priorRanks.set(player, place);
       const outcome = roundOutcome(racers.length, runner.clears, score, first);
-      const detail = `통과 ${runner.clears}개 · 아슬아슬 ${runner.near}번 · 선물 ${runner.gifts}개${delta ? ` · 순위 ${delta > 0 ? '↑' : '↓'}${Math.abs(delta)}` : ''}`;
+      const { primary: passes, near } = passStat(runner,opponents,clock);
+      const detail = `${near} · 선물 ${runner.gifts}개${delta ? ` · 순위 ${delta > 0 ? '↑' : '↓'}${Math.abs(delta)}` : ''}`;
       const coach = outcome === 'practice'
         ? course[0].kind === 'jump' ? '첫 바위에서 ↑ 뛰어 봐요' : '첫 가지에서 ↓ 숙여 봐요'
         : '';
       const comparison = record.previous === null
         ? '첫 기록을 세웠어요' : `이전 최고 ${record.previous.toFixed(2)}초${record.improved ? ' · 새 기록!' : ''}`;
       summaries.set(player.id, {
-        rank: solo ? null : place, best: record.improved, personalBest: record.best, outcome, detail, coach, comparison, seconds
+        rank: solo ? null : place, best: record.improved, personalBest: record.best, outcome, passes, detail, coach, comparison, seconds
       });
-      if (solo) return { playerId: player.id, score: seconds, detail, recap: [`통과 ${runner.clears}개`, coach, comparison].filter(Boolean).join(' · ') };
-      return { playerId: player.id, score, detail, recap: detail, place };
+      if (solo) return { playerId: player.id, score: seconds, detail: passes + ' · ' + detail, recap: [passes, coach, comparison].filter(Boolean).join(' · ') };
+      return { playerId: player.id, score, detail: passes + ' · ' + detail, recap: passes + ' · ' + detail, place };
     });
     const lead = order[0];
     const leader = summaries.get(lead.player.id);
@@ -284,12 +288,13 @@ export function createGame(ctx) {
       const card = document.createElement('article');
       card.className = 'rd-recap-row pixel-panel';
       card.style.setProperty('--player-color', player.color);
-      card.innerHTML = '<strong class="rd-recap-rank"></strong><div class="rd-identity"><span class="rd-recap-name"></span></div><time></time><small></small>';
+      card.innerHTML = '<strong class="rd-recap-rank"></strong><div class="rd-identity"><span class="rd-recap-name"></span></div><time></time><strong class="rd-recap-passes"></strong><small></small>';
       card.querySelector('strong').textContent = solo ? '기록' : `${row.place}위`;
       card.querySelector('.rd-recap-name').textContent = player.name;
       card.querySelector('.rd-identity').prepend(avatarIcon(player.avatar));
       card.querySelector('time').textContent = solo ? `${summary.seconds.toFixed(2)}초` : clockText(scoreTime(runner, clock));
-      card.querySelector('small').textContent = row.detail + (!solo && summary.best ? ' · 새 기록!' : '');
+      card.querySelector('.rd-recap-passes').textContent = summary.passes;
+      card.querySelector('small').textContent = summary.detail + (!solo && summary.best ? ' · 새 기록!' : '');
       card.toggleAttribute('data-best', summary.best);
       recap.querySelector('.rd-recap-rows').append(card);
       Object.assign(summary, { roomBest, solo });

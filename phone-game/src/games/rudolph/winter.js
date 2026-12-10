@@ -2,6 +2,7 @@ import { BRANCH_HEIGHT, ROCK_HEIGHT, clamp, distanceAt, obstacleProgress, region
 import { newRunner } from './run.js';
 import { drawDeer } from './deer.js';
 import { spectatorValues } from './motion.js';
+import { crowdedObstacle, laneHeightAt, trackLayout } from './track-layout.js';
 
 const WIDTH = 1440;
 const HEIGHT = 900;
@@ -252,22 +253,11 @@ function stampObstacle(kind, labeled) {
   });
 }
 
-function snowField(g, laneAt, widthAt, lanes, phase) {
+function snowField(g, phase) {
   const [haze, snow, shadow, edge] = SNOW_PALETTE[phase];
   const shade = gradient(g, 0, HORIZON, 0, HEIGHT, [[0, haze+'00'], [.18, haze+'86'], [.48, snow+'ec'], [.82, shadow], [1, edge]]);
   g.fillStyle = shade;
   g.fillRect(0, HORIZON, WIDTH, HEIGHT - HORIZON);
-  for (let lane = 0; lane < lanes; lane++) {
-    const left = laneAt(lane, 0);
-    const right = laneAt(lane, WIDTH);
-    const depth = widthAt(lane);
-    const bed = gradient(g, 0, right - depth * .88, 0, left + depth * .38, [
-      [0, '#5d8fae09'], [.39, '#c7edf224'], [.76, phase === 2 ? '#dbfbff9a' : '#ebf6ff7a'], [1, '#bedfe39c']
-    ]);
-    poly(g, bed, [0, left - depth * .82], [WIDTH, right - depth * .68], [WIDTH, right + depth * .19], [0, left + depth * .39]);
-    line(g, '#d5f7fd5e', 1.6, [0, left + depth * .34], [WIDTH, right + depth * .15]);
-    line(g, '#406e9c55', 1, [0, left - depth * .81], [WIDTH, right - depth * .66]);
-  }
 }
 
 function gift(g, x, y, width, height, rose = false) {
@@ -341,11 +331,6 @@ function ambientDetail(g, phase, clock, distance) {
 
 export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
   const g = canvas.getContext('2d', { alpha: false });
-  const sizes = [[hero ? 2.02 : 1.66], [1.03, 1.21], [.80, .91, 1.04], [.73,.80,.89,.98]][lanes-1];
-  const levels = [[hero ? 593 : 577], [497,682], [431,602,773], [417,542,679,806]][lanes-1];
-  const lineX = (i) => lanes === 1 ? (hero ? 600 : 470) : 478 - i * 48;
-  const slope = (i) => .045 + i * .017;
-  const laneAt = (i, x = lineX(i)) => levels[i] - (x - lineX(i)) * slope(i);
   const distant = plate(WIDTH, 555, sky);
   const light = plate(WIDTH, 315, aurora);
   const haze = plate(WIDTH, 165, (p) => {
@@ -365,7 +350,7 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
   loadPanorama(0);
   const trackLayers = SNOW_PALETTE.map((_, phase) => plate(WIDTH, HEIGHT-HORIZON, (p) => {
     p.translate(0,-HORIZON);
-    snowField(p, laneAt, (i) => lanes === 1 ? 193 : 81 + i * 8, lanes, phase);
+    snowField(p, phase);
   }));
   const stamps = {
     rock: stampObstacle('jump',true), branch: stampObstacle('duck',true), stack: stampExtra('stack','jump'),
@@ -431,8 +416,9 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
       const shift = Math.sin(distance * .005) * 36;
       const { naturalWidth: width, naturalHeight: height } = panorama;
       const fold = height * .82;
-      backing.drawImage(panorama, 0,0,width,fold,-37+shift,0,WIDTH+74,467);
-      backing.drawImage(panorama, 0,fold,width,height-fold,-37+shift,467,WIDTH+74,HEIGHT-467);
+      const ridgeLine = lanes === 4 ? 406 : 467;
+      backing.drawImage(panorama, 0,0,width,fold,-37+shift,0,WIDTH+74,ridgeLine);
+      backing.drawImage(panorama, 0,fold,width,height-fold,-37+shift,ridgeLine,WIDTH+74,HEIGHT-ridgeLine);
     } else {
       backing.drawImage(distant,0,0);
       backing.drawImage(light,0,0);
@@ -469,11 +455,8 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
   observer.observe(canvas);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function hooves(lane, joints, clock, distance) {
+  function hooves(lane, { x, y, size }, joints, clock, distance) {
     const track = prints[lane];
-    const size = sizes[lane];
-    const x = lineX(lane);
-    const y = laneAt(lane);
     track.items = track.items.filter((p) => clock-p.at < .74);
     for (const [near, index] of [1,3].entries()) {
       const toe = joints.legs[index].toe;
@@ -590,7 +573,14 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
     g.restore();
   }
 
-  function object(item, x, y, scale, clock) {
+  function object(item, x, y, scale, clock, color, crowded) {
+    g.save();
+    g.globalAlpha = crowded ? .70 : 1;
+    if (lanes > 1) {
+      oval(g, '#1423429e', x,y+6*scale,65*scale,11*scale);
+      oval(g, color+'65', x,y+5*scale,60*scale,8*scale);
+      line(g, color, Math.max(2,3.5*scale), [x-50*scale,y+7*scale],[x+50*scale,y+7*scale]);
+    }
     if (item.type === 'swoop') {
       owl(x,y,scale,clock,item.at-clock);
     } else {
@@ -609,6 +599,7 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
       star(14,-17,9,'#fff4c3');
       g.restore();
     }
+    g.restore();
   }
 
   function flag(text, x, y, color, { size = 15, width = 125, anchored = false, avatar } = {}) {
@@ -642,6 +633,47 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
     }
   }
 
+  function paintLane(view, i, color, distance) {
+    const { x,y,slope,size,faded,focused } = view;
+    const left = laneHeightAt(view,0), right = laneHeightAt(view,WIDTH);
+    const width = lanes === 1 || focused ? 108 : 59+i*7;
+    const snow = gradient(g,0,right-width,0,left+size*26,[
+      [0,'#edfaff08'],[.50,'#e9f8ff20'],[1,'#dcf6fb70']
+    ]);
+    g.save();
+    g.globalAlpha = faded;
+    poly(g,snow,[0,left-width],[WIDTH,right-width],[WIDTH,right+size*25],[0,left+size*25]);
+    line(g,color+'8e',2.2,[0,left+22*size],[WIDTH,right+22*size]);
+    g.transform(1,-slope,0,1,0,y+x*slope);
+    g.globalAlpha *= .74;
+    const tex = wrap(distance*(23+i*4)+i*109,packedSnow.width);
+    for (let j=-tex;j<WIDTH;j+=packedSnow.width) g.drawImage(packedSnow,j,-27);
+    g.restore();
+  }
+
+  function paintObstacles({ course,next,player }, view, lane, views, active, now, clock, distance) {
+    if (now < -1.02) return;
+    const { x,y,size } = view;
+    for (let i=Math.max(0,next-1);i<course.length;i++) {
+      const item = course[i];
+      if (item.resolved && !['pass','near','miss'].includes(item.resolved)) continue;
+      const p = obstacleProgress(item.distance,clock,distance) + Math.max(0,-now*.04);
+      if (p > 1.18) break;
+      if (p < -.18) continue;
+      const ox = x+p*(WIDTH+26-x);
+      const oy = laneHeightAt(view,ox);
+      const scale = size*(1-.23*clamp(p));
+      const height = (item.type === 'swoop' ? 247 : item.kind === 'duck' ? 175 : 90)*scale;
+      const crowded = lanes === 4 && crowdedObstacle(views,lane,active,ox,oy,height);
+      object(item,ox,oy,scale,clock,player.color,crowded);
+    }
+    if (course[next] && course[next].at-clock < .60) {
+      g.setLineDash([4,6]);
+      line(g, player.color, 3,[x+8,y-18],[x-12,y+25]);
+      g.setLineDash([]);
+    }
+  }
+
   function draw({ now, clock, racers, clean = false, recap = null }) {
     g.setTransform(canvas.width/WIDTH,0,0,canvas.height/HEIGHT,0,0);
     const impactAge = Math.min(...racers.map(({ runner }) => clock-runner.hitAt));
@@ -656,59 +688,42 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
     }
     const distance = distanceAt(clock);
     const lighting = deerLightAt(clock);
+    const ended = racers.map(({ runner }) => runner.ended);
+    const active = ended.map((time) => time === null);
+    const views = trackLayout(lanes,ended,clock,{ hero,reduced });
     drawBackdrop(now,clock,distance);
     if (clock < previous) for (const track of prints) track.items.length = 0;
     previous = clock;
-    for (const [lane, { runner, player, avatar, course, next, effects = [], cheerAt }] of racers.entries()) {
-      const size = sizes[lane], x = lineX(lane), y = laneAt(lane);
+    for (const [lane, racer] of racers.entries()) paintLane(views[lane],lane,racer.player.color,distance);
+    for (const [lane, racer] of racers.entries()) {
+      if (active[lane]) paintObstacles(racer,views[lane],lane,views,active,now,clock,distance);
+    }
+    for (const [lane, { runner, player, avatar, effects = [], cheerAt }] of racers.entries()) {
+      const view = views[lane];
+      const { size,x,y,faded } = view;
       const color = player.color, out = runner.ended !== null;
       const sinceOut = out ? clock-runner.ended : Infinity;
       const sinceHit = clock-runner.hitAt;
       g.save();
-      const tex = wrap(distance*(23+lane*4)+lane*109,packedSnow.width);
-      g.save();
-      g.transform(1,-slope(lane),0,1,0,y+x*slope(lane));
-      g.globalAlpha = out ? .30 : .78;
-      for (let i=-tex;i<WIDTH;i+=packedSnow.width) g.drawImage(packedSnow,i,-27);
-      g.restore();
-      line(g,out ? '#b2cce47b' : color+'86', 2.2, [0,laneAt(lane,0)+22*size],[WIDTH,laneAt(lane,WIDTH)+22*size]);
       if (sinceHit >= 0 && sinceHit < .09) {
         g.save();
         g.globalAlpha = reduced ? .18 : .62*(1-sinceHit/.15);
         const flash = gradient(g,x-330,0,x+460,0,[[0,'#ff8f9f00'],[.24,'#ff8fa2a0'],[.58,'#fff0de'],[1,'#ff8fa200']]);
-        poly(g,flash,[0,laneAt(lane,0)-37*size],[WIDTH,laneAt(lane,WIDTH)-37*size],
-          [WIDTH,laneAt(lane,WIDTH)+22*size],[0,laneAt(lane,0)+22*size]);
+        poly(g,flash,[0,laneHeightAt(view,0)-37*size],[WIDTH,laneHeightAt(view,WIDTH)-37*size],
+          [WIDTH,laneHeightAt(view,WIDTH)+22*size],[0,laneHeightAt(view,0)+22*size]);
         oval(g, halo(g,x,y-52*size,153*size,'#ffdbdaef','#ff8fa000'),x,y-52*size,153*size,120*size);
         g.restore();
-      }
-      if (!out) {
-        const first = now >= -1.02;
-        for (let i=Math.max(0,next-1);first && i<course.length;i++) {
-          const item = course[i];
-          if (item.resolved && item.resolved !== 'pass' && item.resolved !== 'near' && item.resolved !== 'miss') continue;
-          const p = obstacleProgress(item.distance,clock,distance) + Math.max(0,-now*.04);
-          if (p > 1.18) break;
-          if (p < -.18) continue;
-          const ox = x+p*(WIDTH+26-x);
-          const screenY = laneAt(lane,ox);
-          const s = size*(1-.23*clamp(p));
-          object(item,ox,screenY,s,clock);
-        }
-        const imminent = course[next] && course[next].at-clock < .60;
-        if (imminent) {
-          g.setLineDash([4,6]);
-          line(g, '#efe6a3', 3,[x+8,y-18],[x-12,y+25]);
-          g.setLineDash([]);
-        }
       }
       if (!out || sinceOut < .98) {
         const localTime = now < 0 ? now : sinceHit < .085 ? runner.hitAt : clock - Math.max(0, .085*(1-(sinceHit-.085)/.21));
         const joints = drawDeer(g,x,y,size,runner,localTime,color,{ slot:player.slot, lighting, idle:now<0 });
-        if (now >= 0 && !out) hooves(lane,joints,clock,distance);
+        if (now >= 0 && !out) hooves(lane,view,joints,clock,distance);
         if (!clean && !out) flag(player.name,x-89*size,y-81*size,color,{ avatar });
       } else {
         const sinceCheer = clock-cheerAt;
         const sideline = x-58;
+        g.save();
+        g.globalAlpha *= faded;
         drawDeer(g,sideline,y,.77*size,spectator,sinceOut,color,{
           slot:player.slot, lighting, values:spectatorValues(sinceOut,sinceCheer)
         });
@@ -716,6 +731,7 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
         line(g,'#282843',5,[pole,y+3],[pole,y-70*size]);
         line(g,'#d4e5ed',1.5,[pole,y+3],[pole,y-69*size]);
         poly(g,color,[pole,y-70*size],[pole+35*size,y-68*size],[pole+28*size,y-60*size],[pole+33*size,y-54*size],[pole,y-55*size]);
+        g.restore();
         if (!clean && sinceOut < 3) {
           g.save();
           g.globalAlpha = clamp((3-sinceOut)/.5);
@@ -752,5 +768,5 @@ export function makeWinterTrack(canvas, lanes, { hero = false } = {}) {
       g.restore();
     }
   }
-  return { laneAt, draw, dispose: () => observer.disconnect() };
+  return { draw, dispose: () => observer.disconnect() };
 }

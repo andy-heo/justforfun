@@ -1,7 +1,7 @@
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { GestureDetector, gestureSettings } from './gesture.js';
 import { STUMBLE_LENGTH, clockText } from './run.js';
-import { glyph, healthMeter, paintHearts } from './ui.js';
+import { glyph, healthMeter, markResultView, paintHearts } from './ui.js';
 import '../../platform/pixel.css';
 import './rudolph.css';
 
@@ -21,6 +21,7 @@ const pulses = {
 };
 
 export function createPad(ctx) {
+  markResultView(ctx.root.closest('#pad-content'));
   const panel = document.createElement('section');
   panel.className = 'rd-pad pixel-ui pixel-panel';
   panel.style.setProperty('--player-color', ctx.player.color);
@@ -30,13 +31,14 @@ export function createPad(ctx) {
       ${healthMeter}
     </header>
     <div class="rd-pad-readout pixel-panel">
-      <div class="rd-telegraph" aria-hidden="true">${glyph('jump')}</div>
+      <div class="rd-telegraph" aria-hidden="true"><div class="rd-arrow">${glyph('jump')}</div></div>
+      <div class="rd-pad-gifts pixel-badge" aria-label="받은 선물 0개">${glyph('gift')} <strong>0</strong></div>
       <div class="rd-pad-icon pixel-badge">${glyph('snow')}</div>
       <p class="rd-pad-pose pixel-toast" role="status">출발을 기다려요</p>
       <time>00:00.0</time>
       <span class="rd-pad-speed pixel-badge">26 km/h</span>
       <small class="rd-pad-place"></small>
-      <small class="rd-pad-recap" hidden></small>
+      <div class="rd-pad-recap" hidden><strong></strong><small></small></div>
       <small class="rd-pad-best" hidden></small>
     </div>
     <div class="rd-pad-actions">
@@ -53,6 +55,8 @@ export function createPad(ctx) {
   const speed = panel.querySelector('.rd-pad-speed');
   const position = panel.querySelector('.rd-pad-place');
   const summary = panel.querySelector('.rd-pad-recap');
+  const gifts = panel.querySelector('.rd-pad-gifts');
+  const giftNumber = gifts.querySelector('strong');
   const records = panel.querySelector('.rd-pad-best');
   const arrow = panel.querySelector('.rd-telegraph .rd-glyph');
   const title = panel.querySelector('.rd-pad-pose');
@@ -168,6 +172,11 @@ export function createPad(ctx) {
     hostPose = event.pose;
     incoming = event.cue;
     paintHearts(hearts, event.hearts);
+    const giftCount = event.gifts ?? 0;
+    if (giftNumber.textContent !== String(giftCount)) {
+      giftNumber.textContent = giftCount;
+      gifts.setAttribute('aria-label', `받은 선물 ${giftCount}개`);
+    }
     clock.textContent = clockText(event.time);
     speed.textContent = event.speed;
     position.textContent = [event.solo ? '' : event.rank + '위', event.combo >= 2 ? event.combo + '연속' : ''].filter(Boolean).join(' · ');
@@ -179,7 +188,8 @@ export function createPad(ctx) {
       cheer.hidden = true;
       hint.hidden = true;
       position.textContent = event.solo ? '생존 기록' : event.rank + '위';
-      summary.textContent = event.detail;
+      summary.querySelector('strong').textContent = event.passes ?? '';
+      summary.querySelector('small').textContent = event.detail;
       summary.hidden = false;
       if (event.solo) clock.textContent = event.seconds.toFixed(2) + '초';
       records.textContent = event.solo ? event.comparison

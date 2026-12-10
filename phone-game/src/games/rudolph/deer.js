@@ -55,104 +55,78 @@ function finishShape(g, color, edge, width = .9) {
   g.stroke();
 }
 
-function leg(g, { hip, knee, toe }, near, lighting) {
-  const thigh = light(g, ...offset(hip,-9, 4), ...offset(knee,6,-7),
-    near ? '#e4a16e' : '#a8796d', near ? '#b77456' : '#85534f', '#59404d');
-  g.beginPath();
-  g.moveTo(...offset(hip,-10,3));
-  g.bezierCurveTo(...offset(hip,-6,15), ...offset(hip,12,11), ...offset(hip,11,-1));
-  g.quadraticCurveTo(...offset(along(hip,knee,.4),11,-2), ...offset(knee,4,-4));
-  g.quadraticCurveTo(...offset(knee,-1,-8), ...offset(knee,-5,-2));
-  g.quadraticCurveTo(...offset(along(hip,knee,.33),-12,-7), ...offset(hip,-10,3));
-  finishShape(g, thigh, near ? '#5a384c91' : '#4d395eb3');
+function image(url) {
+  const asset = new Image();
+  asset.src = url;
+  return asset;
+}
 
-  const shin = light(g, ...offset(knee,-2,0), ...offset(toe,0,2),
-    near ? '#d8a582' : '#9f766c', near ? '#a26d5c' : '#694f58', '#594453');
-  stroke(g, '#3e334e96', 8.5, knee, offset(toe,-1,6));
-  stroke(g, shin, 6.5, knee, offset(toe,-1,6));
-  if (near) stroke(g, lighting.rim+'a0', 1.15, offset(knee,-2,0),offset(along(knee,toe,.65),-2,3));
+const coat = image(new URL('./assets/painted-torso.webp', import.meta.url).href);
+const chest = image(new URL('./assets/painted-chest.webp', import.meta.url).href);
+const foreleg = image(new URL('./assets/painted-foreleg.webp', import.meta.url).href);
+const haunch = image(new URL('./assets/painted-haunch.webp', import.meta.url).href);
+const shin = image(new URL('./assets/painted-shin.webp', import.meta.url).href);
+const hoof = image(new URL('./assets/painted-hoof.webp', import.meta.url).href);
+const shaded = new WeakMap();
 
-  const hoof = light(g, ...offset(toe,-2,6), ...offset(toe,1,-2), '#8b736d', '#544351', '#252641');
-  g.beginPath();
-  g.moveTo(...offset(toe,-4,5));
-  g.quadraticCurveTo(...offset(toe,1,8), ...offset(toe,4,4));
-  g.lineTo(...offset(toe,7,-1));
-  g.quadraticCurveTo(...offset(toe,5,-4), ...offset(toe,-5,-2));
-  finishShape(g, hoof, '#38293b');
-  stroke(g, lighting.rim+'77', .85, offset(toe,-3,4),offset(toe,2,4));
+function distant(asset) {
+  if (!shaded.has(asset)) {
+    const tile = document.createElement('canvas');
+    tile.width = asset.naturalWidth;
+    tile.height = asset.naturalHeight;
+    const g = tile.getContext('2d');
+    g.drawImage(asset,0,0);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = '#25203d60';
+    g.fillRect(0,0,tile.width,tile.height);
+    shaded.set(asset,tile);
+  }
+  return shaded.get(asset);
+}
+
+function paintedPart(g, asset, [x,y], rotation, height, top, far = false) {
+  if (!asset.naturalWidth) return false;
+  const width = height*asset.naturalWidth/asset.naturalHeight;
+  g.save();
+  g.translate(x,y);
+  g.rotate(rotation);
+  g.scale(1,-1);
+  g.drawImage(far ? distant(asset) : asset,-width/2,top,width,height);
+  g.restore();
+  return true;
+}
+
+function leg(g, { hip,knee,toe }, near, hind) {
+  const angle = Math.atan2(toe[1]-knee[1],toe[0]-knee[0]);
+  const shaftTop = offset(toe,-29*Math.cos(angle),-29*Math.sin(angle));
+  if (!paintedPart(g,shin,shaftTop,angle+Math.PI/2,34,-2,!near)) {
+    stroke(g,'#986b5e',7,knee,toe);
+  }
+  if (!paintedPart(g,hind ? haunch : foreleg,hip,Math.atan2(knee[1]-hip[1],knee[0]-hip[0])+Math.PI/2,39,-7,!near)) {
+    stroke(g,'#bc8262',15,hip,knee);
+  }
+  if (!paintedPart(g,hoof,toe,(angle+Math.PI/2)*.18,13,-11,!near)) {
+    ellipse(g,'#433343',toe[0],toe[1],6,3);
+  }
 }
 
 export function paintDeer(g, joints, scarf, flutter, slot, lighting = MOONLIGHT) {
-  const { root, rear, shoulder, neckBase, poll, muzzle, ear, antlerBase, antlerMid, antlerTip, tail, legs } = joints;
-  leg(g, legs[0], false, lighting);
-  leg(g, legs[2], false, lighting);
+  const { root,rear,shoulder,neckBase,poll,muzzle,ear,antlerBase,antlerMid,antlerTip,tail,legs } = joints;
+  leg(g,legs[0],false,true);
+  leg(g,legs[2],false,false);
 
-  const plume = light(g, ...tail, ...rear, '#ffe1ba', '#c4845f', '#8b5149');
-  g.beginPath();
-  g.moveTo(...offset(rear,2,-6));
-  g.bezierCurveTo(...offset(tail,13,-12), ...offset(tail,-1,-8), ...tail);
-  g.quadraticCurveTo(...offset(tail,8,4), ...offset(rear,4,5));
-  finishShape(g, plume, '#573a4d80');
-
-  const torso = light(g, ...offset(root,-15,21), ...offset(root,7,-23), '#f0bd8b', '#bf805b', '#68424a');
-  const backLeft = offset(rear,-7,9);
-  const backRight = offset(shoulder,9,13);
-  const backCurve = [offset(rear,-3,20),offset(root,14,21),backRight];
-  g.beginPath();
-  g.moveTo(...backLeft);
-  g.bezierCurveTo(...backCurve.flat());
-  g.bezierCurveTo(...offset(shoulder,18,11), ...offset(shoulder,16,-5), ...offset(shoulder,7,-13));
-  g.bezierCurveTo(...offset(root,17,-24), ...offset(root,-13,-23), ...offset(rear,-6,-11));
-  g.quadraticCurveTo(...offset(rear,-13,-4), ...backLeft);
-  finishShape(g, torso, '#513144aa');
-  g.save();
-  g.clip();
-  const bounce = light(g, ...offset(root,2,-25), ...offset(root,0,4), lighting.bounce+'a0', lighting.bounce+'27', lighting.bounce+'00');
-  g.fillStyle = bounce;
-  g.fillRect(rear[0]-15, root[1]-28, shoulder[0]-rear[0]+31, 47);
-  const hideGlow = g.createRadialGradient(...offset(root,-12,9),3,...offset(root,-12,9),39);
-  hideGlow.addColorStop(0, '#ffe3b96b');
-  hideGlow.addColorStop(1, '#ffe3b900');
-  ellipse(g,hideGlow,root[0]-12,root[1]+9,39,27);
-  for (let i = 0; i < 25; i++) {
-    const p = along(rear,shoulder,((i*13)%27+1)/28);
-    const y = ((i*17)%23)-9;
-    stroke(g,i%3 ? '#fff0ce34' : '#74444e2a',i%4 ? .8 : 1.4,
-      offset(p,-3,y+2),offset(p,1,y+1),offset(p,4+(i%3),y-1));
+  const pitch = Math.atan2(shoulder[1]-rear[1],shoulder[0]-rear[0]);
+  if (!paintedPart(g,coat,offset(root,-4,-3),pitch,59,-30)) {
+    ellipse(g,'#b57653',root[0],root[1],50,22);
+    stroke(g,'#b57653',9,rear,tail);
   }
-  g.restore();
-  g.beginPath();
-  g.moveTo(...backLeft);
-  g.bezierCurveTo(...backCurve.flat());
-  g.lineWidth = 4.2;
-  g.strokeStyle = lighting.rim+'42';
-  g.stroke();
-  g.lineWidth = 1.25;
-  g.strokeStyle = lighting.rim+'d0';
-  g.stroke();
-  leg(g, legs[1], true, lighting);
-  leg(g, legs[3], true, lighting);
+  leg(g,legs[1],true,true);
+  leg(g,legs[3],true,false);
 
-  const neck = light(g, ...offset(poll,-9,10), ...offset(shoulder,10,-20), '#f2c18c', '#be7c59', '#754650');
-  g.beginPath();
-  g.moveTo(...offset(neckBase,-15,1));
-  g.quadraticCurveTo(...offset(poll,-17,-9), ...offset(poll,-7,9));
-  g.quadraticCurveTo(...offset(poll,9,10), ...offset(poll,15,-2));
-  g.bezierCurveTo(...offset(neckBase,23,0), ...offset(shoulder,15,-19), ...offset(shoulder,4,-18));
-  g.quadraticCurveTo(...offset(shoulder,-15,-14), ...offset(neckBase,-15,1));
-  finishShape(g, neck, '#643e4f84');
-  g.beginPath();
-  g.moveTo(...offset(poll,11,-4));
-  g.quadraticCurveTo(...offset(neckBase,18,-1), ...offset(shoulder,8,-13));
-  g.quadraticCurveTo(...offset(shoulder,10,-1), ...offset(poll,4,-5));
-  g.fillStyle = '#ffdda864';
-  g.fill();
-  g.beginPath();
-  g.moveTo(...offset(neckBase,-14,4));
-  g.quadraticCurveTo(...offset(poll,-15,-5), ...offset(poll,-7,8));
-  g.strokeStyle = lighting.rim+'ad';
-  g.lineWidth = 1.3;
-  g.stroke();
+  const neckAngle = Math.atan2(poll[1]-neckBase[1],poll[0]-neckBase[0]);
+  if (!paintedPart(g,chest,neckBase,neckAngle-Math.PI/2,52,-42)) {
+    stroke(g,'#bf7750',23,neckBase,poll);
+  }
 
   const scarfAt = along(neckBase, poll, .25);
   const ribbon = [scarfAt[0] - 84, scarfAt[1] + 11 + flutter];
@@ -240,15 +214,18 @@ export function drawDeer(g, x, y, scale, runner, time, color, { slot, lighting, 
   const lifted = Math.max(0, joints.root[1] - 76);
   const leaving = runner.ended === null ? 0 : clamp((time - runner.ended - STUMBLE_LENGTH) / (EXIT_LENGTH - STUMBLE_LENGTH));
   g.save();
-  g.globalAlpha = 1 - leaving;
+  g.globalAlpha *= 1 - leaving;
   g.save();
   g.translate(x + joints.root[0] * scale, y + 2);
-  g.scale(75 * scale, 13 * scale);
+  g.scale(70 * scale, 12.5 * scale);
   const shadow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-  shadow.addColorStop(0, `rgba(16,30,60,${.48 - lifted * .003})`);
+  shadow.addColorStop(0, `rgba(16,30,60,${.57 - lifted * .004})`);
   shadow.addColorStop(1, 'rgba(16,30,60,0)');
   ellipse(g, shadow, 0, 0, 1, 1);
   g.restore();
+  for (const { toe } of joints.legs) {
+    if (toe[1] < 8) ellipse(g,'#21395592',x+toe[0]*scale,y+3,5.8*scale,2.4*scale);
+  }
   g.strokeStyle = color+'a3';
   g.lineWidth = 1.8;
   g.beginPath();

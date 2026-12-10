@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RUN_LIMIT, actionLead, applyPressure, clockText, courseFromSeed, distanceAt, landingInputTime, resolveObstacle, newRunner,
-  obstacleProgress, runnerAction, runnerPose, raceOrder, roundOutcome, scoreRank, scoreTime, setRunnerHold, speedAt, tempo, villageChain
+  obstacleProgress, passStat, runnerAction, runnerPose, raceOrder, roundOutcome, scoreRank, scoreTime, setRunnerHold, speedAt, tempo, villageChain
 } from '../src/games/rudolph/run.js';
 import { BRANCH_HEIGHT, ROCK_HEIGHT, strideAt, clearanceHeight, dailySeed, regionIndex, utcDay } from '../src/games/rudolph/course.js';
 import { EXIT_LENGTH, JUMP_LENGTH, animationValues, skeletonFor, spectatorValues, verticalShape } from '../src/games/rudolph/motion.js';
 import { rememberRun, roomPersonalBest } from '../src/games/rudolph/room-records.js';
+import { crowdedObstacle, laneHeightAt, trackLayout } from '../src/games/rudolph/track-layout.js';
 import { GestureDetector, gestureSettings } from '../src/games/rudolph/gesture.js';
 
 test('거리와 보폭은 빨라지고 시드마다 난도와 시야는 비슷해요', () => {
@@ -128,6 +129,45 @@ test('응원할 때 뒷발을 땅에 두고 앞발과 목을 들어요', () => {
 
 const jointsAt = (runner, at) => skeletonFor(animationValues(runner, at));
 const shapeAt = (runner, at) => verticalShape(jointsAt(runner, at));
+
+test('네 주자의 레인은 1080p에서 180px 이상 떨어지고 겹치는 장애물을 알아봐요', () => {
+  const views = trackLayout(4,[null,null,null,null],10);
+  for (const x of [0,400,900,1440]) {
+    for (let i=1;i<views.length;i++) {
+      assert.ok((laneHeightAt(views[i],x)-laneHeightAt(views[i-1],x))*1080/900 >= 180);
+    }
+  }
+  const active = [true,true,true,true];
+  assert.equal(crowdedObstacle(views,1,active,views[0].x,views[0].y+116,140),true);
+  assert.equal(crowdedObstacle(views,1,active,1100,views[0].y+116,140),false);
+});
+
+test('마지막 주자를 가운데에 놓고 탈락 레인은 절반 밝기로 유지해요', () => {
+  for (let alive=0;alive<4;alive++) {
+    const ended = [5,7,9,11];
+    ended[alive] = null;
+    const start = trackLayout(4,ended,Math.max(...ended)+.9);
+    const settled = trackLayout(4,ended,13);
+    assert.equal(start[alive].focused,false);
+    assert.equal(settled[alive].focused,true);
+    assert.equal(settled[alive].y,565);
+    assert.equal(settled[alive].faded,1);
+    assert.ok(settled.every((view,i) => i === alive || view.faded === .5));
+    const finishing = ended.map((at) => at ?? 14);
+    assert.equal(trackLayout(4,finishing,14)[alive].y,565);
+  }
+});
+
+test('같은 생존 시간의 순위 결정 기준을 결과 카드에 써요', () => {
+  const lead = { ...newRunner(), ended:210, clears:85, near:3 };
+  assert.deepEqual(passStat(lead,[lead,{ ...lead, clears:84 }],210),{
+    primary:'통과 85개로 순위', near:'아슬아슬 3번'
+  });
+  assert.deepEqual(passStat(lead,[lead,{ ...lead, near:2 }],210),{
+    primary:'통과 85개', near:'아슬아슬 3번으로 순위'
+  });
+  assert.equal(passStat(lead,[lead,{ ...lead, ended:209, clears:0 }],210).primary,'통과 85개');
+});
 
 test('착지 200ms 안에 누른 동작은 끝까지 기다렸다가 이어갈 수 있어요', () => {
   const runner = newRunner();

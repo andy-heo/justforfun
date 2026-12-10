@@ -106,6 +106,16 @@ export function scoreRank(runner, elapsed) {
   return scoreTime(runner, elapsed) + (runner.clears * 256 + runner.near) * 7e-8;
 }
 
+export function passStat(runner, opponents, elapsed) {
+  const tied = opponents.filter((other) => other !== runner && scoreTime(other,elapsed) === scoreTime(runner,elapsed));
+  const rankedByNear = tied.some((other) => other.clears === runner.clears && other.near !== runner.near);
+  const rankedByPasses = tied.some((other) => other.clears !== runner.clears);
+  return {
+    primary: `통과 ${runner.clears}개${!rankedByNear && rankedByPasses ? '로 순위' : ''}`,
+    near: `아슬아슬 ${runner.near}번${rankedByNear ? '으로 순위' : ''}`
+  };
+}
+
 export function raceOrder(a, b, time) {
   const live = Number(a.ended !== null) - Number(b.ended !== null);
   if (live) return live;
