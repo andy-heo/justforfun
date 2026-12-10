@@ -5,6 +5,8 @@ import { replaySwing } from './animation.js'
 import { makeIllustratedGolfer } from './illustrated-golfer.js'
 import { loadArt, panoramaShader } from './art.js'
 import { buildCourse, makeSurfaceMaps, markerHeight, material } from './scenery.js'
+import { avatarIcon } from '../../platform/player-avatar.js'
+import { canopyClearance } from './round.js'
 
 const ballRadius=.02135
 const texKeys=['map','normalMap','roughnessMap']
@@ -47,7 +49,10 @@ function markers(color,geometry,art) {
   const ripple=ring(.88,1,.86)
   ripple.rotation.x=-Math.PI/2
   ripple.visible=false
-  return {ball,ground,air,land,trail,aim,burst,dot,ripple}
+  const divot=new T.Mesh(new T.CircleGeometry(1,16),new T.MeshBasicMaterial({color:'#4b3021',transparent:true,opacity:.72,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}))
+  divot.rotation.x=-Math.PI/2
+  divot.visible=false
+  return {ball,ground,air,land,trail,aim,burst,dot,ripple,divot}
 }
 
 export function createView(canvas,players) {
@@ -61,10 +66,13 @@ export function createView(canvas,players) {
   const panorama=art.get('panorama')
   scene.fog=new T.FogExp2('#7d9e9d',.00325)
   const sky=new T.Mesh(new T.SphereGeometry(680,26,16),new T.ShaderMaterial({
-    side:T.BackSide,depthWrite:false,uniforms:{panorama:{value:panorama}},
+    side:T.BackSide,depthWrite:false,uniforms:{panorama:{value:panorama},biome:{value:0}},
     vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`varying vec3 ray;${panoramaShader}
-      void main(){gl_FragColor=vec4(skyColor(normalize(ray)),1.0);
+    fragmentShader:`varying vec3 ray;uniform float biome;${panoramaShader}
+      void main(){vec3 direction=normalize(ray);
+      if(biome>0.0)direction.y=clamp(direction.y*(biome<1.5?1.85:1.34)-(biome<1.5?.68:.46),-.97,.96);
+      if(biome>0.0&&biome<1.5)direction.xz=mat2(-.32,.947,-.947,-.32)*direction.xz;
+      gl_FragColor=vec4(skyColor(direction),1.0);
       #include <colorspace_fragment>
       }`
   }))
@@ -90,11 +98,14 @@ export function createView(canvas,players) {
   const surfaceMaps=makeSurfaceMaps(art)
   const standingResources=new Set(Object.values(surfaceMaps).flatMap(maps=>texKeys.map(key=>maps[key])).filter(Boolean))
   const outfit=art.get('golfer-poses')
-  const alternate=players.length>1 ? art.get('golfer-poses-alt') : outfit
+  const outfits=[outfit,...['golfer-poses-alt','golfer-veteran','golfer-braids'].slice(0,players.length-1).map(name=>art.get(name))]
   const geometry=new T.SphereGeometry(ballRadius,12,8)
-  const looks=players.map(({color},i)=>{
+  const looks=players.map(({color,avatar},i)=>{
     const objects=markers(color,geometry,art)
-    const golfer=makeIllustratedGolfer(i%2 ? alternate : outfit,art.get('fabric',{repeat:true}),art.get('trousers',{repeat:true}),color,i)
+    const map=new T.TextureLoader().load(avatarIcon(avatar).firstChild.src)
+    map.colorSpace=T.SRGBColorSpace
+    objects.avatar=new T.Sprite(new T.SpriteMaterial({map,alphaTest:.42,depthWrite:false}))
+    const golfer=makeIllustratedGolfer(outfits[i],art.get('fabric',{repeat:true}),art.get('trousers',{repeat:true}),color,i)
     scene.add(golfer.root,...Object.values(objects))
     return {objects,golfer,swing:0,face:0}
   })
@@ -105,6 +116,7 @@ export function createView(canvas,players) {
   const desired=new T.Vector3(), target=new T.Vector3(), focus=new T.Vector3(), shadowFocus=new T.Vector3()
   const normal=new T.Vector3(), behind=new T.Vector3(), across=new T.Vector3()
   const cameraRight=new T.Vector3()
+  const tracked={value:new T.Vector3()}
   let scenery, hole
   let tier=2
   let frames=[]
@@ -133,7 +145,12 @@ export function createView(canvas,players) {
       release(scenery.group,standingResources,art)
     }
     hole=next
-    scenery=buildCourse(hole,surfaceMaps,art)
+    const biome=hole.course==='coast'?1:hole.course==='dune'?2:0
+    sky.material.uniforms.biome.value=biome
+    sky.material.uniforms.panorama.value=biome===1?art.get('coast-sky'):biome===2?art.get('dune-sky'):panorama
+    scene.fog.color.set(biome===1?'#a2bad2':biome===2?'#d8ae77':'#7d9e9d')
+    light.color.set(biome===1?'#f5edda':biome===2?'#ffcc91':'#ffe2ac')
+    scenery=buildCourse(hole,surfaceMaps,art,tracked)
     scene.add(scenery.group)
     jump=true
     gridKey=null
@@ -176,23 +193,27 @@ export function createView(canvas,players) {
     behind.set(-Math.sin(bearing),0,-Math.cos(bearing))
     across.set(-behind.z,0,behind.x)
     let mode, back, side, up, look, lookY
-    if(context.presentation==='hero' && (phase==='intro'||phase==='aim')) {
-      mode='tee'; back=3.85; side=-2.45; up=1.18; look=1.9; lookY=.72
+    if (phase==='flight' && path?.result==='cup' && lead.pathIndex>=path.points.length-3) {
+      focus.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
+      mode='cup'; back=3.5; side=-1.16; up=1.48; look=.14; lookY=.91
+    } else if(context.presentation==='hero' && (phase==='intro'||phase==='aim')) {
+      mode='tee'; back=4.38; side=2.45; up=1.25; look=1.68; lookY=1.38
     } else if (flight && !roll) {
       mode='follow'; back=12.1; side=-2.65; up=5.3; look=3.4; lookY=-.48
     } else if (roll) {
       mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
     } else if (phase==='review' && context.celebration) {
       focus.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
-      mode='cup'; back=3.1; side=-1.26; up=1.24; look=.08; lookY=.46
+      mode='cup'; back=3.5; side=-1.26; up=1.60; look=.08; lookY=.98
     } else if (phase==='review') {
-      const group=onTee && states.length>1
-      mode='reaction'; back=group?5.8:2.85; side=group?-2.8:-2.13; up=group?2.8:1.86; look=-.10; lookY=.91
+      focus.set(lead.display.x,lead.display.y,lead.display.z)
+      mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
     } else if (putting) {
       mode='putt'; back=3.65; side=-1.72; up=.87; look=1.75; lookY=.42
     } else if (onTee) {
       const group=states.length>1
       mode='tee'; back=group?7.8:4.95; side=group?-3.06:-2.53; up=group?3.38:1.88; look=group?1.04:.88; lookY=group?.53:.78
+      if(hole.course==='coast'){side=group?4.9:3.7;up+=.48;lookY+=.18}
     } else {
       mode='approach'; back=3.95; side=-2.25; up=1.64; look=.9; lookY=.74
     }
@@ -209,6 +230,7 @@ export function createView(canvas,players) {
       }
     }
     focus.addScaledVector(behind,-look)
+    if(context.presentation==='hero'&&mode==='tee')focus.addScaledVector(across,1.05)
     focus.y+=lookY
     return mode
   }
@@ -252,17 +274,17 @@ export function createView(canvas,players) {
     if (phase==='aim' && state.lockedAt && now-state.lockedAt<380 && Math.abs(live)<.04) {
       swing=replaySwing(now-state.lockedAt,state.shot.power,state.club===3)
     }
-    if (phase==='flight' && state.path) swing=replaySwing(elapsed,state.shot.power,state.club===3)
+    if (phase==='flight' && state.path) swing=replaySwing(state.club===3&&elapsed<0?elapsed*2.3:elapsed,state.shot.power,state.club===3)
     if (phase==='review' || phase==='card') swing=-.15
     const reaction=phase==='review' && state.path
       ? (state.sunk ? 1 : state.path.result==='penalty' ? -.7 : .37)*Math.sin(Math.min(1,elapsed/260)*Math.PI*.5) : 0
     const approaching=look.swing>.16 && swing<look.swing-.055
     look.swing+=(swing-look.swing)*(1-Math.exp(-dt*(phase==='flight'?35:24)))
-    rig.animate(look.swing,reaction,state.club===3,approaching || phase==='flight' && elapsed> -110 && elapsed < 135)
+    rig.animate(look.swing,reaction,state.club===3,approaching || phase==='flight' && elapsed> -110 && elapsed < 135,now,context.active===state.player.id)
   }
 
   function poseBall(objects,state,context) {
-    const {ball,ground,air,land,trail,aim,burst,dot,ripple}=objects
+    const {ball,ground,air,land,trail,aim,burst,dot,ripple,avatar,divot}=objects
     const {phase,elapsed}=context
     const p=state.display
     const y=markerHeight(hole,p.x,p.z)
@@ -275,6 +297,9 @@ export function createView(canvas,players) {
     const depth=camera.position.distanceTo(ball.position)
     const radius=Math.max(ballRadius,depth*Math.tan(camera.fov*Math.PI/360)*32/Math.max(1,screenHeight))
     ball.scale.setScalar(radius/ballRadius)
+    avatar.visible=!state.sunk&&!state.done&&context.active!==state.player.id&&!context.presentation
+    avatar.position.set(p.x,y+Math.max(.32,radius*2.6),p.z)
+    avatar.scale.setScalar(Math.max(.15,radius*1.4))
     if(!airborne)ball.position.y=Math.max(p.y,y)+radius
     if(inFlight&&path.result==='cup'&&state.pathIndex>=path.points.length-2) {
       ball.position.y=p.y
@@ -297,7 +322,15 @@ export function createView(canvas,players) {
       land.position.set(touchdown.x,markerHeight(hole,touchdown.x,touchdown.z)+.051,touchdown.z)
       land.rotation.x=-Math.PI/2
     }
-    const landingAge=path?.landingIndex ? Math.max(0,elapsed-path.landingIndex/.134) : -1
+    const landingAge=state.landedAt==null ? -1 : context.now-state.landedAt
+    const landed=touchdown&&landingAge>=0&&landingAge<2300&&['flight','review'].includes(phase)
+    divot.visible=!!landed&&lie(hole,touchdown.x,touchdown.z)==='fairway'
+    if(divot.visible) {
+      divot.position.set(touchdown.x,markerHeight(hole,touchdown.x,touchdown.z)+.055,touchdown.z)
+      divot.scale.set(.24,.39,1)
+      divot.material.opacity=.75*(1-landingAge/2300)
+      divot.rotation.z=-state.aim
+    }
     const impact=!!inFlight && elapsed<190
     const arrived=!!inFlight && !airborne && landingAge>=0 && landingAge<390
     burst.visible=impact || arrived
@@ -355,7 +388,7 @@ export function createView(canvas,players) {
     const lead=states[current]??states[0]
     const mode=director(states,lead,context)
     const changed=mode!==cameraMode
-    if (jump || changed && ['follow','landing','reaction'].includes(mode)) {
+    if (jump || changed && (['follow','landing','cup'].includes(mode)||camera.position.distanceToSquared(desired)>225)) {
       camera.position.copy(desired)
       target.copy(focus)
       jump=false
@@ -363,6 +396,8 @@ export function createView(canvas,players) {
       camera.position.lerp(desired,1-Math.exp(-dt*(mode==='follow'?12:6)))
       target.lerp(focus,1-Math.exp(-dt*11))
     }
+    tracked.value.set(lead.display.x,lead.display.y+.11,lead.display.z)
+    camera.position.y=Math.max(camera.position.y,canopyClearance(camera.position,tracked.value,scenery.plants))
     cameraMode=mode
     camera.lookAt(target)
     cameraRight.set(1,0,0).applyQuaternion(camera.quaternion)

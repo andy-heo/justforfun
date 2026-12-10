@@ -5,7 +5,20 @@ import { holes, height, lie } from '../src/games/golf/course.js'
 import { chooseClub, headingToCup, shotPath } from '../src/games/golf/physics.js'
 import { SwingDetector } from '../src/games/golf/swing.js'
 import { impactLeadMs, replaySwing } from '../src/games/golf/animation.js'
-import { away,countback,cupCall,holeAwards,rankedStroke } from '../src/games/golf/round.js'
+import { away,canopyClearance,countback,cupCall,holeAwards,relative,shotPlaybackRate } from '../src/games/golf/round.js'
+
+test('follow camera clears a shrub in the sight line or around the camera',()=>{
+  const camera={x:0,y:1,z:0}, ball={x:0,y:.1,z:9}
+  const plant={x:0,y:0,z:4,h:2,w:2}
+  assert.ok(canopyClearance(camera,ball,[plant])>3)
+  assert.ok(canopyClearance(camera,ball,[{...plant,z:0}])>2)
+  assert.equal(canopyClearance(camera,ball,[{...plant,x:5}]),camera.y)
+})
+
+test('putts inside ten metres finish playback within 1.5 seconds including anticipation',()=>{
+  for(const points of [10,90,280])assert.ok((points-1)/shotPlaybackRate(3,9,points,true)+300<=1500)
+  assert.equal(shotPlaybackRate(3,10,200,true),.113)
+})
 import { courseHoles } from '../src/games/golf/course.js'
 
 test('turn order picks the farthest unfinished player with stable slot ties',()=>{
@@ -22,8 +35,7 @@ test('skins carry ties and countback breaks equal rounds without changing the di
   assert.deepEqual(holeAwards([5,4,6],'skins',2),{points:[0,2,0],pot:1})
   assert.deepEqual(holeAwards([4,4,5],'match').points,[.5,.5,0])
   assert.ok(countback([2,4,5],[4,4,3])>0)
-  assert.ok(rankedStroke(-1,[2,4,5])>rankedStroke(-1,[4,4,3]))
-  assert.equal(Math.round(rankedStroke(-1,[2,4,5])),-1)
+  assert.deepEqual([9,0,-2].map(relative),['+9','E','−2'])
   assert.equal(cupCall(1,3),'홀인원!')
 })
 

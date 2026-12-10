@@ -24,7 +24,7 @@ export function courseHoles(course) {
     const distance=Math.round(base.distance*(coastal?1.03:.93))
     const bend=-base.bend*(coastal?1.18:.74)
     const shift=shapes=>shapes.map(([x,z,rx,rz])=>[-x*.87,z*distance/base.distance,rx,rz])
-    const water=coastal?shift(base.water):index===1?[[31,53,14,16]]:[]
+    const water=coastal?[[-102,distance*.34,76,distance*.91],...shift(base.water)]:index===1?[[31,53,14,16]]:[]
     const sand=coastal?shift(base.sand):shift([...base.sand,...base.water])
     return {...base,name,index,course,distance,bend,cupX:bend*.62,climb:coastal?base.climb*.65:base.climb*1.5,water,sand}
   })

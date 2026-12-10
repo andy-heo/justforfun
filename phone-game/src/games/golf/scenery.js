@@ -70,8 +70,13 @@ export function makeTerrain(hole,maps,art) {
     const surface=lie(hole,x,z)
     if (surface==='water') shade.lerp(palette.water,.72)
     shade.multiplyScalar(.98+Math.sin(x*.31+z*.39)*.047+Math.sin(z*.73-x*.52)*.024)
-    if(hole.course==='coast')shade.lerp(teeShade.set('#8aa889'),.19)
-    if(hole.course==='dune')shade.lerp(teeShade.set('#b58c48'),.61*(1-edge*.68)*(1-surfaces[i*2+1]))
+    if(hole.course==='coast') {
+      shade.lerp(teeShade.set('#a2b99b'),.32)
+      const [cx,cz,rx,rz]=hole.water[0]
+      const shore=oval(x-cx,z-cz,rx,rz)
+      if(shore>.92&&shore<1.14)shade.lerp(teeShade.set('#e1d4ad'),.78*(1-T.MathUtils.smoothstep(shore,1.04,1.14)))
+    }
+    if(hole.course==='dune')shade.lerp(teeShade.set('#d4a058'),.91*(1-edge*.87)*(1-surfaces[i*2+1]))
     shade.toArray(colors,i*3)
     pos.setY(i,height(hole,x,z))
     uv.setXY(i,x*.51,z*.51)
@@ -132,7 +137,7 @@ function bunker(hole,shape,mat) {
 
 function waterSurface(hole,[x,z,rx,rz],art) {
   const mat=new T.ShaderMaterial({
-    uniforms:{ clock:{value:0}, panorama:{value:art.get('panorama')}, ripples:{value:art.get('water',{repeat:true})} },
+    uniforms:{ clock:{value:0}, panorama:{value:art.get(hole.course==='coast'?'coast-sky':hole.course==='dune'?'dune-sky':'panorama')}, ripples:{value:art.get('water',{repeat:true})} },
     vertexShader:`varying vec3 world; varying vec2 coord;
     void main() { world=(modelMatrix*vec4(position,1.0)).xyz;coord=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0); }`,
@@ -164,122 +169,72 @@ function waterSurface(hole,[x,z,rx,rz],art) {
   return mesh
 }
 
-function sculptPine() {
-  const positions=[], colors=[], indices=[], uv=[]
-  const bands=[[.15,.57],[.19,1],[.25,.87],[.38,.66],[.34,.78],[.42,.73],[.54,.48],[.51,.65],[.59,.55],[.72,.32],[.68,.42],[.82,.26],[.99,.01]]
-  const count=15
-  bands.forEach(([h,r],j)=>{
-    for (let i=0;i<count;i++) {
-      const angle=i/count*Math.PI*2+(j%3)*.095
-      const radial=r*(.71+spread(i,j+17)*.38+(i%2)*.11)
-      positions.push(Math.cos(angle)*radial,h+(spread(i,j+21)-.5)*r*.08,Math.sin(angle)*radial)
-      uv.push(i/(count-1)*3,h*3)
-      const c=.73+spread(i,j+24)*.2+(j/13)*.25
-      colors.push(c,c,c)
-      if (j) {
-        const p=j*count+i,n=j*count+(i+1)%count
-        indices.push(p,n-count,p-count,p,n,n-count)
-      }
+function dressTrees(hole,group,art,tracked) {
+  const plants=[]
+  const groups=new Map()
+  const coast=hole.course==='coast', dune=hole.course==='dune'
+  function plant(kind,x,z,h,w) {
+    const y=height(hole,x,z)
+    const item={x,y,z,h,w}
+    if(!groups.has(kind)) groups.set(kind,[])
+    groups.get(kind).push(item)
+    plants.push(item)
+  }
+  const density=dune?120:coast?115:280
+  for(let i=0;i<density;i++) {
+    const x=(spread(i,hole.index+14)*2-1)*113
+    const z=spread(i,hole.index+53)*(hole.distance+101)-33
+    const scrub=i%4===0
+    const kind=scrub?'scrub':dune?'cactus':i%5<2?'oak':'pine'
+    const h=scrub?.65+spread(i,7)*1.3:dune?2+spread(i,7)*3:5+spread(i,7)*6
+    const w=h*(scrub?1.65:dune?.65:1.05)
+    const centerline=center(hole,z)
+    const shotline=hole.cupX*Math.max(0,Math.min(1,z/hole.distance))
+    if(Math.abs(x-centerline)<20+w*.5 || Math.abs(x-shotline)<8+w*.5 ||
+      lie(hole,x,z)!=='rough'||coast&&x<-12||Math.hypot(x,z)<16) continue
+    if(hole.water.some(([cx,cz,rx,rz])=>oval(x-cx,z-cz,rx+3,rz+3)<1)) continue
+    plant(kind,x,z,h,w)
+  }
+  if(dune)for(const [x,z,h] of [[7,3,2.9],[-9,8,4.9],[14,16,5.1]])plant('cactus',x,z,h,h*.65)
+  if(!coast&&!dune)for(const [x,z,h,kind] of [[-16,9,8,'pine'],[14,13,10,'oak'],[-19,21,8,'oak'],[23,29,12,'pine']]) {
+    if(lie(hole,x,z)==='rough')plant(kind,x,z,h,h*1.05)
+  }
+  const geo=new T.PlaneGeometry(1,1).translate(0,.5,0)
+  const place=new T.Object3D()
+  for(const [kind,items] of groups) {
+    const mat=new T.MeshBasicMaterial({map:art.get('painted-'+kind),alphaTest:.42,side:T.DoubleSide})
+    mat.onBeforeCompile=shader=>{
+      shader.uniforms.trackedBall=tracked
+      shader.vertexShader='uniform vec3 trackedBall; varying float cardDistance; varying float block;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+        vec3 base=instanceMatrix[3].xyz;
+        vec3 toward=cameraPosition-base;
+        vec3 right=normalize(vec3(toward.z,0.0,-toward.x)+vec3(.0001,0.,0.));
+        vec3 pinned=base+right*position.x*instanceMatrix[0].x+vec3(0.,position.y*instanceMatrix[1].y,0.);
+        vec4 mvPosition=viewMatrix*modelMatrix*vec4(pinned,1.);
+        cardDistance=length(toward);
+        vec3 sight=trackedBall-cameraPosition;
+        float at=clamp(dot(base.xz-cameraPosition.xz,sight.xz)/max(.001,dot(sight.xz,sight.xz)),0.,1.);
+        vec3 nearRay=cameraPosition+sight*at;
+        block=step(length(base.xz-nearRay.xz),instanceMatrix[0].x*.61)*step(base.y-.15,nearRay.y)*step(nearRay.y,base.y+instanceMatrix[1].y+.20);
+        gl_Position=projectionMatrix*mvPosition;
+      `)
+      shader.fragmentShader='varying float cardDistance; varying float block;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+        float grain=fract(gl_FragCoord.x*.754877+gl_FragCoord.y*.56984);
+        if(grain>min(smoothstep(1.2,6.,cardDistance),1.0-block*.88))discard;
+        #include <alphatest_fragment>
+      `)
     }
-  })
-  const geo=new T.BufferGeometry()
-  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3))
-  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-function crown() {
-  const geometry=new T.IcosahedronGeometry(1,2)
-  const pos=geometry.attributes.position, colors=[]
-  for (let i=0;i<pos.count;i++) {
-    const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i)
-    const bump=1+.15*Math.sin(x*11+z*7)*Math.cos(y*9-z*5)+.065*Math.sin(z*15-y*8)
-    pos.setXYZ(i,x*bump,y*bump,z*bump)
-    const value=.85+.11*Math.sin(x*9+z*5)*Math.cos(y*7)+y*.12
-    colors.push(value,value,value)
+    const mesh=new T.InstancedMesh(geo,mat,items.length)
+    mesh.frustumCulled=false
+    items.forEach(({x,y,z,w,h},i)=>{
+      place.position.set(x,y-.025,z)
+      place.scale.set(w,h,1)
+      place.updateMatrix()
+      mesh.setMatrixAt(i,place.matrix)
+    })
+    group.add(mesh)
   }
-  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  geometry.computeVertexNormals()
-  const smooth=new Map()
-  const normal=geometry.attributes.normal
-  for(let i=0;i<pos.count;i++){
-    const key=[pos.getX(i),pos.getY(i),pos.getZ(i)].map(v=>Math.round(v*10000)).join(',')
-    const group=smooth.get(key)??[]
-    group.push(i)
-    smooth.set(key,group)
-  }
-  const average=new T.Vector3()
-  for(const group of smooth.values()){
-    average.set(0,0,0)
-    for(const i of group){average.x+=normal.getX(i);average.y+=normal.getY(i);average.z+=normal.getZ(i)}
-    average.normalize()
-    for(const i of group)normal.setXYZ(i,average.x,average.y,average.z)
-  }
-  return geometry
-}
-
-function dressTrees(hole,group,art) {
-  const trees=[]
-  const density=hole.course==='dune'?92:hole.course==='coast'?235:360
-  for (let i=0;i<density;i++) {
-    const x=(spread(i,hole.index+14)*2-1)*123
-    const z=spread(i,hole.index+53)*(hole.distance+119)-43
-    if (Math.abs(x-center(hole,z))<21 || lie(hole,x,z)!=='rough') continue
-    if (hole.water.some(([cx,cz,rx,rz])=>oval(x-cx,z-cz,rx+3,rz+3)<1)) continue
-    trees.push([x,z,4.5+spread(i,7)*8])
-  }
-  for (const [x,z,h] of [[-16,8,8],[14,13,10],[-17,19,9],[21,26,13]]) {
-    if (lie(hole,x,z)==='rough') trees.push([x,z,h])
-  }
-  const pines=trees.filter((_,i)=>i%5!==1), leafy=trees.filter((_,i)=>i%5===1)
-  const trunks=new T.InstancedMesh(new T.CylinderGeometry(.11,.23,1,7),material('#c4aba1',{map:art.get('bark',{repeat:true})}),trees.length)
-  const pine=new T.InstancedMesh(sculptPine(),material('#d1e4b6',{vertexColors:true,map:art.get('needles',{repeat:true})}),pines.length)
-  const canopy=new T.InstancedMesh(crown(),material('#d0d6ae',{vertexColors:true,map:art.get('leaves',{repeat:true})}),leafy.length*4+46*3)
-  const place=new T.Object3D(), hue=new T.Color()
-  function set(mesh,index,x,y,z,sx,sy,sz,turn) {
-    place.position.set(x,y,z)
-    place.scale.set(sx,sy,sz)
-    place.rotation.y=turn
-    place.updateMatrix()
-    mesh.setMatrixAt(index,place.matrix)
-  }
-  ;[...pines,...leafy].forEach(([x,z,h],i)=>{
-    const ground=height(hole,x,z)
-    set(trunks,i,x,ground+h*.23,z,h*.18,h*.51,h*.18,i*.8)
-  })
-  pines.forEach(([x,z,h],i)=>{
-    const width=h*(.23+spread(i,99)*.11)
-    set(pine,i,x,height(hole,x,z),z,width,h,width*.87,i*1.6)
-    pine.setColorAt(i,hue.setHSL(.28+spread(i,29)*.07,.18+spread(i,14)*.14,.60+spread(i,20)*.26))
-  })
-  let clusters=0
-  function cluster(x,y,z,sx,sy,sz,i,bush=false) {
-    set(canopy,clusters,x,y,z,sx,sy,sz,i*1.6)
-    canopy.setColorAt(clusters,hue.setHSL(.20+spread(i,30)*.1,.23+spread(i,27)*.15,(bush?.57:.65)+spread(i,24)*.20))
-    clusters++
-  }
-  leafy.forEach(([x,z,h],i)=>{
-    const base=height(hole,x,z)
-    for (let j=0;j<4;j++) {
-      const a=i+j*2.1
-      cluster(x+Math.cos(a)*h*.14,base+h*(.59+.07*j),z+Math.sin(a)*h*.14,h*.26,h*.24,h*.24,i*4+j)
-    }
-  })
-  for (let i=0;i<46;i++) {
-    const z=3+spread(i,38)*(hole.distance+25), x=center(hole,z)+(i%2?1:-1)*(17.5+spread(i,23)*11)
-    if (lie(hole,x,z)!=='rough') continue
-    const h=.38+spread(i,57)*.7
-    for (let j=0;j<3;j++) {
-      const px=x+(j-1)*.75
-      cluster(px,height(hole,px,z)+h*.51,z+j*.22,h,h*.82,h*.93,i+17*j,true)
-    }
-  }
-  canopy.count=clusters
-  pine.castShadow=trunks.castShadow=canopy.castShadow=true
-  group.add(trunks,pine,canopy)
+  return plants
 }
 
 function sign(text) {
@@ -351,7 +306,7 @@ function addSigns(hole,group,art) {
   group.add(teeInk)
 }
 
-export function buildCourse(hole,maps,art) {
+export function buildCourse(hole,maps,art,tracked) {
   const group=new T.Group()
   group.add(makeTerrain(hole,maps,art))
   if (hole.sand.length) {
@@ -359,8 +314,13 @@ export function buildCourse(hole,maps,art) {
     for(const shape of hole.sand) group.add(bunker(hole,shape,sand))
   }
   const water=hole.water.map(shape=>waterSurface(hole,shape,art))
-  group.add(...water)
-  dressTrees(hole,group,art)
+  if(hole.course==='coast') {
+    const ocean=waterSurface(hole,[-354,hole.distance*.45,281,680],art)
+    ocean.position.y=-1.7
+    water.push(ocean)
+  }
+  water.forEach(mesh=>group.add(mesh))
+  const plants=dressTrees(hole,group,art,tracked)
   addSigns(hole,group,art)
 
   const flag=new T.Group(), {cupX,distance}=hole
@@ -375,5 +335,5 @@ export function buildCourse(hole,maps,art) {
   pennant.position.set(.4,2.14,0)
   flag.add(cup,pole,pennant)
   group.add(flag)
-  return {group,water,flag,pennant}
+  return {group,water,flag,pennant,plants}
 }

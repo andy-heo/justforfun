@@ -51,7 +51,10 @@ body:has(.golf-pad) .game-pad { align-self:stretch;width:100%; }
 .golf-shot svg {width:min(100%,240px);margin-bottom:-8px;}
 .golf-shot path {stroke:#52695766;stroke-width:6;stroke-linecap:round;fill:none;}
 .golf-shot .golf-arc {stroke:#0f674c;stroke-dasharray:var(--arc,0) 100;}
-.golf-shot .golf-sweet {stroke:#9a4917;stroke-width:4;}
+.golf-shot .golf-band {stroke:#b97528;stroke-width:10;stroke-linecap:butt;stroke-dasharray:13 100;stroke-dashoffset:-74;}
+.golf-shot .golf-ghost {stroke:#47796a;stroke-width:3;stroke-dasharray:var(--last,0) 100;transform:translateY(10px);}
+.golf-shot[data-sweet=true] .golf-band {stroke:#f5ae35;filter:drop-shadow(0 0 5px #f8ba42);}
+.golf-shot[data-sweet=true] span {font-weight:850;color:#783b0f;}
 .golf-shot strong {font-size:31px;}
 .golf-shot span {padding:4px 0 10px;}
 .golf-pad .golf-mode {background:transparent;color:#fbefd1;min-height:38px;font-size:14px;}

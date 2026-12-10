@@ -21,7 +21,7 @@ export function createPad(ctx) {
     <section class="golf-controls" hidden>
       <div class="golf-club"><button type="button" data-club="-1" aria-label="이전 클럽">‹</button><div><span></span><strong></strong></div><button type="button" data-club="1" aria-label="다음 클럽">›</button></div>
       <div class="golf-aim" role="slider" tabindex="0" aria-label="샷 방향" aria-valuemin="-63" aria-valuemax="63" aria-valuenow="0"><img alt="" /><small>좌우로 밀어 조준</small></div>
-      <button class="golf-shot" type="button"><svg viewBox="0 0 240 118" aria-hidden="true"><path d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/><path class="golf-arc" d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/><path class="golf-sweet" d="M 156 16 L 162 5"/></svg><strong>0%</strong><span></span></button>
+      <button class="golf-shot" type="button"><svg viewBox="0 0 240 118" aria-hidden="true"><path d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/><path class="golf-ghost" d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/><path class="golf-band" d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/><path class="golf-arc" d="M 18 100 A 104 104 0 0 1 222 100" pathLength="100"/></svg><strong>0%</strong><span></span></button>
       <button type="button" class="golf-mode"></button>
       <small class="golf-hint"></small>
     </section>`
@@ -33,12 +33,13 @@ export function createPad(ctx) {
   const abort=new AbortController(), options={signal:abort.signal}
   let state, detector, zero, touch=!ctx.sensors.orientation, held=false, waiting=false
   let drag=null, aimDrag=null, angle=0, power=0, frame, warmed=false, addressSince=0
-  let lastPose='', lastAt=-Infinity, lastStatus='', lastBuzz=0
+  let lastPose='', lastAt=-Infinity, lastStatus='', sweet=false
   let beat=[]
   function buzz(key,power=1) {
     beat.forEach(clearTimeout)
     beat=[]
-    const pattern=key==='hit'||key==='putt'?[Math.round(17+power*45)]:haptics[key]??[17]
+    const pattern=key==='hit'?[Math.round(17+power*45)]:key==='putt'
+      ? [Math.round(12+power*15),12,7] : haptics[key]??[17]
     let at=0
     pattern.forEach((time,i)=>{
       if(i%2===0){
@@ -54,6 +55,11 @@ export function createPad(ctx) {
     power=clamp(value,0,1)
     shot.style.setProperty('--arc',String(Math.round(power*100)))
     $('.golf-shot strong').textContent=Math.round(power*100)+'%'
+    const inBand=held&&touch&&power>=.74&&power<=.87
+    if(inBand&&!sweet){buzz('back');send('backswing')}
+    sweet=inBand
+    shot.dataset.sweet=String(inBand)
+    $('.golf-shot span').textContent=inBand?'놓아요!':touch?'아래로 당겼다 놓아요':held?'작게 스윙해요':'엄지를 누르고 스윙해요'
   }
   function render() {
     if(!state)return
@@ -78,7 +84,8 @@ export function createPad(ctx) {
     $('.golf-hint').textContent=[state.lie,state.grade?'내리막 '+state.grade:'',state.wind!=='0.0'?'바람 '+state.wind+' m/s':'',state.caddie,state.report].filter(Boolean).join(' · ')
     $('.golf-mode').hidden=!detector
     $('.golf-mode').textContent=touch?'모션으로 바꿔요':'터치로 바꿔요'
-    $('.golf-shot span').textContent=touch?'아래로 당겼다 놓아요':held?'작게 스윙해요':'엄지를 누르고 스윙해요'
+    $('.golf-shot span').textContent=sweet?'놓아요!':touch?'아래로 당겼다 놓아요':held?'작게 스윙해요':'엄지를 누르고 스윙해요'
+    shot.style.setProperty('--last',String(Math.round((state.lastPower??0)*100)))
     status.textContent=setup?(state.ready?'좋아요! 준비됐어요':'주소 자세 · 연습 스윙'):
       ctx.paused?'잠시 멈췄어요':watching?'구경해요 · '+state.turnName+'님 차례':
       state.celebration||({aim:'내 차례 · '+state.hole+'홀',flight:'샷을 따라가요',review:'샷 결과',card:'홀 스코어',intro:'출발 준비'})[state.phase]
@@ -129,7 +136,6 @@ export function createPad(ctx) {
   shot.addEventListener('pointermove',e=>{
     if(!touch||drag?.id!==e.pointerId)return
     meter((e.clientY-drag.y)/Math.max(75,shot.clientHeight*.68))
-    if(power>=.76&&performance.now()-lastBuzz>400){lastBuzz=performance.now();buzz('back');send('backswing')}
   },options)
   shot.addEventListener('pointerup',e=>{
     if(touch&&drag?.id===e.pointerId){
@@ -138,6 +144,8 @@ export function createPad(ctx) {
     }
     drag=null
     held=false
+    sweet=false
+    shot.dataset.sweet='false'
     if(!waiting)meter(0)
   },options)
   shot.addEventListener('pointercancel',()=>{held=false;drag=null;meter(0)},options)

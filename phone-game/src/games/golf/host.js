@@ -7,7 +7,7 @@ import { createMapView } from './map.js'
 import { impactLeadMs } from './animation.js'
 import { artUrl } from './art.js'
 import { avatarIcon } from '../../platform/player-avatar.js'
-import { away, countback, cupCall, dailyWind, holeAwards, rankedStroke, relative } from './round.js'
+import { away, countback, cupCall, dailyWind, holeAwards, relative, shotPlaybackRate } from './round.js'
 import { cue } from './sound.js'
 import { drawHoleMap } from './overview.js'
 
@@ -126,6 +126,7 @@ export function createGame(ctx) {
       state.shotStart = null
       state.lockedAt = null
       state.pathIndex = 0
+      state.landedAt = null
       state.aim = headingToCup(hole,state.ball)
       state.club = chooseClub(hole,state.ball)
       state.preview = null
@@ -143,13 +144,14 @@ export function createGame(ctx) {
 
   function launch() {
     phase = 'flight'
-    flightAt = now+impactLeadMs
+    flightAt = now+(turn().club===3?300:impactLeadMs)
     impactPlayed = false
     landingPlayed=false
     progress=0
     for (const state of [turn()]) {
       state.strokes++
       const {power,face} = state.shot
+      state.lastPower=power
       state.shotStart = state.ball
       state.path = shotPath(hole,state.ball,state.aim,state.club,power,face,wind)
       state.pathIndex = 0
@@ -187,7 +189,7 @@ export function createGame(ctx) {
     }
     phase = 'review'
     flightAt = now
-    expires = now + (ctx.demo ? 1400 : 2400)
+    expires = now + (celebration ? 1200 : turn().club===3 ? 180 : 800)
     update()
   }
 
@@ -206,14 +208,13 @@ export function createGame(ctx) {
         scores.length+' / '+count+'홀 · '+(early?'지금 ':'파 대비 ')+relative(total)+(allTied&&states.length>1?' · 동타':'')+
         (early&&state.strokes&&scores.length<=holeIndex?' · 진행 중 '+state.strokes+'타':'')
       feel(state,place===1&&scores.length===count?'win':'loss')
-      const score=mode==='stroke'?rankedStroke(total,scores):total
-      return {playerId:state.player.id,score:scores.length===count?score:null,place,recap,detail:recap}
+      return {playerId:state.player.id,score:scores.length===count?total:null,place,recap,detail:recap}
     }))
   }
 
   function showScorecard() {
     phase = 'card'
-    expires = now + (ctx.demo ? 1700 : 4000)
+    expires = now + (ctx.demo ? 1700 : 2800)
     for (const state of states) state.scores.push(state.strokes)
     if(challenge) for(const state of states) state.metric.push(state.attempt)
     if(mode==='match'||mode==='skins'){
@@ -290,7 +291,7 @@ export function createGame(ctx) {
       hole:holeIndex+1, club:state.club, distance:Math.round(distanceToCup(hole,state.ball)),
       lie:surfaceNames[lie(hole,state.ball.x,state.ball.z)], grade,
       caddie:state.club!==3&&Math.sin(state.aim)*wind[0]+Math.cos(state.aim)*wind[1] < -1.6?'맞바람 · 한 클럽 길게':'',
-      report:state.report, seconds:clock?Math.max(0,Math.ceil((expires-now)/1000)):null,
+      report:state.report, lastPower:state.lastPower, seconds:clock?Math.max(0,Math.ceil((expires-now)/1000)):null,
       mine:turn()===state, turnName:turn()?.player.name, turnAvatar:turn()?.player.avatar,
       turnColor:turn()?.player.color, wind:Math.hypot(...wind).toFixed(1), celebration
     })
@@ -424,11 +425,13 @@ export function createGame(ctx) {
         if(now < flightAt)continue
         const points = state.path.points
         const near=distanceToCup(hole,state.display)<20
-        progress+=Math.max(0,frameMs)*(near?.083:.134)
+        const rate=shotPlaybackRate(state.club,distanceToCup(hole,state.shotStart),points.length,near)
+        progress+=Math.max(0,frameMs)*rate
         state.pathIndex = clamp(Math.floor(progress),0,points.length-1)
         state.display = points[state.pathIndex]
         if(!landingPlayed&&state.path.landingIndex>0&&state.pathIndex>=state.path.landingIndex){
           landingPlayed=true
+          state.landedAt=now
           const surface=lie(hole,state.path.landing.x,state.path.landing.z)
           feel(state,surface==='water'?'water':surface==='sand'?'sand':'land')
         }

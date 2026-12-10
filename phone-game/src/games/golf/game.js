@@ -11,7 +11,7 @@ export default {
     option('wind','바람',[['on','켜요'],['off','꺼요'],['daily','오늘의 바람']])
   ],
   calibration:[],
-  score:{label:'파 대비 / 챌린지 격차',unit:'strokes',better:'lower'},
+  score:{label:'파 대비 / 챌린지 격차',unit:'par',better:'lower'},
   variant:options=>(options.course==='coast'?'wave-coast':options.course==='dune'?'gold-dunes':'pine-bay')+
     '-'+(options.holes??'3')+(options.mode&&options.mode!=='stroke'?'-'+options.mode:'')+
     (options.wind==='daily'?'-daily':'')
