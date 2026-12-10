@@ -253,6 +253,7 @@ export function advance(mission, dt) {
     mission.targets = [];
     mission.phase = 'travel';
     mission.phaseAt = mission.clock;
+    const incomplete = mission.players.filter(({ practice }) => practice !== 'ready');
     for (const player of mission.players) {
       player.practice = null;
       player.mode = 'ready';
@@ -261,7 +262,7 @@ export function advance(mission, dt) {
       player.lastShot = -Infinity;
       player.protectedUntil = mission.elapsed + travelTime(mission) + 6;
     }
-    events.push({ type: 'practice-end' });
+    events.push({ type: 'practice-end', incomplete });
   } else if (mission.phase === 'travel' && t >= travelTime(mission)) {
     mission.targets = encounter(mission.floor, mission.wave, mission.players.length, mission.difficulty);
     mission.phase = 'fight';

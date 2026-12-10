@@ -12,7 +12,7 @@ import { encounter, FLOORS, travelTime } from './rules.js';
 import { createActors } from './actors.js';
 import { createAtmosphere, createEffects } from './effects.js';
 import { createMaterials } from './materials.js';
-import { characterMotion, coverFor, entranceFor } from './motion.js';
+import { characterMotion, droneFlight, entranceFor } from './motion.js';
 import { createQualityController, QUALITY } from './quality.js';
 import { buildSet, THEMES } from './sets.js';
 import hdri from './assets/studio.hdr?url';
@@ -87,6 +87,7 @@ export function createWorld(canvas) {
   let rigPool;
   let backdrop;
   let entryProps;
+  let barricades;
   let entryKey;
   let doors = [];
   let width = 1;
@@ -199,8 +200,11 @@ export function createWorld(canvas) {
     const token = mission.phase === 'practice' ? -1 : mission.floor * 2 + mission.wave;
     if (token === entryKey) return;
     entryKey = token;
+    if (barricades) kit.releaseBatch(barricades);
     entryProps?.removeFromParent();
     entryProps = new Group();
+    barricades = new Group();
+    entryProps.add(barricades);
     scene.add(entryProps);
     doors = [];
     if (token === -1) return;
@@ -209,26 +213,27 @@ export function createWorld(canvas) {
     for (const target of bodies) {
       if (target.kind !== 'guard') continue;
       const entrance = target.archetype === 'runner' ? 'slide' : entranceFor(mission.floor, mission.wave, target.id);
-      const stop = coverFor(target, entrance);
-      if (stop) {
-        bevel(entryProps, material(mission.floor === 1 ? 0x61717a : 0x425763, 'metal'),
+      for (const stop of target.route.cover) {
+        bevel(barricades, material(mission.floor === 1 ? 0x61717a : 0x425763, 'metal'),
           stop.x, stop.height * .47, stop.z, .89, stop.height * .94, .58).castShadow = true;
-        bevel(entryProps, material(0x9ba4a3, 'metal'), stop.x, stop.height - .038, stop.z, .93, .078, .63);
-        box(entryProps, material(0xe3a974), stop.x, stop.height * .54, stop.z + .301, .63, .032, .019);
+        bevel(barricades, material(0x9ba4a3, 'metal'), stop.x, stop.height - .038, stop.z, .93, .078, .63);
+        box(barricades, material(0xe3a974), stop.x, stop.height * .54, stop.z + .301, .63, .032, .019);
       }
       if (entrance === 'door') {
-        const gateZ = target.z - 2.73;
+        const gateX = target.route.origin.x;
+        const gateZ = target.route.origin.z - .67;
         const iron = material(0x597280, 'metal');
         const silver = material(0x889999, 'metal');
-        box(entryProps, iron, target.x, 2.61, gateZ, 2.03, .21, .35);
+        box(entryProps, iron, gateX, 2.61, gateZ, 2.03, .21, .35);
         for (const side of [-1, 1]) {
-          box(entryProps, iron, target.x + side * 1.02, 1.32, gateZ, .18, 2.62, .26);
-          const panel = bevel(entryProps, silver, target.x + side * .46, 1.29, gateZ, .90, 2.45, .16);
-          doors.push({ panel, side, x: target.x, delay: target.id * .009 });
+          box(entryProps, iron, gateX + side * 1.02, 1.32, gateZ, .18, 2.62, .26);
+          const panel = bevel(entryProps, silver, gateX + side * .46, 1.29, gateZ, .90, 2.45, .16);
+          doors.push({ panel, side, x: gateX, delay: target.id * .009 });
         }
-        box(entryProps, material(0x8defcd, 'light'), target.x, 2.55, gateZ + .18, 1.57, .035, .026);
+        box(entryProps, material(0x8defcd, 'light'), gateX, 2.55, gateZ + .18, 1.57, .035, .026);
       }
     }
+    kit.batch(barricades);
   }
 
   function patrols(mission) {
@@ -285,9 +290,8 @@ export function createWorld(canvas) {
       if (target.kind === 'practice') return { target, ...actorKit.practice(actors, target) };
       if (target.kind === 'core') return { target, ...actorKit.core(actors) };
       const person = actorKit.person(target);
-      const cover = target.kind === 'guard' && target.archetype !== 'runner'
-        ? coverFor(target, entranceFor(mission.floor, mission.wave, target.id)) : null;
-      return { target, ...person, cover, contact: shadow(target.x, target.z, .82, .65), aim: 0 };
+      const covers = target.route?.cover ?? [];
+      return { target, ...person, covers, contact: shadow(target.x, target.z, .82, .65), aim: 0 };
     });
     if (!mission.targets.length) backdrop = patrols(mission);
     const people = backdrop ?? models.filter(({ target }) => target.kind === 'civilian' || target.kind === 'guard');
@@ -310,11 +314,12 @@ export function createWorld(canvas) {
 
 
   function bodyRegions(model, regions) {
-    const { target, group, head, headCenter, torso, bodyCenter, cover, limbs } = model;
+    const { target, group, head, headCenter, torso, bodyCenter, covers, limbs } = model;
     if (!target.hp || !group.visible || group.position.y < -.45) return;
     function limbRegion(bone, x, y, z, w, h, part = 'body') {
       hitCenter.set(x, y, z).applyMatrix4(bone.matrixWorld);
-      if (cover && hitCenter.y < cover.height + h * .25 && hitCenter.z < cover.z) return;
+      if (covers.some((cover) => Math.abs(hitCenter.x - cover.x) < .45
+          && hitCenter.y < cover.height + h * .18 && hitCenter.z < cover.z && hitCenter.z > cover.z - 1.5)) return;
       regions.push(region(target, hitCenter.x, hitCenter.y, hitCenter.z, w, h, part));
     }
     if (target.kind === 'civilian') {
@@ -367,13 +372,13 @@ export function createWorld(canvas) {
       panel.position.x = x + side * (.46 + Math.max(0, doorProgress - delay) * .97);
     }
     animatePatrols(mission, age, dt);
-    const bob = Math.sin(mission.clock * 2.15) * .21;
-    const droneDrift = drone ? Math.sin(mission.clock * 1.68) * .29 : 0;
     const droneDescent = drone && mission.phase === 'clear' ? Math.min(1.35, age * 1.7) : 0;
     if (drone) {
-      drone.hull.position.x = droneDrift;
-      drone.hull.position.y = 2.23 + bob - droneDescent;
-      drone.hull.rotation.z = Math.sin(mission.clock * 2.15 + 1.4) * .037;
+      const flight = droneFlight(mission.phase === 'clear' ? mission.phaseAt : mission.clock);
+      const flying = 1 - clamp(droneDescent / 1.35);
+      drone.hull.position.set(flight.x * flying, 2.23 + flight.y * flying - droneDescent, mission.targets[0].z + flight.z * flying);
+      drone.hull.rotation.set(0, flight.yaw * flying, flight.roll * flying);
+      drone.hull.updateMatrixWorld(true);
       drone.engines.forEach((rotor, i) => { rotor.rotation.y = mission.clock * (i ? 27 : -27); });
       if (droneDescent && !drone.shutdown) {
         drone.shutdown = true;
@@ -390,16 +395,22 @@ export function createWorld(canvas) {
         continue;
       }
       if (kind === 'core') {
-        const y = target.y + bob - droneDescent;
-        if (!stop) group.position.set(x + droneDrift, y, z + .80);
+        if (!stop) {
+          group.position.set(x, target.y - 2.23, .80).applyMatrix4(drone.hull.matrixWorld);
+          group.rotation.copy(drone.hull.rotation);
+        }
         actorKit.coreState(model, target, mission.clock, stop);
-        if (target.hp) regions.push(region(target, group.position.x, group.position.y, z + .93, .36, .34, 'weak'));
+        if (target.hp) regions.push(region(target, group.position.x, group.position.y, group.position.z + .13, .36, .34, 'weak'));
         continue;
       }
       if (!stop) {
         const evacuating = mission.phase === 'clear' && kind === 'civilian';
         const clip = characterMotion(target, mission.floor, mission.wave, mission.clock + ending * .34,
           mission.phase === 'clear' && !evacuating ? 2 + age : age, evacuating);
+        if (target.downAt !== null && kind === 'guard') {
+          clip.moveX = group.position.x;
+          clip.moveZ = group.position.z;
+        }
         actorKit.posed(model, clip, dt);
         contact.visible = group.visible;
         contact.position.x = group.position.x;

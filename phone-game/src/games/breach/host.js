@@ -123,6 +123,7 @@ export function createGame(ctx) {
     const player = players.find(({ pad: seat }) => seat.id === pad.id);
     if (!player || !event || mission.result || ctx.paused) return;
     if (event.type === 'ready') {
+      if (event.touch === true) player.touch = true;
       sendStatus(player, true);
       return;
     }
@@ -236,6 +237,9 @@ export function createGame(ctx) {
     const player = players.find(({ state }) => state === event.player);
     if (event.type === 'wave' || event.type === 'practice-end') {
       audio.play('wave');
+      if (event.type === 'practice-end') {
+        for (const incomplete of players.filter(({ state }) => event.incomplete.includes(state))) tell(incomplete, 'practice-timeout');
+      }
       return;
     }
     if (event.type === 'zone') {
@@ -326,7 +330,7 @@ export function createGame(ctx) {
       const { score, accuracy } = scoreFor(mission, state);
       const record = mission.result === 'clear' && score > 0 && livePoints(state) > 0 ? score : null;
       const contribution = record === null ? `개인 ${score.toLocaleString('ko-KR')}점 · ` : '';
-      const recap = `${contribution}명중 ${state.hits} · 명중률 ${accuracy}% · 약점 ${state.weak} · 구조 ${state.saves} · 엄호 ${state.covers} · 최고 콤보 ${state.best}`;
+      const recap = `${contribution}명중 ${state.hits}발 (${accuracy}%) · 약점 ${state.weak} · 엄호 ${state.covers} · 구조 ${state.saves}`;
       return { playerId: pad.id, score: record, recap, place: null };
     });
     ctx.finish(rows, { team: {

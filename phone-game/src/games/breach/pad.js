@@ -12,7 +12,8 @@ const MESSAGES = {
   hit: '명중', weak: '약점 명중', miss: '빗나갔어요', kill: '로봇 정지', blocked: '렌즈를 노려요',
   civilian: '구조 대상을 피하세요', reload: '장전 완료', empty: '장전 중', damage: '피격', down: '지원이 필요해요',
   revive: '복귀 · 실드 가동', cover: '팀원이 엄호했어요', mode: '조준 모드 변경', recenter: '가운데 맞춤', help: '팀원 구조 완료',
-  hold: '길게 눌러 연결해요', chamber: '탄창을 열었어요', link: '구조가 연결됐어요'
+  hold: '길게 눌러 연결해요', chamber: '탄창을 열었어요', link: '구조가 연결됐어요',
+  'practice-timeout': '연습 시간이 끝나서 새 탄창을 받았어요.'
 };
 
 export function createPad(ctx) {
@@ -36,7 +37,10 @@ export function createPad(ctx) {
         <b>내가 조준당하고 있어요</b>
       </div>
       <button type="button" class="bc-trigger" aria-label="발사">
-        <span class="bc-radar" aria-hidden="true"><i class="bc-dot"></i><span class="bc-targets"></span></span>
+        <span class="bc-radar" aria-hidden="true">
+          <svg class="bc-trail" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline /></svg>
+          <i class="bc-dot"></i><span class="bc-targets"></span>
+        </span>
         <span class="bc-readout"><span class="bc-charge-strip" aria-hidden="true"></span><strong></strong><span class="bc-hint"></span></span>
       </button>
       <progress class="bc-recovery-meter" hidden></progress>
@@ -60,7 +64,9 @@ export function createPad(ctx) {
   ctx.root.append(panel);
   const area = $('.bc-trigger');
   const range = $('.bc-range');
+  const radar = $('.bc-radar');
   const dot = $('.bc-dot');
+  const trail = $('.bc-trail polyline');
   const dots = $('.bc-targets');
   const count = $('.bc-recovery-meter');
   const notice = $('.bc-notice');
@@ -74,8 +80,10 @@ export function createPad(ctx) {
   const pulses = [];
   let toastTimer, flashTimer;
   let ready = false;
-  let touch = !calibration.some(({ kind, zero }) => kind === 'aim-center' && zero) || calibration.some(({ skipped }) => skipped);
+  const sim = new URLSearchParams(location.search).get('sim') === '1';
+  let touch = sim || !calibration.some(({ kind, zero }) => kind === 'aim-center' && zero) || calibration.some(({ skipped }) => skipped);
   let aim = [0, 0];
+  const trailPoints = [];
   let finger;
   let lastShot = -Infinity;
   let beat = 0;
@@ -113,10 +121,13 @@ export function createPad(ctx) {
   }
 
   function aimAt(event) {
-    const box = area.getBoundingClientRect();
+    const box = radar.getBoundingClientRect();
     aim = [limit(2 * (event.clientX - box.left) / box.width - 1), limit(2 * (event.clientY - box.top) / box.height - 1)];
     ctx.setValues(aim);
     xy(dot, aim);
+    trailPoints.push(aim.map((value) => (value + 1) * 50).join(','));
+    if (trailPoints.length > 8) trailPoints.shift();
+    trail.setAttribute('points', trailPoints.join(' '));
   }
 
   function send(type, fields = {}) {
@@ -157,7 +168,10 @@ export function createPad(ctx) {
     if (!ready || finger || event.button !== 0) return;
     area.setPointerCapture(event.pointerId);
     const recovery = state.mode === 'ready' ? null : state.mode;
-    if (touch && !recovery) aimAt(event);
+    if (touch && !recovery) {
+      trailPoints.length = 0;
+      aimAt(event);
+    }
     finger = { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), drag: false, recovery };
     range.dataset.pressed = 'true';
     if (!recovery) {
@@ -260,15 +274,13 @@ export function createPad(ctx) {
     warning.hidden = state.warning === null || state.warning === undefined || state.wipe || mode === 'down';
     if (!warning.hidden) circle.style.strokeDasharray = `${state.warning} 1`;
     panel.toggleAttribute('data-threat', !warning.hidden);
-    if (!finger || !touch) {
-      aim = state.aim || aim;
-      xy(dot, aim);
-    }
+    xy(dot, aim);
     renderTargets();
   }
 
   const unsubscribe = ctx.onMessage((message) => {
     if (message.type === 'status') {
+      if (!ready || !message.touch || message.touch !== touch) aim = message.aim ?? aim;
       ready = true;
       touch = message.touch;
       state = message;
@@ -296,7 +308,7 @@ export function createPad(ctx) {
   });
 
   render();
-  send('ready');
+  send('ready', { touch });
   return {
     dispose() {
       options.abort();

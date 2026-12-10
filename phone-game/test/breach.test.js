@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import game from '../src/games/breach/game.js';
-import { characterMotion, entranceFor } from '../src/games/breach/motion.js';
+import { characterMotion, droneFlight, entranceFor } from '../src/games/breach/motion.js';
 import { createQualityController, QUALITY } from '../src/games/breach/quality.js';
 import { placeLabel, playerLabelSides, targetLabelSides } from '../src/games/breach/labels.js';
 import { HAPTICS } from '../src/games/breach/sound.js';
@@ -39,7 +39,8 @@ test('한 발과 열 번의 장전을 안전하게 연습하고 실전에서는 
   recover(mission, player, 1);
   assert.equal(player.practice, 'ready');
   assert.equal(ally.practice, 'aim');
-  advance(mission, WARMUP_SECONDS);
+  const [endPractice] = advance(mission, WARMUP_SECONDS);
+  assert.deepEqual(endPractice.incomplete, [ally]);
   assert.equal(ally.hp, mission.settings.hp);
   assert.equal(ally.practice, null);
   assert.equal(player.ammo, MAGAZINE);
@@ -67,7 +68,7 @@ test('네 구역의 모든 인원에서 적은 최대 네 대이고 공격 유�
   for (const count of [1, 2, 3, 4]) for (const floor of [0, 1, 2, 3]) for (const wave of [0, 1]) {
     const targets = encounter(floor, wave, count, 'normal');
     const enemies = targets.filter(({ kind }) => kind !== 'civilian');
-    assert.ok(enemies.length >= 2 && enemies.length <= 4);
+    assert.ok(enemies.length >= 1 && enemies.length <= 4);
     for (const enemy of enemies) {
       found.add(enemy.archetype);
       assert.ok(enemy.attack > enemy.windup + 1);
@@ -77,6 +78,34 @@ test('네 구역의 모든 인원에서 적은 최대 네 대이고 공격 유�
   assert.equal(game.variant({ difficulty: 'hard' }), 'hard');
   assert.equal(game.variant({ difficulty: 'unknown' }), 'normal');
   assert.ok(createMission([1], { difficulty: 'easy' }).reserve > createMission([1], { difficulty: 'hard' }).reserve);
+});
+
+test('혼자 시작하면 돌격 로봇 한 대가 나오고 15초 동안 버틸 여유가 있어요', () => {
+  for (const difficulty of ['easy', 'normal', 'hard']) {
+    const mission = fight([1], { difficulty });
+    assert.deepEqual(mission.targets.map(({ archetype }) => archetype), ['runner']);
+    for (let i = 0; i < 150; i++) advance(mission, .1);
+    assert.ok(mission.players[0].hp > 0);
+    assert.equal(mission.wipe, 0);
+  }
+});
+
+test('돌격 로봇은 진입과 엄폐 사이에 깊이도 이동하고 드론은 옥상에서 선회해요', () => {
+  const [runner] = encounter(0, 0, 1, 'normal');
+  const pose = (age) => characterMotion(runner, 0, 0, age, age);
+  const first = pose(.03);
+  const arrived = pose(1.52);
+  const second = pose(3.9);
+  const returned = pose(8.3);
+  assert.ok(Math.abs(arrived.moveX - first.moveX) > 6);
+  assert.ok(arrived.moveZ - first.moveZ > 3);
+  assert.ok(Math.abs(second.moveX - arrived.moveX) > 2);
+  assert.ok(second.moveZ - arrived.moveZ > 1.8);
+  assert.ok(second.moveZ - returned.moveZ > 1.2);
+  const before = droneFlight(0);
+  const after = droneFlight(2.55);
+  assert.ok(Math.abs(before.x - after.x) > 2);
+  assert.ok(Math.abs(before.z - after.z) > 1.8);
 });
 
 test('첫 로비 이후 구조 대상은 사선을 가로질러 움직여요', () => {
@@ -89,7 +118,7 @@ test('첫 로비 이후 구조 대상은 사선을 가로질러 움직여요', (
 });
 
 test('방패는 몸통과 닫힌 렌즈를 막고 열린 렌즈에는 약점 피해를 받아요', () => {
-  const mission = fight();
+  const mission = fight([1, 2]);
   const [player] = mission.players;
   const [shield] = mission.targets;
   assert.equal(shoot(mission, player, { target: shield, weak: true }).kind, 'blocked');
@@ -274,8 +303,7 @@ test('마지막 적에게 피격 정지와 짧은 슬로 모션을 적용하고 
   assert.equal(m.result, 'clear');
   assert.equal(m.zones, 8);
   const last = fight();
-  const [shield, runner] = last.targets;
-  shield.hp = 0;
+  const [runner] = last.targets;
   shoot(last, last.players[0], { target: runner, weak: true });
   const clock = last.clock;
   advance(last, .15);
