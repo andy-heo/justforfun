@@ -139,8 +139,30 @@ const spanOf = (event) => {
   return [Math.min(...steps), Math.max(...steps)];
 };
 
+function hitBurst(g, x, y, age, grade, color, scale) {
+  const progress = age / .34;
+  if (progress < 0 || progress >= 1 || grade === 'auto') return;
+  const perfect = grade === 'perfect';
+  const miss = grade === 'miss';
+  g.save();
+  g.globalAlpha = (1 - progress) * .82;
+  const radius = scale * (1.4 + 2.2 * progress);
+  const paint = miss ? '#856c78' : perfect ? '#af6e24' : color;
+  g.strokeStyle = paint;
+  g.lineWidth = scale * .17;
+  g.beginPath(); g.arc(x, y, radius, 0, Math.PI * 2); g.stroke();
+  for (let i = 0; i < (perfect ? 8 : 4); i++) {
+    const angle = i * Math.PI / (perfect ? 4 : 2) + .21;
+    const gap = scale * (2 + progress * 2.8);
+    const px = x + Math.cos(angle) * gap;
+    const py = y + Math.sin(angle) * gap;
+    dot(g, px, py, scale * (perfect ? .26 : .19), paint);
+  }
+  g.restore();
+}
+
 function drawMeasure(g, measure, layout) {
-  const { xAt, y, s, state, beat, spb, color, computer, yForMark, meter, instrument } = layout;
+  const { xAt, y, s, state, beat, spb, color, computer, yForMark, meter, instrument, minHead, action, now } = layout;
   const stems = new Map();
   for (const group of measure.beams) {
     const steps = group.flatMap(spanOf);
@@ -200,8 +222,12 @@ function drawMeasure(g, measure, layout) {
     let column = 0;
     heads.forEach((head, i) => {
       shifted = !shifted && head.step - heads[i - 1]?.step === 1;
-      const hx = x + (shifted ? (up ? 1.57 : -1.57) * s : 0);
+      const late = beat * spb - head.note.t;
+      const missed = state?.[head.note.i] === 2;
+      const shake = missed && late > 0 && late < .42 ? Math.sin(late * 93) * (.42 - late) * s : 0;
+      const hx = x + (shifted ? (up ? 1.57 : -1.57) * s : 0) + shake;
       const hy = y - head.step * s;
+      const headWidth = Math.max(minHead, (event.denominator === 1 ? 1.13 : .96) * s);
       const ink = headColor(head, state, beat, spb, color, computer);
       const result = state?.[head.note.i];
       if (result === 1) {
@@ -215,16 +241,16 @@ function drawMeasure(g, measure, layout) {
         lastMark = head.step;
       }
       if (head.cross) {
-        line(g, hx - s * .77, hy - s * .73, hx + s * .77, hy + s * .73, ink, s * .28);
-        line(g, hx + s * .77, hy - s * .73, hx - s * .77, hy + s * .73, ink, s * .28);
+        line(g, hx - Math.max(minHead, s * .77), hy - s * .73, hx + Math.max(minHead, s * .77), hy + s * .73, ink, s * .28);
+        line(g, hx + Math.max(minHead, s * .77), hy - s * .73, hx - Math.max(minHead, s * .77), hy + s * .73, ink, s * .28);
       } else {
         g.fillStyle = g.strokeStyle = ink;
         g.lineWidth = s * .28;
         g.beginPath();
-        g.ellipse(hx, hy, (event.denominator === 1 ? 1.13 : .96) * s, .69 * s, event.denominator === 1 ? 0 : -.32, 0, Math.PI * 2);
+        g.ellipse(hx, hy, headWidth, .69 * s, event.denominator === 1 ? 0 : -.32, 0, Math.PI * 2);
         if (event.denominator <= 2) g.stroke(); else g.fill();
       }
-      if (event.dots) dot(g, x + s * (heads.some((other) => Math.abs(other.step - head.step) === 1) ? 3.12 : 1.76),
+      if (event.dots) dot(g, x + Math.max(headWidth + s * .56, s * (heads.some((other) => Math.abs(other.step - head.step) === 1) ? 3.12 : 1.76)),
         hy - (head.step % 2 === 0 ? s : 0), s * .26, ink);
       if (result === 1 && !head.cross && event.denominator > 2) {
         g.strokeStyle = '#3f25237d';
@@ -232,6 +258,7 @@ function drawMeasure(g, measure, layout) {
         g.stroke();
       }
       if (result === 2) line(g, hx - s, hy + s * .9, hx + s * 1.1, hy - s * .88, '#992b37', s * .21);
+      if (!event.continuation && action && action.i === head.note.i) hitBurst(g, hx, hy, now - action.at, action.grade, ink, s);
       if (event.tie) {
         const next = xAt(event.at + event.length);
         const ty = hy + (up ? 1 : -1) * s;
@@ -247,22 +274,29 @@ function drawMeasure(g, measure, layout) {
   }
 }
 
-// 같은 박 위치를 네 오선과 지휘선에 써요.
-export function staff(g, page, { x, right, y, s, meter, instrument, beat, spb, state, color, computer, numbers = false }) {
+function staffLines(g, x, right, y, s) {
+  for (let i = 0; i < 5; i++) line(g, x, y - i * 2 * s, right, y - i * 2 * s, STAFF, s * .16);
+}
+
+function signature(g, x, y, s, meter, instrument, key) {
   const drum = instrument === 'drum';
-  const key = drum ? [] : page[0].key;
+  const sig = x + (5.1 + key.length * 1.52) * s;
+  clef(g, x + 2.75 * s, y, s, drum);
+  if (!drum) key.forEach(({ step }, i) => lettering(g, '♯', x + (5.45 + i * 1.52) * s, y - step * s, s * 3.22, INK, 'center', 500));
+  lettering(g, meter, sig + 1.1 * s, y - 6 * s, 4.1 * s, INK, 'center');
+  lettering(g, '4', sig + 1.1 * s, y - 2 * s, 4.1 * s, INK, 'center');
+}
+
+// 같은 박 위치를 네 오선과 지휘선에 써요.
+export function staff(g, page, { x, right, y, s, meter, instrument, beat, spb, state, color, computer, numbers = false, minHead = 0 }) {
   // 드럼도 다른 악기와 세로줄 위치가 같아요.
-  const sig = x + (5.1 + page[0].key.length * 1.52) * s;
   const firstBar = x + (8.7 + page[0].key.length * 1.52) * s;
   const measureW = (right - firstBar) / (page.length + .42 / meter);
   const beatW = measureW / meter;
   const playhead = firstBar + (beat - page[0].index * meter + .42) * beatW;
   if (beat >= page[0].index * meter && playhead <= right) box(g, playhead - beatW * .24, y - 9.5 * s, beatW * .48, 12 * s, 2, 'rgba(186,106,60,.10)');
-  for (let i = 0; i < 5; i++) line(g, x, y - i * 2 * s, right, y - i * 2 * s, STAFF, s * .16);
-  clef(g, x + 2.75 * s, y, s, drum);
-  key.forEach(({ step }, i) => lettering(g, '♯', x + (5.45 + i * 1.52) * s, y - step * s, s * 3.22, INK, 'center', 500));
-  lettering(g, meter, sig + 1.1 * s, y - 6 * s, 4.1 * s, INK, 'center');
-  lettering(g, '4', sig + 1.1 * s, y - 2 * s, 4.1 * s, INK, 'center');
+  staffLines(g, x, right, y, s);
+  signature(g, x, y, s, meter, instrument, page[0].key);
 
   for (const [i, measure] of page.entries()) {
     const left = firstBar + i * measureW;
@@ -271,8 +305,38 @@ export function staff(g, page, { x, right, y, s, meter, instrument, beat, spb, s
     if (numbers) lettering(g, String(measure.index + 1), left + s * .4, y - 10.8 * s, s * 1.8, '#795846');
     const markY = y - 14.2 * s;
     if (instrument === 'guitar') lettering(g, measure.chord.replace('#', '♯').replace('b', '♭'), left + .65 * s, markY - (numbers ? 2 : 1.6) * s, s * 2.6);
-    drawMeasure(g, measure, { xAt, y, s, state, beat, spb, color, computer, yForMark: markY + .45 * s, meter, instrument });
+    drawMeasure(g, measure, { xAt, y, s, state, beat, spb, color, computer, yForMark: markY + .45 * s, meter, instrument, minHead });
   }
   line(g, right, y - 8 * s, right, y, INK, .29 * s);
   return playhead;
+}
+
+// 조표와 박자표는 고정하고 모든 파트가 같은 박 속도로 흘러가요.
+export function scrollingStaff(g, measures, layout) {
+  const { x, start, right, y, s, meter, instrument, beat, beatW, scrollBeat, leftBar, rightBar, numbers } = layout;
+  const base = start + 5 - scrollBeat * beatW;
+  const current = measures[Math.floor(beat / meter)];
+  staffLines(g, x, right, y, s);
+  signature(g, x, y, s, meter, instrument, current.key);
+  line(g, start, y - 8 * s, start, y, '#9c7e5d', .2 * s);
+  g.save();
+  g.beginPath();
+  g.rect(start + 1, y - 18.5 * s, right - start - 1, 23 * s);
+  g.clip();
+  for (let i = leftBar; i <= rightBar; i++) {
+    const measure = measures[i];
+    const left = base + measure.index * meter * beatW;
+    const xAt = (at) => left + (at + .42) * beatW;
+    line(g, left, y - 8 * s, left, y, STAFF, s * .2);
+    if (numbers) lettering(g, measure.index + 1, left + s * .4, y - 11.3 * s, s * 2.1, '#795846');
+    const markY = y - 13.3 * s;
+    if (instrument === 'guitar') lettering(g, measure.chord.replace('#', '♯').replace('b', '♭'), left + .65 * s, markY - 2.2 * s, s * 2.6);
+    drawMeasure(g, measure, { ...layout, xAt, yForMark: markY + .5 * s });
+    if (i === measures.length - 1) {
+      const end = left + (meter + .42) * beatW;
+      line(g, end - 5, y - 8 * s, end - 5, y, INK, s * .19);
+      line(g, end, y - 8 * s, end, y, INK, s * .44);
+    }
+  }
+  g.restore();
 }

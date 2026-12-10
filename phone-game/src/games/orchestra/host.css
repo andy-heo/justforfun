@@ -1,0 +1,189 @@
+.orch-host-ui > [hidden] { display: none !important; }
+
+.orch-concert {
+  --concert-edge: #d0a66e;
+  --concert-surface: #271e35;
+  --concert-muted: #e6cbaa;
+}
+
+.orch-concert-header,
+.orch-station,
+.orch-curtain-call {
+  color: #fff4de;
+  border: 2px solid var(--concert-edge);
+  box-shadow: 0 4px 0 #160e1b, inset 0 0 0 2px #291b2d;
+  background: linear-gradient(135deg, #35253b, #252139);
+}
+
+.orch-concert-header {
+  position: absolute;
+  inset: 50px 62px auto;
+  height: 75px;
+  padding: 7px 19px 14px;
+  display: grid;
+  grid-template-columns: minmax(370px, 1fr) 282px 114px 86px;
+  align-items: center;
+  gap: 22px;
+}
+
+.orch-concert-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.orch-concert-title h1 { margin: 0; font-size: 27px; line-height: 1.15; }
+.orch-concert .pixel-badge { background: #241c30; border-color: #9d7790; color: #ffdeaa; }
+.orch-concert-rating > span { display: block; font-size: 17px; color: #f0dac0; }
+.orch-concert-rating progress { height: 21px; border-color: var(--concert-edge); margin-top: 3px; }
+.orch-ensemble-grade { text-align: center; }
+.orch-ensemble-grade strong { color: #a6efc9; }
+.orch-concert-track { position: absolute; inset: auto 0 0; }
+.orch-concert-track progress { height: 10px; border: 0; padding: 0; }
+.orch-concert-track i { position: absolute; top: -3px; height: 12px; border-left: 3px solid #ffdd98; }
+
+.orch-marquee {
+  position: absolute;
+  inset: 398px 95px auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.orch-marquee .pixel-badge { font-size: 17px; }
+
+.orch-stations {
+  position: absolute;
+  inset: 434px 90px auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.orch-station {
+  position: relative;
+  padding: 7px 13px 9px;
+  min-height: 109px;
+  background: linear-gradient(145deg, #2d2336ef, #201728f2);
+  border-color: var(--player-color);
+  border-top-width: 4px;
+}
+.orch-station.orch-computer { border-color: #9d977f; background: #221e29e8; }
+.orch-station.orch-streak { box-shadow: 0 0 23px -4px var(--player-color), 0 4px #150d1b; }
+.orch-station-head, .orch-station-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+.orch-station-head > strong { font-size: 22px; white-space: nowrap; }
+.orch-station-head .pixel-player {
+  max-width: 62%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.orch-station-head .pixel-player::before { display: inline-block; margin-right: 6px; }
+.orch-station-stats { margin-block: 2px; }
+.orch-accuracy { font-size: 30px; color: #fff5d9; line-height: 1.14; }
+.orch-combo { font-size: 21px; color: var(--player-color); }
+.orch-computer .orch-accuracy { font-size: 20px; color: #e2cdb2; }
+.orch-next {
+  display: grid; align-items: center;
+  grid-template-columns: minmax(103px, max-content) 1fr;
+  gap: 12px;
+  font-size: 17px;
+  color: var(--cue-color);
+}
+.orch-next progress { height: 11px; border-width: 1px; border-color: #857185; background: #1b1625; }
+.orch-next progress::-webkit-progress-value { background: var(--cue-color); }
+.orch-next progress::-moz-progress-bar { background: var(--cue-color); }
+.orch-station-pop {
+  position: absolute;
+  top: 283px;
+  left: 50%;
+  z-index: 1;
+  font-size: 34px;
+  white-space: nowrap;
+  color: #ffedab;
+  text-shadow: 3px 3px 0 #291429, -2px 2px 0 #291429, 0 -2px 0 #291429;
+}
+.orch-station-pop[data-grade=good] { color: #b9f3d6; }
+.orch-station-pop[data-grade=miss] { color: #ead2d7; }
+.orch-station-pop[data-grade=streak] { color: var(--player-color); }
+.orch-count-label { position: absolute; top: 60%; left: 50%; translate: -50% 0; font-size: 18px !important; }
+
+.orch-concert[data-display=score] .orch-marquee { inset: 134px 74px auto; }
+.orch-concert[data-display=score] .orch-stations {
+  inset: 207px auto auto 81px;
+  width: 220px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+}
+.orch-concert[data-display=score] .orch-station {
+  height: 136px;
+  padding: 7px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: linear-gradient(125deg, #463047, #291f37);
+}
+.orch-concert[data-display=score] .orch-station.orch-computer { background: linear-gradient(125deg, #3d3340, #29232e); }
+.orch-concert[data-display=score] .orch-station-head { display: grid; gap: 2px; justify-content: stretch; }
+.orch-concert[data-display=score] .orch-station-head > strong { font-size: 20px; line-height: 1.05; color: #f8d9a2; }
+.orch-concert[data-display=score] .orch-station-head .pixel-player { max-width: 100%; width: fit-content; font-size: 19px; padding: 1px 6px; }
+.orch-concert[data-display=score] .pixel-player .room-avatar { width: 26px; height: 25px; font-size: 21px; }
+.orch-concert[data-display=score] .orch-marker-name { overflow: hidden; text-overflow: ellipsis; }
+.orch-concert[data-display=score] .orch-station-stats { margin: 0; }
+.orch-concert[data-display=score] .orch-accuracy { line-height: 1; }
+.orch-concert[data-display=score] .orch-combo { font-size: 16px; }
+.orch-concert[data-display=score] .orch-next { grid-template-columns: max-content 1fr; gap: 8px; font-size: 14px; line-height: 1.1; }
+.orch-concert[data-display=score] .orch-station-pop {
+  top: 112px;
+  left: 284px;
+  font-size: 21px;
+  color: #fff1bb;
+  text-shadow: 1px 2px 0 #321c27, -1px 1px 0 #321c27, 1px -1px 0 #321c27;
+}
+
+.orch-curtain-call { width: min(1120px, 88%); z-index: 1; padding: 20px 28px; }
+.orch-curtain-call h2 { font-size: 36px; }
+.orch-curtain-call .orch-big-grade { font-size: 106px; margin: 3px 0; animation: orch-grade-stamp .42s steps(6, end) both; }
+
+.orch-curtain-call[data-finale=D] .orch-big-grade::after {
+  content: ''; display: inline-block; width: 70px; height: 82px; vertical-align: middle; margin-left: 19px;
+  background:
+    radial-gradient(circle at 30px 25px,#44304a 2px,transparent 3px),
+    radial-gradient(circle at 43px 25px,#44304a 2px,transparent 3px),
+    radial-gradient(ellipse at 36px 32px,#a65648 4px,transparent 5px),
+    radial-gradient(circle at 36px 59px,#835970 3px,transparent 4px),
+    linear-gradient(#b35668,#b35668) center 43px / 39px 7px no-repeat,
+    radial-gradient(ellipse 20px 19px at 36px 28px,#fff4e5 92%,transparent 100%),
+    radial-gradient(ellipse 31px 22px at 36px 62px,#e9e7ef 92%,transparent 100%),
+    linear-gradient(#604860,#604860) center 7px / 28px 13px no-repeat;
+}
+.orch-stars { color: #ffd280; font-size: 46px; letter-spacing: .24em; line-height: 1.12; }
+.orch-history { width: 47%; height: 36px; background: #251b2d; margin-top: 8px; border: 1px solid #805c72; }
+.orch-goal-recap { color: #f3d7a1; margin: 3px 0; font-size: 18px; }
+.orch-curtain-call .orch-player-cards { margin-top: 12px; }
+.orch-curtain-call .orch-player-cards article { gap: 5px; padding: 8px; border-color: #987884; background: #251c34; }
+.orch-award { font-size: 15px; min-height: 22px; color: #ffe097; }
+
+.orch-confetti { position: absolute; inset: 0; overflow: hidden; z-index: 2; pointer-events: none; }
+.orch-confetti b {
+  position: absolute; width: 10px; height: 7px; left: var(--x); top: -12px;
+  animation: orch-confetti-drop 1.9s var(--delay) ease-out both;
+}
+@keyframes orch-confetti-drop {
+  from { transform: translateY(0) rotate(0); opacity: 1; }
+  to { transform: translateY(880px) rotate(var(--turn)); opacity: 0; }
+}
+@keyframes orch-grade-stamp {
+  0% { transform: translateY(-65px) scale(1.42) rotate(-10deg); }
+  61% { transform: translateY(7px) scale(.9) rotate(4deg); }
+  100% { transform: translateY(0) scale(1) rotate(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orch-confetti, .orch-confetti b { display: none; }
+  .orch-curtain-call .orch-big-grade { animation: none; }
+}

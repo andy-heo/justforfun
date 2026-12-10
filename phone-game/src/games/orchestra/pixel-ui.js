@@ -1,3 +1,4 @@
+import { avatarIcon } from '../../platform/player-avatar.js';
 import { element } from '../../platform/ui.js';
 import { drawIcon } from './stage.js';
 import '../../platform/pixel.css';
@@ -8,8 +9,10 @@ export function setText(node, value) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-export function playerBadge(color, text) {
-  const marker = element('span', 'pixel-badge pixel-player', text);
+export function playerBadge(color, text, avatar) {
+  const marker = element('span', 'pixel-badge pixel-player');
+  if (avatar) marker.append(avatarIcon(avatar));
+  marker.append(element('span', 'orch-marker-name', text));
   marker.style.setProperty('--player-color', color);
   return marker;
 }
@@ -57,7 +60,7 @@ export function countdown() {
   };
 }
 
-const FEEDBACK = { perfect: '완벽!', good: '좋아요', miss: '놓쳤어요' };
+const FEEDBACK = { perfect: '완벽!', good: '좋아요', miss: '놓쳤어요', offbeat: '박자를 맞춰요' };
 export function feedback() {
   const toast = element('span', 'pixel-toast orch-feedback');
   toast.hidden = true;
@@ -66,7 +69,7 @@ export function feedback() {
     update(grade) {
       toast.hidden = !grade;
       if (grade) {
-        toast.dataset.tone = grade === 'miss' ? 'warning' : 'good';
+        toast.dataset.tone = grade === 'miss' || grade === 'offbeat' ? 'warning' : 'good';
         setText(toast, FEEDBACK[grade]);
       }
     }

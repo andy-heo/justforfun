@@ -1,7 +1,8 @@
 // 크리스마스 오케스트라 폰 화면. 악기마다 다른 리듬 게임이고, 폰에서는 소리가 나지 않아요.
 // 폰은 호스트 시계를 추정해서(ClockEstimator) 자기 화면의 음표를 흘려보내고, 판정해서 호스트에 알려요.
 
-import { buildChart } from './chart.js';
+import { buildSetlist } from './setlist.js';
+import { FEEDBACK_MS, FINALE_HAPTICS } from './concert.js';
 import { ClockEstimator, estimateLatency } from './clock.js';
 import { PartJudge, Score, windowsFor } from './judge.js';
 import { difficultyById } from './songs.js';
@@ -16,6 +17,7 @@ const GUIDE = {
   bell: ['박자에 맞춰 폰을 흔들어요', '흔들기 어려우면 종을 눌러도 돼요']
 };
 const NAMES = { piano: '피아노', drum: '드럼', guitar: '기타', bell: '종' };
+let savedLatency = 0;
 const now = () => performance.now() / 1000;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 // 이벤트가 만들어진 시각(초). 어떤 브라우저는 에포크 시각을 줘서 걸러내요.
@@ -35,7 +37,7 @@ export function createPad(ctx) {
   canvas.className = 'orch-canvas';
   wrap.append(canvas);
   ctx.root.append(wrap);
-  const drawHud = createPadHud(wrap, inst, color, NAMES[inst], GUIDE[inst]);
+  const drawHud = createPadHud(wrap, inst, color, NAMES[inst], GUIDE[inst], ctx.player);
   const g = canvas.getContext('2d');
   let W = 0;
   let H = 0;
@@ -62,11 +64,17 @@ export function createPad(ctx) {
   let judge = null;
   let difficulty = difficultyById('normal');
   let T0 = null;
-  let latency = 0;
-  let mode = inst === 'bell' ? 'tap' : 'tap';
+  let pauseAt = null;
+  let wirePaused = null;
+  let pauseT0 = null;
+  let latency = savedLatency;
+  const mode = inst === 'bell' && ctx.sensors.motion ? 'shake' : 'tap';
   const score = new Score();
-  let tune = null;
-  let tuneText = '';
+  let chapter = -1;
+  let countTaps = [];
+  let calibrated = false;
+  let lastBuzz = -Infinity;
+  const hapticTimers = [];
   let final = null;
   let meter = 0;
   let grade = '–';
@@ -88,6 +96,20 @@ export function createPad(ctx) {
   };
   const songAt = (host) => host - T0 - latency;
 
+  const isPaused = () => wirePaused ?? ctx.paused;
+
+  function readPause() {
+    if (isPaused()) {
+      if (pauseAt === null) { pauseAt = hostTime(); pauseT0 = T0; }
+      return true;
+    }
+    if (pauseAt !== null) {
+      if (T0 !== null && T0 === pauseT0) T0 += hostTime() - pauseAt;
+      pauseAt = null;
+    }
+    return false;
+  }
+
   function sendSync() {
     syncCount++;
     ctx.send({ type: 'sync', k: syncCount, c: now() });
@@ -95,9 +117,13 @@ export function createPad(ctx) {
 
   // ── 호스트가 보내는 말 ───────────────────────────────────
   function applySetup(message) {
-    const rebuilt = !chart || chart.song.id !== message.song || chart.difficulty.id !== message.difficulty;
+    const nextChapter = message.chapter ?? 0;
+    const rebuilt = !chart || chapter !== nextChapter || chart.song.id !== message.song || chart.difficulty.id !== message.difficulty;
     if (rebuilt) {
-      chart = buildChart(message.song, message.difficulty);
+      chapter = nextChapter;
+      chart = buildSetlist(message.program ?? message.song, message.difficulty)[chapter];
+      holds.clear();
+      pointers.clear();
       difficulty = chart.difficulty;
       part = chart.parts[inst];
       drawInstrument = createPadArt(chart, inst);
@@ -105,15 +131,17 @@ export function createPad(ctx) {
       tickIndex = 0;
     }
     setup = message;
+    if (typeof message.paused === 'boolean') wirePaused = message.paused;
     T0 = Number.isFinite(message.T0) ? message.T0 : null;
-    latency = Number.isFinite(message.latency) ? message.latency : 0;
-    if (message.mode === 'shake' || message.mode === 'tap') mode = message.mode;
+    if (Number.isFinite(message.latency)) latency = message.latency;
     sub = message.sub === true;
     meter = message.meter ?? meter;
     grade = message.grade ?? grade;
     if (rebuilt) {
       const s = message.stats ?? {};
-      Object.assign(score, { perfect: s.perfect ?? 0, good: s.good ?? 0, miss: s.miss ?? 0, combo: s.combo ?? 0, maxCombo: s.maxCombo ?? 0, earned: s.earned ?? 0 });
+      for (const key of ['perfect', 'good', 'miss', 'combo', 'maxCombo', 'earned', 'expected', 'perfectStreak', 'bestPerfect']) {
+        score[key] = s[key] ?? 0;
+      }
     }
     phase = message.phase === 'finale' ? 'final' : message.phase;
     if (phase === 'play' && T0 !== null) {
@@ -121,15 +149,22 @@ export function createPad(ctx) {
       tickIndex = part.findIndex((note) => note.t > songAt(hostTime()) - .05);
       if (tickIndex < 0) tickIndex = part.length;
     }
-    if (message.tune) beginTune(message.tune);
   }
 
-  function beginTune(message) {
-    phase = 'tune';
-    tuneText = '';
-    if (inst === 'bell' && ctx.sensors.motion) mode = 'shake';
-    tune = { ...message, taps: [], shakes: [], pressed: [], done: false };
-    if (!ctx.sensors.motion && inst === 'bell') mode = 'tap';
+  function vibrate(kind) {
+    const at = now();
+    if (at - lastBuzz < .08) return;
+    lastBuzz = at;
+    ctx.vibrate(FEEDBACK_MS[kind]);
+  }
+
+  function finaleBuzz(grade) {
+    const rhythm = FINALE_HAPTICS[grade] ?? FINALE_HAPTICS.C;
+    let offset = 0;
+    rhythm.forEach((ms, i) => {
+      if (i % 2 === 0) hapticTimers.push(setTimeout(() => ctx.vibrate(ms), offset));
+      offset += ms;
+    });
   }
 
   const stopMessages = ctx.onMessage((message) => {
@@ -137,7 +172,7 @@ export function createPad(ctx) {
     if (message.type === 'sync') {
       if (Number.isFinite(message.c) && Number.isFinite(message.h)) clock.add(message.c, message.h, now());
     } else if (message.type === 'setup') applySetup(message);
-    else if (message.type === 'tune') beginTune(message);
+    else if (message.type === 'pause') wirePaused = message.paused === true;
     else if (message.type === 'meter') {
       meter = message.meter ?? meter;
       grade = message.grade ?? grade;
@@ -145,23 +180,28 @@ export function createPad(ctx) {
     } else if (message.type === 'final') {
       final = message;
       phase = 'final';
-      ctx.vibrate(80);
+      finaleBuzz(final.ensemble);
     }
   });
 
   // ── 연주 입력 → 판정 ────────────────────────────────────
   function act(local, lane = null, dir = null) {
+    if (readPause()) return null;
     const host = hostTime(local);
-    if (phase === 'tune' && tune && !tune.done) {
-      tune.taps.push(host);
-      flashes.push({ lane: lane ?? 0, at: now(), grade: 'tune' });
-      ctx.vibrate(12);
+    if (phase !== 'play' || T0 === null || !judge || sub) return null;
+    if (host < T0 - judge.windows.good) {
+      if (!chapter && host >= T0 - chart.countIn - .22) countTaps.push(host);
+      flashes.push({ lane: lane ?? 0, at: now(), grade: 'tap' });
+      vibrate('tap');
       return null;
     }
-    if (phase !== 'play' || T0 === null || !judge || sub) return null;
     const result = judge.hit(songAt(host), lane, dir);
     if (!result) {
-      ripple = { at: now(), lane };
+      ripple = { at: now(), lane: lane ?? 0 };
+      flashes.push({ ...ripple, grade: 'offbeat' });
+      pop = { grade: 'offbeat', at: ripple.at };
+      if (ripple.at - lastBuzz >= .12) ctx.send({ type: 'offbeat' });
+      vibrate('offbeat');
       return null;
     }
     const gradeName = result.grade;
@@ -169,7 +209,7 @@ export function createPad(ctx) {
     ctx.send({ type: 'hit', i: result.i, g: gradeName === 'perfect' ? 'p' : 'g', dt: Math.round(result.dt * 1000) });
     pop = { grade: gradeName, at: now() };
     flashes.push({ lane: lane ?? 0, at: now(), grade: gradeName });
-    ctx.vibrate(gradeName === 'perfect' ? 18 : 10);
+    vibrate(gradeName);
     return result;
   }
 
@@ -180,27 +220,21 @@ export function createPad(ctx) {
       score.add('miss');
       pop = { grade: 'miss', at: now() };
       ctx.send({ type: 'miss', i });
+      vibrate('miss');
     }
   }
 
-  function finishTune() {
-    if (!tune || tune.done || now() + estimate() < tune.start + tune.count * tune.interval + .45) return;
-    tune.done = true;
-    const clicks = Array.from({ length: tune.count }, (_, k) => tune.start + k * tune.interval);
-    let result;
-    if (inst === 'bell') {
-      const shaken = estimateLatency(tune.shakes, clicks, tune.interval);
-      const pressed = estimateLatency(tune.pressed, clicks, tune.interval);
-      if (shaken.ok) { mode = 'shake'; result = shaken; }
-      else if (pressed.ok) { mode = 'tap'; result = pressed; }
-      else result = shaken.n >= pressed.n ? shaken : pressed;
-    } else result = estimateLatency(tune.taps, clicks, tune.interval);
-    if (result.ok) latency = result.latency;
-    tuneText = result.ok
-      ? `맞췄어요! ${latency >= 0 ? '+' : '−'}${Math.round(Math.abs(latency) * 1000)}ms`
-      : tune.attempt > 1 ? '기본 박자로 해요' : '박자를 못 찾았어요. 다시 해 봐요';
-    ctx.vibrate(result.ok ? 40 : 15);
-    ctx.send({ type: 'tuned', ok: result.ok, latency: result.ok ? latency : 0, n: result.n, spread: result.spread, mode });
+  function sampleCountIn() {
+    if (calibrated || !chart || T0 === null || hostTime() < T0 - .18) return;
+    calibrated = true;
+    if (countTaps.length < 3) return;
+    const clicks = Array.from({ length: chart.beatsPerBar }, (_, i) => T0 - (chart.beatsPerBar - i) * chart.spb);
+    const result = estimateLatency(countTaps, clicks, chart.spb, { maxAbs: .20 });
+    countTaps = [];
+    if (result.ok) {
+      latency = savedLatency = result.latency;
+      ctx.send({ type: 'tuned', latency });
+    }
   }
 
   // ── 입력 연결 ────────────────────────────────────────────
@@ -229,7 +263,6 @@ export function createPad(ctx) {
       const result = act(time, lane);
       pointers.set(event.pointerId, { lane, hold: result && part[result.i].hold ? result.i : null });
       if (result && part[result.i].hold) holds.set(result.i, { pointer: event.pointerId, end: part[result.i].t + part[result.i].dur });
-      if (phase === 'tune') flashes.push({ lane, at: now(), grade: 'tune' });
     } else if (inst === 'drum') {
       act(time, drumAt(x, y));
     } else if (inst === 'guitar') {
@@ -238,11 +271,7 @@ export function createPad(ctx) {
       pointers.set(event.pointerId, { y });
     } else if (inst === 'bell') {
       bellSwing = now();
-      if (phase === 'tune' && tune && !tune.done) {
-        tune.pressed.push(hostTime(time));
-        flashes.push({ lane: 0, at: now(), grade: 'tune' });
-        ctx.vibrate(12);
-      } else if (mode === 'tap') act(time);
+      act(time);
     }
   }
 
@@ -260,7 +289,7 @@ export function createPad(ctx) {
     const info = pointers.get(event.pointerId);
     pointers.delete(event.pointerId);
     if (inst === 'guitar') strum.up();
-    if (info?.hold !== null && info?.hold !== undefined) releaseHold(info.hold, eventTime(event));
+    if (!isPaused() && info?.hold !== null && info?.hold !== undefined) releaseHold(info.hold, eventTime(event));
   }
 
   let swing = null;
@@ -270,7 +299,10 @@ export function createPad(ctx) {
     holds.delete(i);
     const ok = songAt(hostTime(time)) >= hold.end - .3;
     ctx.send({ type: 'rel', i, ok });
-    if (!ok) ctx.vibrate(35);
+    if (!ok) {
+      score.downgrade();
+      vibrate('miss');
+    }
   }
 
   canvas.addEventListener('pointerdown', onDown);
@@ -279,29 +311,18 @@ export function createPad(ctx) {
   canvas.addEventListener('pointercancel', onUp);
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  function actBell(time, shaken) {
-    bellSwing = now();
-    if (phase === 'tune' && tune) {
-      if (!tune.done) {
-        if (shaken) tune.shakes.push(hostTime(time));
-        flashes.push({ lane: 0, at: now(), grade: 'tune' });
-        ctx.vibrate(12);
-      }
-      return;
-    }
-    act(time);
-  }
-
   // 흔들기와 일정한 일: 8ms마다 확인해요.
   function poll() {
     const shakes = ctx.sensors.shakes;
+    if (readPause()) { lastShakes = shakes; return; }
     if (inst === 'bell' && shakes !== lastShakes) {
       const count = (shakes - lastShakes + 65536) % 65536;
       lastShakes = shakes;
-      if (mode === 'shake' || phase === 'tune') for (let i = 0; i < Math.min(count, 2); i++) actBell(now(), true);
+      bellSwing = now();
+      for (let i = 0; i < Math.min(count, 2); i++) act(now());
     }
     lastShakes = shakes;
-    finishTune();
+    sampleCountIn();
     sweepMisses();
     for (const [i, hold] of holds) {
       if (T0 !== null && songAt(hostTime()) >= hold.end) {
@@ -330,10 +351,10 @@ export function createPad(ctx) {
   function housekeeping() {
     const t = now();
     const age = t - started;
-    const gap = age < 1.6 ? .12 : phase === 'play' || phase === 'tune' ? 1.5 : 4;
+    const gap = age < 1.6 ? .12 : phase === 'play' ? 1.5 : 4;
     if (t - lastSync >= gap) { lastSync = t; sendSync(); }
     if (!setup && t - lastHello >= 1.2) { lastHello = t; ctx.send({ type: 'hello' }); }
-    if (phase === 'gather' && clock.ready && t - lastReady >= 1) { lastReady = t; ctx.send({ type: 'ready' }); }
+    if (phase === 'gather' && clock.ready && t - lastReady >= .3) { lastReady = t; ctx.send({ type: 'ready' }); }
   }
   ctx.send({ type: 'hello' });
   lastHello = now();
@@ -362,13 +383,13 @@ export function createPad(ctx) {
     background();
     const time = now();
     const playing = phase === 'play' && T0 !== null && judge;
-    const tv = playing ? visTime() - T0 - latency : 0;
+    const tv = playing ? (pauseAt ?? visTime()) - T0 - latency : 0;
     const countBeat = playing ? -(tv + latency) / chart.spb : 0;
     const n = tv < 0 && countBeat <= chart.beatsPerBar + .3 ? Math.max(1, Math.ceil(countBeat)) : null;
     drawHud({
       phase, score, difficulty, grade, meter, n, step: n === null ? 0 : n - countBeat,
       result: pop && time - pop.at < .6 ? pop.grade : null,
-      substitute: sub, mode, clockReady: clock.ready, tune, tuningText: tuneText, hostTime: hostTime(time), final
+      substitute: sub, mode, clockReady: clock.ready, final
     });
     if (!playing) return;
     g.save();
@@ -392,11 +413,10 @@ export function createPad(ctx) {
       latency: () => latency,
       notes: () => part,
       state: () => judge?.state,
-      songTime: () => (T0 === null ? null : songAt(hostTime())),
+      songTime: () => (T0 === null ? null : songAt(pauseAt ?? hostTime())),
       score: () => ({ ...score, total: score.total(difficulty) }),
       sub: () => sub,
-      tune: () => (tune ? { start: tune.start, interval: tune.interval, count: tune.count, attempt: tune.attempt } : null),
-      tuneText: () => tuneText,
+      chapter: () => chapter,
       offset: estimate,
       rtt: () => clock.rtt
     };
@@ -406,6 +426,7 @@ export function createPad(ctx) {
     dispose() {
       cancelAnimationFrame(frame);
       clearInterval(pollTimer);
+      hapticTimers.forEach(clearTimeout);
       observer.disconnect();
       stopMessages();
       for (const [i] of holds) ctx.send({ type: 'rel', i, ok: false });

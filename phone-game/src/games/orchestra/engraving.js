@@ -113,7 +113,7 @@ export function buildNotation(chart, instrument) {
       });
       spans.forEach((span, i) => measure.events.push({
         ...span, heads: i ? heads.map((head) => ({ ...head, mark: null })) : heads, dir: i ? null : attack.dir,
-        tie: i < spans.length - 1
+        tie: i < spans.length - 1, continuation: i > 0
       }));
       cursor = attack.at + length;
     });

@@ -83,15 +83,22 @@ export class Score {
   combo = 0;
   maxCombo = 0;
   earned = 0;
+  perfectStreak = 0;
+  bestPerfect = 0;
+
+  constructor(expected = 0) { this.expected = expected; }
 
   add(grade, { broken = false } = {}) {
     if (grade === 'miss') {
       this.miss++;
       this.combo = 0;
+      this.perfectStreak = 0;
       return 0;
     }
     const used = broken && grade === 'perfect' ? 'good' : grade;
     this[used]++;
+    this.perfectStreak = used === 'perfect' ? this.perfectStreak + 1 : 0;
+    this.bestPerfect = Math.max(this.bestPerfect, this.perfectStreak);
     const gained = POINTS[used] * comboMultiplier(this.combo);
     this.earned += gained;
     this.combo++;
@@ -104,6 +111,7 @@ export class Score {
     if (this.perfect === 0) return;
     this.perfect--;
     this.good++;
+    this.perfectStreak = 0;
     this.earned = Math.max(0, this.earned - 40);
   }
 
@@ -115,8 +123,9 @@ export class Score {
 
   // 지금까지 센 음표 기준으로 낼 수 있었던 최고점 대비 점수 비율 (0~1).
   get ratio() {
-    const ideal = idealTotal(this.counted);
-    return ideal ? Math.min(1, this.earned / ideal) : 0;
+    const total = Math.max(this.expected, this.counted);
+    const correct = this.perfect + this.good * .6;
+    return total ? (correct * .92 + this.maxCombo * .08) / total : 0;
   }
 
   total(difficulty) {
@@ -141,7 +150,8 @@ export const GRADES = [['S', .93], ['A', .84], ['B', .7], ['C', .52], ['D', 0]];
 export function ensembleGrade(scores) {
   const counted = scores.reduce((sum, score) => sum + score.counted, 0);
   if (!counted) return { letter: '–', value: 0 };
-  const value = scores.reduce((sum, score) => sum + score.accuracy * score.counted, 0) / counted;
+  const played = scores.filter((score) => score.counted);
+  const value = played.reduce((sum, score) => sum + score.accuracy, 0) / played.length;
   // 한 명이라도 너무 못 맞추면 한 단계 아래로 내려가요.
   const weakest = Math.min(...scores.filter((score) => score.counted).map((score) => score.accuracy));
   let index = GRADES.findIndex(([, min]) => value >= min);

@@ -1,8 +1,8 @@
 import { buildNotation, scorePages } from './engraving.js';
-import { drumSet, ellipse, guitar, handbell, pianoKeys } from './instruments.js';
+import { drumSet, ellipse, guitar, handbell } from './instruments.js';
+import { PIANO_COLORS as LANES } from './concert.js';
 import { box, gradient, line, paper, staff, strumMark } from './score-ink.js';
 
-const LANES = ['#b1d8ae', '#a3c9ff', '#ffce88', '#ffa7a5'];
 const DRUM = [
   { name: '하이햇', color: '#ffdf94' }, { name: '스네어', color: '#ffa49f' },
   { name: '킥', color: '#a9cbfb' }, { name: '탐', color: '#e4b2f2' }
@@ -44,6 +44,21 @@ export function createPadArt(chart, instrument) {
     g.fillText(text, x, y + 1, width - 8);
   }
 
+  function drawKeys(g, width, top, height, power) {
+    const lane = width / 4;
+    box(g, 0, top - 8, width, height + 9, 4, '#1f1829');
+    LANES.forEach((color, i) => {
+      const x = lane * i + 3;
+      const y = top + 4 + power[i] * 5;
+      const size = lane - 6;
+      box(g, x, y + 5, size, height - 9, 6, '#100c19');
+      box(g, x, y, size, height - 11, 6, gradient(g, x, y, x + size, y + height, ['#f8edcc', color, color, '#746079']));
+      box(g, x + 5, y + 6, size - 10, 4, 2, '#fff7d8b0');
+      if (power[i]) box(g, x + 3, y + 3, size - 6, height - 18, 5, '#fff9e872');
+      label(g, String(i + 1), x + size / 2, y + height - 35, 28, 26, 18, ink);
+    });
+  }
+
   return (g, view) => {
     const { w, h, hud, t, time, judge, flashes, ripple, holds, pointers, swing, color, bellSwing } = view;
     const beat = clamp(t / chart.spb, 0, chart.bars * chart.beatsPerBar - .001);
@@ -64,7 +79,7 @@ export function createPadArt(chart, instrument) {
     const hit = (lane, life) => {
       const flash = flashes.findLast((item) => item.lane === lane);
       const at = Math.max(flash?.at ?? -10, ripple?.lane === lane ? ripple.at : -10);
-      return clamp(1 - (time - at) / life);
+      return time - at <= .125 ? 1 : clamp(1 - (time - at - .125) / life);
     };
     const visible = (note, look) => {
       const f = (note.t - t) / look;
@@ -77,9 +92,9 @@ export function createPadArt(chart, instrument) {
       const strike = h - keyH - 1;
       const laneW = w / 4;
       for (const [i, lane] of LANES.entries()) {
-        g.fillStyle = i % 2 ? '#fff3d908' : '#fff3d912';
+        g.fillStyle = lane + (i % 2 ? '15' : '1b');
         g.fillRect(i * laneW, bodyTop, laneW - 1, strike - bodyTop);
-        line(g, (i + .5) * laneW, bodyTop + 3, (i + .5) * laneW, strike, '#ffe4b742', 1);
+        line(g, i * laneW + .5, bodyTop, i * laneW + .5, strike, lane + '58', 1.5);
         g.save();
         g.globalAlpha = .36 * hit(i, .22);
         g.fillStyle = gradient(g, 0, strike, 0, bodyTop, [lane, '#ffffff00']);
@@ -109,12 +124,22 @@ export function createPadArt(chart, instrument) {
         }
       }
       g.restore();
-      pianoKeys(g, w, strike, keyH, LANES, LANES.map((_, i) => [...pointers.values()].some(({ lane }) => i === lane) ? 1 : hit(i, .25)));
+      drawKeys(g, w, strike, keyH, LANES.map((_, i) => [...pointers.values()].some(({ lane }) => i === lane) ? 1 : hit(i, .25)));
     } else if (instrument === 'drum') {
       const pulse = notes.findLast((note) => note.voice === 'crash' && note.t <= t);
       const crash = pulse ? clamp(1 - (t - pulse.t) / .69) : 0;
       const split = hud + (h - hud) / 2;
-      const centers = drumSet(g, w, bodyTop, split, h, DRUM.map((_, i) => hit(i, .29)), crash);
+      const centers = drumSet(g, w, bodyTop, split, h, DRUM.map((_, i) => hit(i, .22)), crash);
+      line(g, w / 2, bodyTop, w / 2, h, '#a592a95a', 1.5);
+      line(g, 0, split, w, split, '#a592a95a', 1.5);
+      for (const [i, p] of centers.entries()) {
+        const strength = hit(i, .22);
+        g.strokeStyle = ripple?.lane === i && time - ripple.at < .25 ? '#ebd6db' : DRUM[i].color;
+        g.globalAlpha = .24 + strength * .66;
+        g.lineWidth = 2 + strength * 5;
+        g.beginPath(); g.ellipse(p.x, p.y, p.rx * 1.03, p.ry * 1.05, 0, 0, Math.PI * 2); g.stroke();
+        g.globalAlpha = 1;
+      }
       g.save();
       g.beginPath(); g.rect(0, bodyTop, w, h - bodyTop); g.clip();
       for (const note of notes) {
@@ -128,6 +153,7 @@ export function createPadArt(chart, instrument) {
         g.shadowColor = paint;
         g.shadowBlur = 13 * (1 - f);
         g.strokeStyle = paint;
+        g.setLineDash(cue.missed ? [6, 5] : []);
         g.lineWidth = 2 + 5 * (1 - f);
         g.beginPath(); g.ellipse(x, y, rx * expansion, ry * expansion, 0, 0, Math.PI * 2); g.stroke();
       }

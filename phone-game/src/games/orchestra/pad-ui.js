@@ -1,14 +1,9 @@
 import { element } from '../../platform/ui.js';
 import { countdown, displayValue, feedback, instrumentIcon, meter, playerBadge, setText } from './pixel-ui.js';
 
-const TUNE = {
-  piano: ['딱딱 소리에 맞춰 화면을 눌러요'],
-  drum: ['딱딱 소리에 맞춰 화면을 눌러요'],
-  guitar: ['딱딱 소리에 맞춰 화면을 쓸어요'],
-  bell: ['딱딱 소리에 맞춰 폰을 흔들어요', '흔들기가 안 되면 종을 눌러요']
-};
+import { FINALE_TITLES } from './concert.js';
 
-export function createPadHud(wrap, instrument, color, name, guide) {
+export function createPadHud(wrap, instrument, color, name, guide, player) {
   const layer = element('div', 'orch-pad-ui pixel-ui');
   const bar = element('header', 'pixel-panel orch-pad-hud');
   const points = displayValue('');
@@ -23,12 +18,16 @@ export function createPadHud(wrap, instrument, color, name, guide) {
   const sub = element('p', 'pixel-toast orch-pad-sub', '컴퓨터가 대신 연주해요');
   sub.dataset.tone = 'warning';
   sub.setAttribute('role', 'status');
+  const signal = element('span', 'pixel-badge orch-pad-signal', '!');
+  signal.setAttribute('aria-label', '요정 대타');
+  let subStarted = -Infinity;
+  let wasSubstitute = false;
   const instruction = element('span', 'pixel-badge orch-instrument-prompt');
 
   const overlay = element('div', 'orch-pad-overlay');
   const panel = element('section', 'pixel-panel orch-pad-panel');
   const title = element('h2');
-  const role = playerBadge(color, name);
+  const role = playerBadge(color, name + ' · ' + (player.displayName ?? player.name), player.avatar);
   const prompt = element('div', 'orch-pad-guide');
   const lines = [element('p'), element('p'), element('p')];
   const beat = element('div', 'orch-pad-beat');
@@ -40,17 +39,20 @@ export function createPadHud(wrap, instrument, color, name, guide) {
   prompt.append(...lines);
   panel.append(role, title, prompt, beat, status, finalGrade.group, finalScore.group);
   overlay.append(panel);
-  layer.append(bar, overlay, instruction, sub, pop.toast, count.badge);
+  layer.append(bar, overlay, instruction, signal, sub, pop.toast, count.badge);
   wrap.append(layer);
 
   return ({ phase, score, difficulty, grade: letter, meter: power, n, step, result, substitute,
-    mode, clockReady, tune, tuningText, hostTime, final }) => {
+    mode, clockReady, final }) => {
     const playing = phase === 'play';
     bar.hidden = !playing;
     overlay.hidden = playing;
     count.update(playing ? n : null, step);
     pop.update(playing && !substitute ? result : null);
-    sub.hidden = !playing || !substitute;
+    if (substitute && !wasSubstitute) subStarted = performance.now();
+    wasSubstitute = substitute;
+    sub.hidden = !playing || !substitute || performance.now() - subStarted >= 3000;
+    signal.hidden = !playing || !substitute;
     instruction.hidden = !playing || (instrument !== 'bell' && instrument !== 'guitar');
     if (!instruction.hidden) setText(instruction, instrument === 'guitar' ? '화면을 위아래로 쓸어요'
       : mode === 'shake' ? '박자에 맞춰 흔들어요' : '고리가 종에 닿을 때 눌러요');
@@ -64,32 +66,28 @@ export function createPadHud(wrap, instrument, color, name, guide) {
       return;
     }
 
-    const tuning = phase === 'tune';
     const ended = phase === 'final';
     overlay.dataset.phase = phase;
     prompt.hidden = ended;
     beat.hidden = ended;
     finalGrade.group.hidden = !ended;
     finalScore.group.hidden = !ended;
-    setText(title, ended ? '합주 끝!' : tuning ? '박자 맞추기' : '연주 준비');
+    setText(title, ended ? FINALE_TITLES[final?.ensemble ?? letter] : '연주 준비');
     if (ended) {
       setText(finalGrade.value, final?.ensemble ?? letter);
+      setText(finalGrade.caption, '★'.repeat(final?.stars ?? 0) + '☆'.repeat(3 - (final?.stars ?? 0)));
       setText(finalScore.value, Math.round(final?.score ?? score.total(difficulty)).toLocaleString('ko-KR'));
       setText(status, '정확도 ' + Math.round((final?.accuracy ?? score.accuracy) * 100)
-        + '% · 최대 콤보 ' + (final?.maxCombo ?? score.maxCombo));
+        + '% · 최대 콤보 ' + (final?.maxCombo ?? score.maxCombo)
+        + (final?.awards?.length ? ' · ' + final.awards.join(' · ') : ''));
       return;
     }
 
-    const instructions = tuning ? TUNE[instrument] : guide;
     lines.forEach((line, i) => {
-      line.hidden = !instructions[i];
-      if (!line.hidden) setText(line, instructions[i]);
+      line.hidden = !guide[i];
+      if (!line.hidden) setText(line, guide[i]);
     });
-    const p = tune ? (hostTime - tune.start) / tune.interval : -1;
-    beat.dataset.beat = tuning && !tune?.done && p >= 0 && p < tune.count && p % 1 < .28 ? 'on' : 'off';
-    const taps = tune ? instrument === 'bell' ? tune.shakes.length + tune.pressed.length : tune.taps.length : 0;
-    setText(status, tuning ? tuningText || taps + '번 쳤어요'
-      : phase === 'wait' ? '컴퓨터와 연결하는 중이에요…'
+    setText(status, phase === 'wait' ? '컴퓨터와 연결하는 중이에요…'
         : clockReady ? '친구들이 모이면 시작해요' : '컴퓨터 시계를 맞추는 중이에요…');
   };
 }

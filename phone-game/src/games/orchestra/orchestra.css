@@ -268,3 +268,18 @@
   .orch-host-panel, .orch-pad-panel { animation: none; }
   .orch-count, .orch-pad-beat[data-beat=on] { transform: none; }
 }
+
+
+.orch-pad-signal { position: absolute; right: 5px; top: 66px; color: var(--qa-gold); }
+.orch-pad-sub { top: 73px; z-index: 1; }
+body:has(.orch-pad) #pad-link-notice[data-kind=poor]:not([hidden]) {
+  position: fixed; left: 50%; top: 86px; z-index: 7; width: min(90vw,320px);
+  translate: -50% 0; pointer-events: none;
+  animation: orch-collapse-link 3s step-end forwards;
+}
+@keyframes orch-collapse-link { to { visibility: hidden; } }
+
+
+.orch-marker-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.orch-station-head .pixel-player { display: inline-flex; align-items: center; }
+.orch-station-head .pixel-player::before { margin-right: 0; }

@@ -2,7 +2,9 @@
 import { karplusStrong, makeImpulse, makeRandom } from './dsp.js';
 import { midiToFreq } from './notation.js';
 
-export function createSynth(ac, { destination = ac.destination } = {}) {
+export const GAME_VOLUME = .74;
+
+export function createSynth(ac, { destination = ac.destination, volume = 1 } = {}) {
   const rate = ac.sampleRate;
 
   // 마지막 단: 살짝 눌러 주는 압축기 + 방 울림
@@ -15,7 +17,10 @@ export function createSynth(ac, { destination = ac.destination } = {}) {
   compressor.attack.value = .004;
   compressor.release.value = .2;
   master.connect(compressor);
-  compressor.connect(destination);
+  const trim = ac.createGain();
+  trim.gain.value = volume;
+  compressor.connect(trim);
+  trim.connect(destination);
 
   const bus = ac.createGain();
   bus.connect(master);
@@ -220,6 +225,18 @@ export function createSynth(ac, { destination = ac.destination } = {}) {
     tone('sine', accent ? 950 : 625, when, .5, .001, .08, g);
   }
 
+  // 연주 음과 구분되는 작은 박자 표시와 끝인사예요.
+  function cue(kind, when) {
+    const pattern = {
+      offbeat: [[228, 0, .032]], miss: [[95, 0, .032]], good: [[530, 0, .027]],
+      perfect: [[940, 0, .033], [1410, .026, .018]],
+      win: [[523, 0, .12], [659, .085, .10], [784, .17, .13], [1047, .31, .10]],
+      loss: [[440, 0, .10], [330, .12, .09], [262, .24, .10]]
+    }[kind];
+    pattern?.forEach(([freq, dt, volume]) => tone('sine', freq, when + dt, volume, .003,
+      kind === 'win' || kind === 'loss' ? .28 : .072, master));
+  }
+
   function play(instrument, note, when, vel = 1) {
     const level = (note.vel ?? 1) * vel;
     if (instrument === 'piano') return piano(when, note.midi, level, note.dur);
@@ -238,8 +255,8 @@ export function createSynth(ac, { destination = ac.destination } = {}) {
   function close() {
     master.gain.cancelScheduledValues(ac.currentTime);
     master.gain.setTargetAtTime(0, ac.currentTime, .05);
-    setTimeout(() => { try { master.disconnect(); } catch { /* 이미 끊겼어요 */ } }, 600);
+    setTimeout(() => { try { master.disconnect(); trim.disconnect(); } catch { /* 이미 끊겼어요 */ } }, 600);
   }
 
-  return { play, click, prepare, close, master, bus };
+  return { play, click, cue, prepare, close, master, bus };
 }
