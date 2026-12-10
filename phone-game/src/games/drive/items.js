@@ -45,7 +45,7 @@ export function hit(racer, kind, emit, source) {
   return true;
 }
 
-export function useItem(racer, rear, race) {
+export function useItem(racer, rear, race, aimHeading) {
   if (!racer.item || racer.finishedAt !== null || race.phase !== 'race') return false;
   const item = racer.item;
   racer.item = null;
@@ -64,7 +64,7 @@ export function useItem(racer, rear, race) {
     else emit(racer,'miss');
   }
   if (item === 'rivet' || item === 'foam') {
-    const heading = car.heading + (rear ? Math.PI : 0);
+    const heading = aimHeading ?? car.heading + (rear ? Math.PI : 0);
     const speed = item === 'rivet' ? 54 : rear ? 0 : 17;
     const dx = Math.sin(heading), dz = Math.cos(heading);
     hazards.push({ item, owner: racer, x: car.x + dx * 2.6, z: car.z + dz * 2.6,

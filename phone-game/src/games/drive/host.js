@@ -3,16 +3,17 @@ import { upVector, wheelAngle } from '../../shared/steering.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { clamp, wrapAngle } from './car.js';
 import { courses } from './game.js';
+import { courierTarget } from './courier.js';
 import { createHud, timeText } from './hud.js';
 import { ITEMS } from './items.js';
 import { drivers, kartType, kartTypes } from './garage.js';
 import { createMotion } from './motion.js';
 import { STEP, createRace, secondsLeft, stepRace, standings } from './race.js';
-import { bestKey, saveBest } from './records.js';
+import { bestKey, readBest, saveBest } from './records.js';
 import { createRenderer } from './renderer.js';
 import { mountRaceResults } from './race-results.js';
 import { raceSound } from './sound.js';
-import { raceResults, resultLine, resultNotes } from './standings.js';
+import { raceResults, resultGroups, resultLine, resultNotes, roomHeadline } from './standings.js';
 import { createTrack } from './track.js';
 import '../../platform/pixel.css';
 import './drive.css';
@@ -58,6 +59,7 @@ export function createGame(ctx) {
   const laps = [2,3,4].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 3;
   const storageKey = bestKey(key,laps,ctx.options.bots);
   const race = createRace(track,entrants,{ laps, emit, rearStart:!ctx.demo });
+  if (!ctx.demo) race.pace = courierTarget(track,laps,readBest(storageKey));
   const views = race.racers.filter(racer => racer.player);
   const controls = new Map();
   const sound = raceSound(ctx.audio,key);
@@ -151,8 +153,11 @@ export function createGame(ctx) {
     if (action === 'block') display.burst(racer,13,'blue');
     if (action === 'finish') {
       const place = standings(race.racers).indexOf(racer)+1;
-      const winner = place === 1;
-      if (!racer.bot && !racer.assisted) racer.record = saveBest(storageKey,racer.finishedAt);
+      const winner = ctx.demo ? place === 1 : standings(race.racers).find(other => !other.bot && !other.assisted) === racer;
+      if (!racer.bot && !racer.assisted) {
+        racer.beatCourier = race.pace != null && racer.finishedAt < race.pace-.005;
+        racer.record = saveBest(storageKey,racer.finishedAt);
+      }
       racer.player?.send({ type:'kart-finished', place, time:timeText(racer.finishedAt), record:racer.record });
       display.burst(racer,winner ? 54 : 20,'confetti');
       if (winner || !racer.bot) sound.play(winner ? 'win' : place === race.racers.length ? 'loss' : 'finish');
@@ -169,13 +174,14 @@ export function createGame(ctx) {
     if (finished || ctx.demo) return;
     finished = true;
     const summary = raceResults(race);
+    const { lead } = resultGroups(summary.rows);
     mountRaceResults(summary);
     for (const racer of views) racer.player.send({ type:'kart-results', summary, ownId:racer.id });
     ctx.finish(summary.rows.filter(row => !row.ai).map(row => ({
       playerId:row.id, score:row.assisted ? null : row.time, place:row.place,
       recap:resultLine(row,laps),
       detail:resultNotes(row) || resultLine(row,laps)
-    })));
+    })),{ winnerHeadline:[...roomHeadline(lead,laps)].slice(0,40).join('') });
   }
   const end = ctx.onEnd(finish);
   let lastMoment = '', lastCue = '';
@@ -203,20 +209,22 @@ export function createGame(ctx) {
       } else if (phase === 'podium') {
         card.innerHTML = '<h2></h2><ol></ol>';
         const summary = raceResults(race);
-        const winner = summary.rows[0];
+        const { humans,context,lead } = resultGroups(summary.rows);
         const heading = card.querySelector('h2');
-        heading.textContent = winner.time !== null ? `1위  ${winner.name}!` : '종료 시 순위';
-        card.style.setProperty('--winner',winner.color);
+        heading.textContent = roomHeadline(lead,laps);
+        card.style.setProperty('--winner',lead.color);
         const list = card.querySelector('ol');
-        for (const racer of summary.rows) {
+        for (const racer of [...humans,...context]) {
           const row = document.createElement('li');
+          if (racer.ai || racer.assisted) row.dataset.context = '';
+          if (racer === lead && !racer.ai && !racer.assisted && racer.time !== null) row.dataset.lead = '';
           row.style.setProperty('--player-color',racer.color);
           const name = document.createElement('b');
           name.append(avatarIcon(racer.avatar),document.createTextNode(`${racer.place}위  ${racer.name}`));
           const time = document.createElement('span');
           time.textContent = racer.time === null ? `미완주 · ${racer.lap}/${laps}바퀴` : timeText(racer.time);
           const split = document.createElement('small');
-          split.textContent = resultNotes(racer);
+          split.textContent = [racer.ai ? 'AI' : '',resultNotes(racer)].filter(Boolean).join(' · ');
           if (racer.record) split.className = 'kart-record';
           row.append(name,time,split);
           list.append(row);

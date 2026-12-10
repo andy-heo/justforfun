@@ -6,10 +6,13 @@ import game, { courses } from '../src/games/drive/game.js';
 import { itemShake } from '../src/games/drive/item-gesture.js';
 import { ITEMS, drawItem, hit, stepHazards, useItem } from '../src/games/drive/items.js';
 import { kartTypes } from '../src/games/drive/garage.js';
+import { nearbyShot } from '../src/games/drive/bot.js';
+import { courierDelta, courierProgress, courierTarget } from '../src/games/drive/courier.js';
 import { HIT_DURATION, boostPunch, createMotion, spinPose, stepMotion } from '../src/games/drive/motion.js';
 import { FINISH_WINDOW, RACE_LIMIT, STEP, advance, createRace, launchResult, secondsLeft, standings, stepRace } from '../src/games/drive/race.js';
-import { raceResults, resultLine } from '../src/games/drive/standings.js';
+import { podiumRacers, raceResults, resultGroups, resultLine, roomHeadline } from '../src/games/drive/standings.js';
 import { createTrack } from '../src/games/drive/track.js';
+import { onRaceTile, pickupAppearance, raceTiles } from '../src/games/drive/track-tiles.js';
 import { viewLayout, viewportRect } from '../src/games/drive/view-layout.js';
 
 const track = createTrack(courses.mesa.points);
@@ -17,6 +20,73 @@ const input = { gas: 1, brake: 0, steer: 0 };
 const silent = new Map();
 const entrant = (id, bot = true) => ({ id, bot });
 const raceWith = (...entrants) => createRace(track, entrants, { random: () => .65 });
+
+test('every boost and jump decal covers 70% of its centered lane, including Caldera’s branch', () => {
+  for (const course of Object.values(courses)) {
+    const circuit = createTrack(course.points,course);
+    for (const tile of raceTiles(circuit).filter(tile => tile.kind !== 'box')) {
+      const side = Math.sign(tile.lateral);
+      const branch = Math.abs(tile.lateral) > circuit.width ? circuit.width : 0;
+      const laneWidth = 2*(Math.abs(tile.lateral)-branch);
+      assert.ok(Math.abs(tile.halfWidth*2-laneWidth*.70) < 1e-9);
+      for (const step of [-1,0,1]) {
+        const row = (tile.index+step+circuit.size)%circuit.size;
+        const edge = branch ? circuit.width+circuit.shortcutWidth(row,side) : circuit.width;
+        assert.ok(Math.abs(tile.lateral)+tile.halfWidth < edge);
+        assert.ok(Math.abs(tile.lateral)-tile.halfWidth > branch);
+      }
+      assert.equal(onRaceTile(circuit,tile,{ x:tile.x,z:tile.z,y:0 }),true);
+      const [x,z] = circuit.point(tile.index,tile.lateral+(tile.halfWidth+.05)*side);
+      assert.equal(onRaceTile(circuit,tile,{ x,z,y:0 }),false);
+    }
+  }
+});
+
+test('close rivet opportunities lead a moving rival and permit a rear shot', () => {
+  const owner = { car:createCar(0,0,0),item:'rivet',finishedAt:null };
+  const front = { car:createCar(.5,12,0),finishedAt:null };
+  front.car.vx = 3;
+  front.car.vz = 18;
+  const shot = nearbyShot(owner,[owner,front]);
+  assert.equal(shot.rear,false);
+  assert.ok(shot.heading > Math.atan2(front.car.x,front.car.z));
+  const tail = { car:createCar(0,-11,0),finishedAt:null };
+  assert.equal(nearbyShot(owner,[owner,tail]).rear,true);
+  assert.equal(nearbyShot(owner,[owner,{car:createCar(17,13,0),finishedAt:null}]),null);
+  front.car.grace = .7;
+  assert.equal(nearbyShot(owner,[owner,front]),null);
+});
+
+test('pickup detail scales to 60 percent at range and only fades up close', () => {
+  assert.deepEqual(pickupAppearance(25),{ scale:.60,opacity:1 });
+  assert.deepEqual(pickupAppearance(2),{ scale:1,opacity:.72 });
+  assert.deepEqual(pickupAppearance(6),{ scale:1,opacity:1 });
+  const row = raceTiles(track).slice(0,3);
+  assert.ok(row[1].index > row[0].index);
+  assert.equal(row[0].index,row[2].index);
+});
+
+test('best genuine human leads at their actual overall place ahead of assisted context', () => {
+  const race = raceWith(entrant('AI'),entrant('assisted',false),entrant('human',false),entrant('DNF',false));
+  race.racers[0].finishedAt = 40;
+  Object.assign(race.racers[1],{ finishedAt:42,assisted:true });
+  Object.assign(race.racers[2],{ finishedAt:48,name:'노을' });
+  race.ordered = standings(race.racers);
+  const {humans,context,lead} = resultGroups(raceResults(race).rows);
+  assert.equal(roomHeadline(lead,3),'노을 · 3위');
+  assert.deepEqual(humans.map(row => row.id),['human','DNF']);
+  assert.deepEqual(context.map(row => row.id),['AI','assisted']);
+  assert.deepEqual(podiumRacers(race.ordered).map(row => row.id),['human']);
+});
+
+test('the starter courier offers a real target immediately and uses a previous best when available', () => {
+  const starter = courierTarget(track,3,null);
+  assert.ok(starter > 60);
+  assert.equal(courierTarget(track,3,74.31),74.31);
+  assert.equal(courierProgress(track,3,starter,starter*.5),track.size*1.5);
+  assert.ok(courierDelta(track,3,starter,starter*.5-2,track.size*1.5) < 0);
+  assert.ok(courierDelta(track,3,starter,starter*.5+2,track.size*1.5) > 0);
+});
 
 test('a timed-out race shares the full classified grid while preserving the human DNF', () => {
   const race = raceWith(entrant('human',false),...Array.from({length:5},(_,i) => entrant(`bot-${i}`)));

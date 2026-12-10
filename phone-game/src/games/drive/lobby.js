@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { courseImage } from './course-art.js';
+import { courierTarget } from './courier.js';
 import { courses } from './courses.js';
 import { kartType } from './garage.js';
 import { timeText } from './hud.js';
@@ -79,6 +80,8 @@ export function createLobby(ctx) {
   const title = document.createElement('strong'), summary = document.createElement('span');
   caption.append(title,summary);
   const metadata = document.createElement('small');
+  const challenge = document.createElement('b');
+  challenge.className = 'kart-course-challenge';
   const outline = document.createElementNS('http://www.w3.org/2000/svg','svg');
   outline.setAttribute('viewBox','0 0 100 60');
   outline.setAttribute('aria-label','코스 지도');
@@ -89,7 +92,7 @@ export function createLobby(ctx) {
   const figure = document.createElement('div');
   figure.className = 'kart-course-map';
   figure.append(outline,kart);
-  caption.append(metadata,figure);
+  caption.append(metadata,challenge,figure);
   preview.append(image,caption);
   ctx.root.append(preview);
   let release = () => {};
@@ -110,6 +113,7 @@ export function createLobby(ctx) {
     path.setAttribute('d',`M${points.join('L')}Z`);
     const best = readBest(bestKey(key,options.laps ?? 3,options.bots));
     metadata.textContent = `${Math.round(track.length)} m  ·  ${hazards[key].join(' ')}${best === null ? '' : `  ·  최고 ${timeText(best)}`}`;
+    challenge.textContent = `⚑ 배달차에 도전해요 · ${timeText(courierTarget(track,Number(options.laps ?? 3),best))}`;
   }
 
   update(ctx.options);

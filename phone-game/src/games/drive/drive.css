@@ -62,6 +62,16 @@
 .kart-gauge { inset:auto auto var(--pad) var(--pad); display:flex; align-items:baseline; gap:5px; padding:4px 9px; border-radius:11px; font-style:italic; }
 .kart-gauge strong { color:#fff8ed; font-size:clamp(23px,2.2vw,40px); }
 .kart-gauge small { color:var(--course-accent); font-size:clamp(10px,.73vw,14px); }
+.kart-courier {
+  align-self:center;
+  margin-left:4px;
+  padding-left:7px;
+  border-left:1px solid #9ef6fa7a;
+  color:#cef6ff;
+  font:750 clamp(10px,.86vw,15px)/1 system-ui,sans-serif;
+  white-space:nowrap;
+}
+.kart-courier[data-ahead=true] { color:#9effc2; }
 .kart-hud[data-drift="1"] .kart-gauge { border-color:#53deff; }
 .kart-hud[data-drift="2"] .kart-gauge { border-color:#ff9759; }
 .kart-hud[data-drift="3"] .kart-gauge { border-color:#e48dff; }
@@ -169,7 +179,8 @@
   list-style:none; margin:0; padding:0; font:700 clamp(11px,1.09vw,19px)/1.25 system-ui,sans-serif;
 }
 .kart-moment-card li { background:#101929eb; border:1px solid #fff4; border-left:4px solid var(--player-color); border-radius:8px; padding:6px 8px; text-align:left; min-width:0; }
-.kart-moment-card li:first-child { border-color:#ffcc78; background:#392a27eb; }
+.kart-moment-card li[data-lead] { border-color:#ffcc78; background:#392a27eb; }
+.kart-moment-card li[data-context] { padding-block:3px; font-size:.8em; background:#101929bf; }
 .kart-moment-card li b,.kart-moment-card li span,.kart-moment-card li small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .kart-moment-card li small { color:#eddac2; }
 .kart-record { color:#ffe197; }

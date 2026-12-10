@@ -8,3 +8,10 @@
 .kart-course-map svg,.kart-course-map canvas { max-width:50%; width:128px; height:100%; object-fit:contain; }
 .kart-course-map path { stroke:var(--qa-mint); stroke-width:3; stroke-linecap:round; fill:none; }
 @media (max-width:540px) { .kart-course-preview { grid-template-columns:1fr; } }
+.kart-course-challenge {
+  color:var(--qa-sky);
+  border:1px solid var(--qa-edge);
+  padding:.35em .55em;
+  width:max-content;
+  max-width:100%;
+}

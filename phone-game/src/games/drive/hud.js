@@ -2,6 +2,7 @@ import { ITEMS } from './items.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { viewLayout } from './view-layout.js';
 import { timeText } from './standings.js';
+import { courierDelta, courierProgress } from './courier.js';
 
 export { timeText };
 
@@ -36,11 +37,12 @@ export function createHud(parent, views, track, race, accent) {
       <div class="kart-identity"><span data-field="name"></span><small data-field="lap"></small>
       <span class="kart-pips" data-field="pips" aria-hidden="true">${'<i></i>'.repeat(race.laps)}</span></div></div>
       <div class="kart-item" data-field="item"><b data-field="glyph" aria-hidden="true"></b></div>
-      <div class="kart-gauge"><strong data-field="speed"></strong><small>km/h</small></div>
+      <div class="kart-gauge"><strong data-field="speed"></strong><small>km/h</small>${race.pace ? '<span class="kart-courier" data-field="courier"></span>' : ''}</div>
       ${views.length < 3 ? `<div class="kart-map"><svg viewBox="0 0 92 92" role="img" aria-label="코스 지도">
       <path class="kart-map-track" d="M${route}Z"/>
       ${branch ? `<path class="kart-map-shortcut" d="M${branch}"/>` : ''}
       <rect class="kart-map-start" x="${start[0]-3}" y="${start[1]-3}" width="6" height="6"/>
+      ${race.pace ? '<circle data-field="courierDot" r="2.4" fill="#81ebf5" stroke="#193c58" stroke-width=".65"/>' : ''}
       ${race.courseHazards.map((_,i) => `<circle class="kart-map-hazard" data-hazard="${i}" r="2.4"/>`).join('')}
       ${race.racers.filter(r => r !== racer).concat(racer).map(r =>
         `<rect data-number="${r.number}" width="${r === racer ? 8 : 6}" height="${r === racer ? 8 : 6}" fill="${r.color}" stroke="var(--qa-shadow)" stroke-width="1.2"/>`).join('')}
@@ -99,6 +101,19 @@ export function createHud(parent, views, track, race, accent) {
         racer.hud.lastItem = item;
       }
       fields.speed.textContent = Math.round(Math.abs(racer.car.speed) * 3.6);
+      if (fields.courier) {
+        const delta = courierDelta(track,race.laps,race.pace,racer.finishedAt ?? race.elapsed,racer.progress);
+        fields.courier.dataset.ahead = String(delta < 0 && racer.progress >= 0);
+        fields.courier.textContent = racer.progress < 0 || phase === 'grid' ? `⚑ 배달차 ${timeText(race.pace)}` :
+          racer.beatCourier ? '⚑ 배달차 추월!' : `⚑ ${delta >= 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}초`;
+      }
+      if (fields.courierDot) {
+        const index = Math.floor(courierProgress(track,race.laps,race.pace,race.elapsed))%track.size;
+        const [x,z] = coord(track.x[index],track.z[index]);
+        fields.courierDot.style.display = race.elapsed < race.pace ? '' : 'none';
+        fields.courierDot.setAttribute('cx',x);
+        fields.courierDot.setAttribute('cy',z);
+      }
       const { car } = racer;
       const hasNote = racer.noteUntil > race.elapsed;
       const disconnected = racer.offline > 2 && !racer.bot;

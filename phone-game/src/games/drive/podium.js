@@ -18,6 +18,7 @@ export function createPodium(scene,track) {
   const base = new Mesh(new RoundedBoxGeometry(15,.36,6.8,2,.16),baseMat);
   base.position.y = .18;
   stage.add(base);
+  const platforms = [];
   for (const [index,[side,height]] of levels.entries()) {
     const color = colors[index];
     const step = new Mesh(plinth,surface(color,{type:'metal',metalness:.5,roughness:.47}));
@@ -26,27 +27,30 @@ export function createPodium(scene,track) {
     step.receiveShadow = true;
     stage.add(step);
     const face = new Mesh(new BoxGeometry(3,.49,.04),new MeshBasicMaterial({
-      map:labelTexture(String(index+1),'SPARK WORKS',color,'#253043')
+      map:labelTexture('SPARK','WORKS',color,'#253043')
     }));
     face.position.set(side,.56,2.31);
     stage.add(face);
+    platforms.push({ step,face });
   }
-  function pose(race,time) {
+  function pose(racers,leaders,time) {
     stage.visible = true;
-    race.ordered.forEach((racer,index) => {
-      racer.look.root.visible = index < levels.length;
-      if (index >= levels.length) return;
+    platforms.forEach(({step,face},i) => step.visible = face.visible = i < leaders.length);
+    for (const racer of racers) racer.look.root.visible = false;
+    leaders.forEach((racer,index) => {
+      const celebrate = index === 0 && racer.finishedAt !== null && !racer.assisted;
+      racer.look.root.visible = true;
       const [side,height] = levels[index];
       racer.look.root.position.copy(stage.localToWorld(focus.set(side,.29+height,0)));
       racer.look.root.rotation.set(0,stage.rotation.y + [.13,.33,-.22][index] + Math.sin(time*1.8)*.075,0);
       racer.look.body.rotation.set(0,0,Math.sin(time*3+index)*.035);
       const { torso,head,ears,arms } = racer.look.driver;
-      const hop = Math.max(0,Math.sin(time*5-index*.9)) ** 2 * (index === 0 && racer.finishedAt !== null ? .17 : .05);
+      const hop = Math.max(0,Math.sin(time*5-index*.9)) ** 2 * (celebrate ? .17 : .05);
       torso.position.y = .87+hop;
       torso.rotation.set(-hop*.8,0,Math.sin(time*3+index)*.11);
       head.rotation.set(Math.sin(time*5-index*.9)*.10,Math.sin(time*2)*.16,0);
       ears.forEach((ear,i) => ear.rotation.x = Math.sin(time*5-index*.9-i*.6)*.2);
-      arms[0].rotation.x = index === 0 && racer.finishedAt !== null ? -1.15 + Math.sin(time*7)*.36 : -hop;
+      arms[0].rotation.x = celebrate ? -1.15 + Math.sin(time*7)*.36 : -hop;
       arms[1].rotation.x = -hop;
       racer.look.jet.visible = racer.look.glow.visible = racer.look.guard.visible = false;
     });
