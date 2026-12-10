@@ -1,7 +1,7 @@
 import * as T from 'three';
-import { center } from './logic.js';
+import { center, halfWidth } from './logic.js';
 
-export function dressBanks(world) {
+export function dressBanks(world, course) {
   const { scene, mesh } = world;
   const stems = new T.InstancedMesh(new T.ConeGeometry(.075, .83, 3),
     new T.MeshStandardMaterial({ color: '#75965c' }), 528);
@@ -13,8 +13,8 @@ export function dressBanks(world) {
     for (let i = 0; i <= 44; i++) {
       const s = i * 3 - 8;
       for (let j = 0; j < 4; j++) {
-        const bank = [7.1, 8.7, 13, 34][j];
-        pos.push(center(s) + side * (bank + Math.sin(s * .9) * .34),
+        const bank = halfWidth(s, course) + [0, 1.6, 5.9, 26.9][j];
+        pos.push(center(s, course) + side * (bank + Math.sin(s * .9) * .34),
           [-.47, .06, .79, .71][j] + Math.sin(s * .37 + j) * .13, 54 - s);
         uv.push(bank * .13, s * .14);
         tint.set(['#a7a276','#8d9a64','#718c58','#7a8c59'][j]).multiplyScalar(.95 + .19 * Math.cos(i * 1.51 + j));
@@ -26,7 +26,7 @@ export function dressBanks(world) {
       }
       if (i === 44) continue;
       for (let j = 0; j < 6; j++) {
-        brush.position.set(center(s) + side * (7.85 + .4 * Math.sin(i * 5 + j)), -.17, 54 - s + .24 * j);
+        brush.position.set(center(s, course) + side * (halfWidth(s, course) + .75 + .4 * Math.sin(i * 5 + j)), -.17, 54 - s + .24 * j);
         brush.rotation.set(Math.cos(j) * .3, j * 1.7, side * .2);
         brush.scale.set(1, .63 + .21 * ((i + j) % 5), 1);
         brush.updateMatrix();
@@ -47,5 +47,5 @@ export function dressBanks(world) {
   }
   scene.add(stems);
   world.art.surface(stems.material, 'foliage');
-  for (let s = 3; s <= 105; s += 26) world.art.sign(scene, center(s) + 8.4, .6, 54 - s, -.32, 1.16);
+  for (let s = 3; s <= 105; s += 26) world.art.sign(scene, center(s, course) + 8.4, .6, 54 - s, -.32, 1.16);
 }

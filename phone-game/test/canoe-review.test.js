@@ -19,3 +19,11 @@ test('distance ranks timeouts behind all finishers', () => {
   assert.ok(raceScore({s:rules.length,score:82}) > raceScore({s:rules.length,score:null}));
   assert.ok(raceScore({s:rules.length,score:40}) > raceScore({s:rules.length,score:41}));
 });
+
+test('rock contact separates the occupied hull even during impact cooldown', () => {
+  const boat = boatState(0);
+  boat.s = 16;
+  boat.hitAt = 1;
+  assert.equal(drift(boat, 1.05, 1 / 60, courses.river, [[16, 0]]), false);
+  assert.ok(Math.abs(boat.x) >= 1.66);
+});
