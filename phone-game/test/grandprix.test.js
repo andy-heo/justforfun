@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import game from '../src/games/grandprix/game.js';
 import { garageRoster, garageView, updateMachineChoice } from '../src/games/grandprix/garage.js';
 import { angle, carGrade, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
-import { aiControls, aiCount, gridPosition, lapCount, lapProgress, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition, timingGap } from '../src/games/grandprix/race.js';
+import { aiControls, aiCount, classifyFinishers, gridPosition, lapCount, lapProgress, raceComplete, raceOrder, raceResults, scoreFor, speedPlan, startingOrder, startingPosition, timingGap } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
-import { drafting, keepCameraInside, recover, secondsLeft, speedCamera } from '../src/games/grandprix/feedback.js';
+import { chargeTrackLimit, drafting, impactFlash, keepCameraInside, raceRadio, recover, secondsLeft, speedCamera } from '../src/games/grandprix/feedback.js';
+import { partialResult, rankRoundResults } from '../src/platform/room-history.js';
 import { engineBlend } from '../src/games/grandprix/sound.js';
 
 test('garage broadcasts previews, permits duplicate machines, and locks confirmed choices', () => {
@@ -222,9 +223,10 @@ test('a wall nudge stays inside the barrier, and launch protection separates wit
 });
 
 test('the default race length, fractional results, and pace estimates follow the field', () => {
-  assert.equal(lapCount('auto', 4), 3);
-  assert.equal(lapCount(undefined, 1), 2);
-  assert.equal(lapCount('1', 4), 1);
+  assert.equal(lapCount('auto'), 3);
+  assert.equal(lapCount(undefined), 3);
+  assert.equal(game.options.find(({ id }) => id === 'laps').default, '3');
+  assert.equal(lapCount('1'), 1);
   assert.equal(lapProgress(-4, 100, 3), 0);
   assert.equal(lapProgress(199, 100, 3), 1.9);
   assert.equal(lapProgress(305, 100, 3), 3);
@@ -239,6 +241,61 @@ test('the default race length, fractional results, and pace estimates follow the
   assert.equal(timingGap(track, ahead, behind), 7);
 });
 
+test('solo stops always pass field place and race progress to the shared result', () => {
+  const player = { id: 1, slot: 1 };
+  const human = { player, timer: { distance: 24, best: 22 }, finishedAt: null, scorable: true };
+  const ai = { timer: { distance: 28, best: null }, finishedAt: null };
+  const field = [...Array(11).fill(ai), human];
+  for (const laps of [1, 2, 3, 5]) {
+    const [row] = raceResults(field, 100, laps, false);
+    assert.deepEqual(row, {
+      playerId: 1, place: 12, score: null, detail: `${laps}바퀴 중 0.0바퀴`,
+      recap: `12대 중 12위 · 종료 시 순위 · ${laps}바퀴 중 0.0바퀴`
+    });
+    assert.deepEqual(partialResult(rankRoundResults([player], [row], 'lower')[0]), {
+      headline: '12대 중 12위', recap: `종료 시 순위 · ${laps}바퀴 중 0.0바퀴`
+    });
+  }
+  human.timer.best = null;
+  assert.deepEqual(raceResults(field, 100, 2, true), [{
+    playerId: 1, place: 12, score: null, detail: '2바퀴 중 0.2바퀴', recap: '12대 중 12위 · 종료 시 순위 · 2바퀴 중 0.2바퀴'
+  }]);
+});
+
+test('radio announces the final lap and sustained position changes without repeating flicker', () => {
+  const state = {};
+  const call = (clock, changes) => raceRadio(state, {
+    clock, position: 3, completed: 0, laps: 3, last: null, fastest: false,
+    delta: null, gap: '무지 님이 2.0초 앞이에요', ...changes
+  });
+  assert.equal(call(0).title, '3바퀴를 달려요!');
+  assert.equal(call(6, { position: 2 }), null);
+  assert.equal(call(6.8, { position: 2 }).title, '2위로 올라왔어요!');
+  assert.equal(call(34, { completed: 1, last: 34 }).detail, '첫 랩 0:34.000');
+  const final = call(66, { completed: 2, last: 32, fastest: true });
+  assert.equal(final.title, '마지막 랩이에요!');
+  assert.equal(final.tint, 'fastest');
+});
+
+test('track limits charge once per recovery and affect the current lap and official place', () => {
+  const timer = new LapTimer(100, 98);
+  const recovery = { off: TUNE.assistDelay, strength: .2 };
+  const human = { timer, recovery, finishedAt: null, finishPlace: null, grid: 0 };
+  const rival = { timer: new LapTimer(100, 98), finishedAt: null, finishPlace: null, grid: 1 };
+  timer.update(1, 1);
+  assert.ok(chargeTrackLimit(human));
+  assert.ok(!chargeTrackLimit(human));
+  assert.equal(timer.elapsed(5), 5);
+  for (const sample of [20, 40, 60, 80, 99]) timer.update(sample, 20);
+  assert.equal(timer.update(1, 31), 31);
+  assert.equal(timer.best, 31);
+  assert.equal(timer.elapsed(32), 1);
+  classifyFinishers([human, rival], [human], 31);
+  classifyFinishers([human, rival], [rival], 31.5);
+  assert.deepEqual(raceOrder([human, rival]), [rival, human]);
+  assert.equal(human.finishedAt, 32);
+});
+
 test('closing speed triggers a bounded hit response and speed cues build from 120 km/h', () => {
   const track = createTrack();
   const a = atSpeed(track, 25);
@@ -251,6 +308,9 @@ test('closing speed triggers a bounded hit response and speed cues build from 12
   assert.equal(speedCamera(120 / 3.6, 0).rush, 0);
   assert.deepEqual(speedCamera(150 / 3.6, 0), { rush: 1, fov: 8, pull: .2 });
   assert.equal(speedCamera(150 / 3.6, 1).pull, 0);
+  assert.equal(impactFlash(0), .38);
+  assert.equal(impactFlash(.04), .19);
+  assert.equal(impactFlash(.08), 0);
 });
 
 test('the race deadline, draft, and engine mix stay bounded', () => {

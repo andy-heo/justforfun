@@ -1,7 +1,7 @@
-import { Color, PerspectiveCamera } from 'three';
+import { PerspectiveCamera } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
 import { angle, carGrade, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
-import { aiControls, aiCount, gridModeFor, gridPosition, lapCount, lapProgress, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition, timingGap } from './race.js';
+import { aiControls, aiCount, classifyFinishers, gridModeFor, gridPosition, lapCount, lapProgressText, lapText, qualifyingOrder, raceComplete, raceOrder, raceResults, speedPlan, startingOrder, startingPosition, timingGap, trackLimitText } from './race.js';
 import { createTrack, LapTimer } from './track.js';
 import { circuitFor, machineFor, MACHINES, teamFor, TEAMS, TUNE } from './tuning.js';
 import { createMinimap, paintRevs, revBar, telemetry } from './display.js';
@@ -12,7 +12,7 @@ import { createRaceRenderer } from './render.js';
 import { createTrackEffects } from './effects.js';
 import { createSound } from './sound.js';
 import { garageRoster, recommendation, updateMachineChoice } from './garage.js';
-import { drafting, keepCameraInside, recover, secondsLeft, speedCamera } from './feedback.js';
+import { chargeTrackLimit, drafting, impactFlash, keepCameraInside, raceRadio, recover, secondsLeft, speedCamera } from './feedback.js';
 import { driverLabels, finishBoard, podiumView, standing } from './broadcast.js';
 import { createGarageView } from './garage-view.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
@@ -28,7 +28,7 @@ export function createGame(ctx) {
   const circuit = circuitFor(hero ? 'glassline' : ctx.options.track);
   const mode = gridModeFor(ctx.options.start);
   const recommended = recommendation(circuit.kind);
-  const laps = lapCount(ctx.options.laps, ctx.players.length);
+  const laps = lapCount(ctx.options.laps);
   const track = createTrack(circuit.points);
   const qualifyLimit = Math.ceil(track.length / 32 + 16);
   const drawMap = createMinimap(track);
@@ -48,10 +48,9 @@ export function createGame(ctx) {
   modal.hidden = clean;
   root.append(renderer.domElement, overlay, modal);
   ctx.stage.append(root);
-  overlay.hidden = clean;
+  overlay.hidden = clean || !ctx.demo;
   const sound = createSound(ctx.demo ? null : ctx.audio, circuit);
   const broadcast = new PerspectiveCamera(49, 1, .16, 1150);
-  const flash = new Color('#fff8f4');
   const contactNormal = { x: 0, z: 0 };
   let finishView;
   let flag;
@@ -70,7 +69,6 @@ export function createGame(ctx) {
   let phaseTime = ctx.demo ? 2.4 : 0;
   let raceTime = 0;
   let firstFinish = null;
-  let finishCount = 0;
   let countdownLamps = 0;
   let ending = false;
   let lastUpdate = -1;
@@ -99,7 +97,7 @@ export function createGame(ctx) {
       player, grid, team, machine, car, look, index, progress: index, lateral, gridLateral: lateral,
       name: player?.name ?? AI_NAMES[grid - ctx.players.length], controls: { ...idle },
       timer: new LapTimer(track.size, index), qualTime: null, finishPlace: null, finishedAt: null, ready: false, scorable: !!player,
-      raceLaps: [], cooldowns: {}, wake: 0,
+      raceLaps: [], cooldowns: {}, radio: {}, wake: 0,
       lastInput: 0, both: 0, surface: 'road', nextBuzz: 0, view: car.heading,
       pace: .86 + (grid % 5) * .023, line: ((grid % 5) - 2) * .73
     };
@@ -137,6 +135,7 @@ export function createGame(ctx) {
       <section class="gp-qual-status pixel-panel" data-ui="qual" hidden><strong></strong><small></small></section>
       <div class="gp-radio pixel-toast" data-ui="delta" hidden><small>팀 무전</small><strong></strong><span></span></div>
       <div class="gp-fast-flash" data-ui="fastFlash" aria-hidden="true"></div>
+      <div class="gp-impact-flash" data-ui="impactFlash" aria-hidden="true"></div>
       <progress class="gp-hold" data-ui="hold" max="1" value="0" aria-label="차를 세우는 중이에요" hidden></progress>
       <div class="gp-motion" aria-hidden="true"></div>
     `;
@@ -262,7 +261,7 @@ export function createGame(ctx) {
   function impactCue(entry, kind, speed, side, front = 0) {
     if (clock < (entry.impact?.until ?? 0)) return;
     entry.impact = { kind, at: clock, lock: clock + TUNE.impactFreeze, until: clock + .67,
-      yaw: side * Math.PI / 60 };
+      yaw: side * Math.PI / 60, side, front };
     entry.shake = Math.min(.33, .14 + speed * .014);
     effects.emit(entry, 0, 12, side, front);
     effects.skid(entry);
@@ -306,6 +305,7 @@ export function createGame(ctx) {
       const shouldRecover = !ctx.demo && entry.player && entry.finishPlace === null && entry.player.input.alive;
       entry.controls = shouldRecover ? recover(track, entry, action, dt) : action;
       if (shouldRecover && previousRecovery === 0 && entry.recovery.strength > 0) feedback(entry, 'assist');
+      if (!qualifying && shouldRecover && chargeTrackLimit(entry)) entry.penaltyUntil = clock + 3.8;
       entry.wake = qualifying ? 0 : drafting(track, entry, entries);
       stepCar(car, entry.controls, entry.machine, entry.surface, dt, carGrade(track, entry.index, car.heading), entry.wake);
       let here = track.locate(car.x, car.z, entry.index);
@@ -335,7 +335,6 @@ export function createGame(ctx) {
       }
       entry.raceLaps.push(lap);
       entry.delta = best === null ? null : lap - best;
-      entry.deltaUntil = clock + 5.3;
       entry.fastest = !entries.some((other) => other !== entry && other.timer.best !== null && other.timer.best < lap);
       if (entry.fastest && entry.player && !clean) {
         entry.ui.fastFlash.animate([{ opacity: .86 }, { opacity: 0 }], { duration: 440, easing: 'ease-out' });
@@ -344,16 +343,15 @@ export function createGame(ctx) {
       if (!ctx.demo && entry.timer.laps >= laps) finishers.push(entry);
     }
     if (qualifying) return;
-    for (const entry of raceOrder(finishers)) {
-      entry.finishPlace = ++finishCount;
-      entry.finishedAt = raceTime;
+    if (finishers.length) {
       firstFinish ??= raceTime;
-      const bestHuman = entry.player && !humans.some((other) => other !== entry && other.finishPlace !== null);
-      if (entry.player) {
+      classifyFinishers(entries, finishers, raceTime);
+      for (const entry of finishers) {
+        if (!entry.player) continue;
         effects.celebrate(entry);
         flag = { entry, at: clock };
+        feedback(entry, 'finish');
       }
-      feedback(entry, bestHuman ? 'win' : 'finish');
     }
     const gentle = raceTime < TUNE.ghostSeconds;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < entries.length; i++) {
@@ -416,6 +414,7 @@ export function createGame(ctx) {
     garageViewer?.dispose();
     garageViewer = null;
     modal.hidden = true;
+    overlay.hidden = clean;
     prepareGrid();
     if (mode.id === 'qualifying') {
       for (const entry of entries) place(entry, track.size - 4, 0);
@@ -455,35 +454,24 @@ export function createGame(ctx) {
     });
   }
 
-  const progressText = (entry) => `${laps}바퀴 중 ${lapProgress(entry.timer.distance, track.size, laps).toFixed(1)}바퀴`;
+  const progressText = (entry) => lapProgressText(entry.timer.distance, track.size, laps);
 
   function report() {
     if (ending || ctx.demo) return;
     ending = true;
-    const inRace = phase === 'race' || phase === 'podium' || phase === 'finish';
-    const order = preRaceOrder();
-    ctx.finish(order.filter(({ player }) => player).map((entry) => {
-      const { rank, gap, pace } = standing(entry, entries);
-      const elapsed = lapText(entry.finishedAt);
-      const finish = gap === null ? progressText(entry) : gap > 0 ? `${elapsed} · 선두 +${gap.toFixed(2)}초` : elapsed;
-      return {
-        playerId: entry.player.id,
-        score: inRace ? scoreFor(entry) : null,
-        place: inRace ? rank : undefined,
-        recap: !inRace ? '본선 출발 전에 마쳤어요' : `${entries.length}대 중 ${rank}위 · ${finish}` + (pace ? ` · ${pace}` : ''),
-        detail: !inRace ? '출발 전 종료' : finish
-      };
-    }));
+    const started = phase === 'race' || phase === 'finish' || phase === 'podium';
+    ctx.finish(raceResults(preRaceOrder(), track.size, laps, started));
   }
 
-  function podium(early = false) {
+  function podium() {
     transition('podium');
     const order = raceOrder(entries);
     const drivers = order.filter(({ player }) => player);
     finishView = podiumView(world.scene, drivers);
-    modal.replaceChildren(finishBoard(order, drivers, circuit, laps, progressText, report, early));
+    modal.replaceChildren(finishBoard(order, drivers, circuit, laps, progressText, report));
     modal.classList.add('gp-podium-overlay');
     modal.hidden = clean;
+    if (drivers[0].finishedAt !== null) feedback(drivers[0], 'win');
     for (const entry of humans) if (!entry.finishPlace) feedback(entry, 'miss');
   }
 
@@ -497,6 +485,7 @@ export function createGame(ctx) {
       laps: phase === 'qualifying' ? 1 : laps,
       best: entry.timer.best, finished: entry.finishPlace !== null, qualTime: entry.qualTime,
       gap, rank, finishTime: entry.finishedAt, raceLaps: entry.raceLaps, progress: progressText(entry),
+      penalty: entry.timer.penalty, penaltyNotice: (entry.penaltyUntil ?? 0) > clock ? TUNE.trackLimitSeconds : 0,
       recovery: (entry.recovery?.strength ?? 0) > 0,
       stuck: (entry.recovery?.off ?? 0) > 3 || (entry.impact?.until ?? 0) > clock,
       hold: entry.both / TUNE.resetHold, close: phase === 'race' ? Math.ceil(secondsLeft(laps, raceTime, firstFinish)) : null,
@@ -545,10 +534,8 @@ export function createGame(ctx) {
     }
     if (phase !== 'garage' && event?.type === 'hello') sync(entry, preRaceOrder());
   });
-  const stop = ctx.onEnd(() => {
-    if (!clean && (phase === 'race' || phase === 'finish')) podium(true);
-    else report();
-  });
+  // The shell needs the current standings before its end-request timeout.
+  const stop = ctx.onEnd(report);
 
   function updateHud() {
     const order = preRaceOrder();
@@ -594,21 +581,28 @@ export function createGame(ctx) {
       ui.draft.hidden = phase !== 'race';
       ui.draft.dataset.active = String(entry.wake > .03);
       ui.draft.querySelector('meter').value = entry.wake;
-      ui.delta.hidden = phase !== 'race' || (entry.deltaUntil ?? 0) < clock;
-      if (!ui.delta.hidden) {
-        ui.delta.dataset.tint = entry.fastest ? 'fastest' : entry.delta !== null && entry.delta > 0 ? 'slower' : 'faster';
-        ui.delta.children[1].textContent = entry.fastest ? '최고 랩 · ' + lapText(entry.timer.last) : entry.delta === null ?
-          '첫 랩 · ' + lapText(entry.timer.last) : (entry.delta > 0 ? '+' : '−') + Math.abs(entry.delta).toFixed(2) + '초';
-        ui.delta.children[2].textContent = ahead ? ahead.name + ' 님이 ' + aheadGap.toFixed(1) + '초 앞이에요' : '지금 선두예요';
+      const radio = phase === 'race' && entry.finishPlace === null && !clean && !ctx.demo ? raceRadio(entry.radio, {
+        clock: raceTime, position: position + 1, completed: timer.laps, laps, last: timer.last, fastest: entry.fastest,
+        delta: entry.delta ?? null,
+        gap: ahead ? `${ahead.name} 님이 ${aheadGap.toFixed(1)}초 앞이에요` :
+          behind ? `${behind.name} 님이 ${behindGap.toFixed(1)}초 뒤예요` : ''
+      }) : null;
+      ui.delta.hidden = !radio;
+      if (radio) {
+        ui.delta.dataset.tint = radio.tint;
+        ui.delta.children[1].textContent = radio.title;
+        ui.delta.children[2].textContent = radio.detail;
+        ui.delta.children[2].hidden = !radio.detail;
       }
       ui.hold.hidden = !entry.both;
       ui.hold.value = entry.both / TUNE.resetHold;
       paintRevs(entry.revBar, data.revs);
       drawMap(entry.minimap, phase === 'qualifying' ? [entry] : entries, entry);
       const closing = secondsLeft(laps, raceTime, firstFinish);
-      const gap = entry.finishedAt != null && firstFinish != null ? entry.finishedAt - firstFinish : null;
+      const gap = entry.finishedAt != null && order[0].finishedAt != null ? entry.finishedAt - order[0].finishedAt : null;
       const notice = entry.finishPlace !== null ? `${entry.name} · ${entry.finishPlace}위${gap > 0 ? ` +${gap.toFixed(1)}초` : ' · 완주'}` :
         (entry.impact?.until ?? 0) > clock ? entry.impact.kind === 'wall' ? '벽에 부딪혔어요!' : '접촉!' :
+        (entry.penaltyUntil ?? 0) > clock ? trackLimitText(TUNE.trackLimitSeconds) :
         (entry.recovery?.strength ?? 0) > 0 ? '코스로 돌아가요' :
         !ctx.demo && phase === 'race' && closing <= 20 ? `곧 결과를 보여줘요 · ${Math.ceil(closing)}초` :
         !ctx.demo && !entry.player.input.alive && phase === 'race' ? '폰 연결을 기다려요' : '';
@@ -647,9 +641,6 @@ export function createGame(ctx) {
       look.body.rotation.z = car.roll;
       for (const pivot of look.steering) pivot.rotation.y = -car.steer * .35;
       for (const { wheel, radius } of look.wheels) wheel.rotation.x += entry.impact?.lock > clock ? 0 : car.speed * dt / radius;
-      const cooldown = clamp(1 - shakeAge / .24, 0, 1);
-      look.paint.emissive.copy(flash);
-      look.paint.emissiveIntensity = cooldown * 2.8;
       const ghost = (entry.ghostUntil ?? 0) > clock;
       if (look.paint.transparent !== ghost) {
         look.paint.transparent = ghost;
@@ -740,6 +731,16 @@ export function createGame(ctx) {
       camera.updateMatrixWorld();
       const motion = forming ? 0 : speedFeel.rush;
       entry.motion.style.opacity = clean ? '0' : motion.toFixed(2);
+      if (!clean) {
+        const flash = entry.ui.impactFlash;
+        const opacity = entry.impact ? impactFlash(clock - entry.impact.at) : 0;
+        flash.style.opacity = opacity;
+        if (opacity) {
+          const { side, front } = entry.impact;
+          flash.style.setProperty('--flash-x', `${front ? 50 : 50 + side * 15}%`);
+          flash.style.setProperty('--flash-y', `${66 - front * 13}%`);
+        }
+      }
       for (const other of entries) {
         const { model, near, far } = other.look;
         model.visible = phase !== 'qualifying' || other === entry;

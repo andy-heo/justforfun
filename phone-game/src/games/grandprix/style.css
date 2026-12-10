@@ -252,6 +252,8 @@
 .gp-radio[data-tint=fastest] { border-color:#e5a9ff; background:#462659; color:#f7dcff; }
 .gp-fastest { color:#ecc5ff; background:#4e285f; }
 .gp-fast-flash { position:absolute; z-index:0; inset:0; opacity:0; box-shadow:inset 0 0 52px 9px #ad57ff; }
+.gp-impact-flash { position:absolute; z-index:-1; inset:0; opacity:0;
+  background:radial-gradient(ellipse 24% 21% at var(--flash-x,50%) var(--flash-y,66%), white, transparent); }
 @container (max-width:640px) { .gp-radio { top:34cqh; max-width:52cqw; } }
 .gp-hold { position:absolute; bottom:20%; left:50%; width:min(200px,28%); height:7px; translate:-50% 0; accent-color:#ffe08a; }
 .gp-notice { z-index:4; left:50%; bottom:11%; translate:-50% 0; width:max-content; max-width:55%; font-size:clamp(.85rem,2.9cqh,1.35rem); font-weight:700; background:#202039; }
@@ -289,6 +291,8 @@
 .gp-finale-card time { font-size:clamp(16px,1.85vw,34px); font-weight:700; }
 .gp-finale-card p span,.gp-finale-card small { font-size:clamp(.82rem,1.07vw,1.2rem); color:#d4d8eb; }
 .gp-finale-card .gp-fastest { padding:2px 5px; color:#f0d8ff; }
+.gp-finale .gp-penalty,.gp-phone-finish .gp-penalty { color:#ffd19a; font-weight:700; }
+.gp-finale .gp-penalty { display:inline-block; margin-left:.55em; white-space:nowrap; }
 .gp-confetti { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none; }
 .gp-confetti i { position:absolute; top:-20px; left:var(--x); width:10px; height:14px; background:var(--winner);
   animation:gp-confetti var(--fall) var(--wait) steps(36,end) 2 both; }

@@ -3,7 +3,7 @@ import {
   Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3
 } from 'three';
 import { avatarIcon } from '../../platform/player-avatar.js';
-import { lapText, raceOrder } from './race.js';
+import { lapText, raceOrder, trackLimitText } from './race.js';
 
 export function driverLabels(hud, focus, entries) {
   const mark = new Vector3();
@@ -116,7 +116,7 @@ export function podiumView(world, drivers) {
   };
 }
 
-export function finishBoard(order, drivers, circuit, laps, progressText, report, early) {
+export function finishBoard(order, drivers, circuit, laps, progressText, report) {
   const root = document.createElement('section');
   root.className = 'gp-finale';
   root.style.setProperty('--count', drivers.length);
@@ -129,7 +129,7 @@ export function finishBoard(order, drivers, circuit, laps, progressText, report,
     '<summary>전체 순위와 랩 기록</summary><div class="gp-classification-label" aria-hidden="true">' +
     '<span>순위</span><span>드라이버</span><span>완주 시간 / 진행</span><span>최고 랩</span></div><ol></ol></details>';
   root.querySelector('header small').textContent = circuit.name + ' · ' + laps + '바퀴 · ' +
-    (early || !completed ? '종료 시 순위' : '체커기');
+    (completed ? '체커기' : '종료 시 순위');
   const headline = root.querySelector('h1');
   headline.append(avatarIcon(firstHuman.player.avatar), firstHuman.name +
     (completed ? firstHuman.finishPlace === 1 ? ' 님이 우승했어요!' : ' 님이 방 1위예요!' : ' 님이 가장 앞섰어요'));
@@ -137,7 +137,7 @@ export function finishBoard(order, drivers, circuit, laps, progressText, report,
     '서킷 선두 · ' + order[0].name + '  ' + lapText(order[0].finishedAt) : '';
   root.querySelector('button').onclick = report;
 
-  if (completed && !early) {
+  if (completed) {
     const confetti = document.createElement('div');
     confetti.className = 'gp-confetti';
     confetti.setAttribute('aria-hidden', 'true');
@@ -165,6 +165,12 @@ export function finishBoard(order, drivers, circuit, laps, progressText, report,
     const best = card.querySelector('small');
     best.textContent = entry.timer.best === null ? entry.team.name : '최고 랩 · ' + lapText(entry.timer.best);
     if (fastest === entry) best.className = 'gp-fastest';
+    if (entry.timer.penalty) {
+      const penalty = document.createElement('small');
+      penalty.className = 'gp-penalty';
+      penalty.textContent = trackLimitText(entry.timer.penalty);
+      card.append(penalty);
+    }
     root.querySelector('.gp-finale-cards').append(card);
   }
 
@@ -175,6 +181,12 @@ export function finishBoard(order, drivers, circuit, laps, progressText, report,
     row.children[0].textContent = i + 1;
     if (entry.player) row.children[1].append(avatarIcon(entry.player.avatar));
     row.children[1].append(entry.name, entry.player ? '' : ' · AI');
+    if (entry.timer.penalty) {
+      const penalty = document.createElement('small');
+      penalty.className = 'gp-penalty';
+      penalty.textContent = trackLimitText(entry.timer.penalty);
+      row.children[1].append(penalty);
+    }
     row.children[2].textContent = entry.finishPlace === null ? progressText(entry) : lapText(entry.finishedAt);
     row.children[3].textContent = lapText(entry.timer.best);
     if (entry === fastest) row.children[3].className = 'gp-fastest';
@@ -194,6 +206,5 @@ export function standing(entry, entries) {
   const winner = order[0];
   const rank = order.indexOf(entry) + 1;
   const gap = entry.finishedAt != null && winner.finishedAt != null ? entry.finishedAt - winner.finishedAt : null;
-  const pace = entry.timer.best === null ? '' : '최고 랩 ' + lapText(entry.timer.best);
-  return { rank, gap, pace };
+  return { rank, gap };
 }

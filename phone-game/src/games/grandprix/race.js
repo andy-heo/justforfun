@@ -5,14 +5,37 @@ export const aiCount = (grid, players) => grid === 'none' ? 0 : grid === 'few' ?
 export const GRID_MODES = [
   { id: 'qualifying', name: '퀄리파잉' }, { id: 'random', name: '랜덤 순서' }, { id: 'together', name: '동시 출발' }
 ];
-export function lapCount(option, players) {
+export function lapCount(option) {
   const number = Number(option);
-  return [1, 2, 3, 5].includes(number) ? number : players === 4 ? 3 : 2;
+  return [1, 2, 3, 5].includes(number) ? number : 3;
 }
 
 export function lapProgress(distance, samples, laps) {
   return Math.floor(clamp(distance / samples, 0, laps) * 10) / 10;
 }
+
+export function lapProgressText(distance, samples, laps) {
+  return `${laps}바퀴 중 ${lapProgress(distance, samples, laps).toFixed(1)}바퀴`;
+}
+
+export function raceResults(order, samples, laps, started) {
+  return order.flatMap((entry, i) => {
+    if (!entry.player) return [];
+    const place = i + 1;
+    const score = started ? scoreFor(entry) : null;
+    const time = started ? entry.finishedAt : null;
+    const leader = order[0].finishedAt;
+    const gap = time === null || leader === null ? 0 : time - leader;
+    const detail = time === null ? lapProgressText(started ? entry.timer.distance : 0, samples, laps) :
+      lapText(time) + (gap > 0 ? ` · 선두 +${gap.toFixed(2)}초` : '');
+    const best = score === null ? '' : ` · 최고 랩 ${lapText(entry.timer.best)}`;
+    const penalty = entry.timer.penalty ? ` · ${trackLimitText(entry.timer.penalty)}` : '';
+    const status = score === null ? '종료 시 순위 · ' : '';
+    return [{ playerId: entry.player.id, place, score, detail, recap: `${order.length}대 중 ${place}위 · ${status}${detail}${penalty}${best}` }];
+  });
+}
+
+export const trackLimitText = (seconds) => `코스 이탈 +${seconds}초`;
 
 export function timingGap(track, ahead, behind) {
   if (!ahead || !behind) return null;
@@ -54,6 +77,14 @@ export function startingOrder(entries, mode, random = Math.random) {
 export function raceOrder(entries) {
   return [...entries].sort((a, b) => (a.finishPlace ?? Infinity) - (b.finishPlace ?? Infinity) ||
     b.timer.distance - a.timer.distance || a.grid - b.grid);
+}
+
+export function classifyFinishers(entries, finishers, time) {
+  for (const entry of finishers) entry.finishedAt = time + entry.timer.penalty;
+  entries.filter((entry) => entry.finishedAt !== null)
+    .sort((a, b) => a.finishedAt - b.finishedAt || (a.finishPlace ?? Infinity) - (b.finishPlace ?? Infinity) ||
+      b.timer.distance - a.timer.distance || a.grid - b.grid)
+    .forEach((entry, index) => { entry.finishPlace = index + 1; });
 }
 
 export function raceComplete(humans, clock, firstFinish, laps) {

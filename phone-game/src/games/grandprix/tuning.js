@@ -24,7 +24,8 @@ export const TUNE = {
   kerbGrip: .88, grassGrip: .44, grassDrag: .38, runoffGrip: .76, runoffDrag: .115,
   roadHalf: 7.6, kerbWidth: 1, runoffWidth: 2.8, wallOffset: 14.4,
   resetHold: 1, countdown: 4.3, garageTime: 18, finishWindow: 30, podiumTime: 13,
-  assistDelay: 2, impactFreeze: .15, ghostSeconds: 2,
+  assistDelay: 2, assistCornerSpeed: 12, assistStraightSpeed: 18, trackLimitSeconds: 1,
+  impactFreeze: .15, impactFlashSeconds: .08, impactFlashOpacity: .38, ghostSeconds: 2,
   staleCoast: 2, maxSecondsPerLap: 100,
   tiltDead: .042, tiltMin: .42, tiltMax: .79, tiltDefault: .61
 };
