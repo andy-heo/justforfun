@@ -76,7 +76,10 @@ export default {
   blurb: '한 줄 설명',
   players: [1, 4],
   pose: 'upright',                     // 'upright' | 'wheel' | 'gun' | 'flat' → pad orientation + guide art
-  roles: null,                         // or [{ id, name, limit }] picked per phone in the lobby
+  roles: null,                         // or [{ id, name, limit, roleHint? }] picked per phone in the lobby
+  tags: ['파티'],                      // optional short Korean genres or styles
+  duration: 60,                       // optional typical round length in seconds
+  controlHint: '폰을 위로 튕겨요.',    // optional one-line instruction for the lobby
   options: [],                         // [{ id, name, choices: [{ id, name }], default }] picked on the host
   calibration: [{ kind: 'hold', seconds: 1 }, { kind: 'flick', direction: 'up' }],
   score: { label: '생존 시간', unit: 's', better: 'higher' },   // unit: 's' | 'ms' | 'pts'
@@ -95,10 +98,14 @@ export default {
 
 `src/games/<id>/host.js` — `export function createGame(ctx)` returns `{ dispose() }`:
 
-- `ctx.stage`: full-window element; the game creates its own canvas / DOM inside it.
+- `ctx.stage`: the game creates its own canvas / DOM inside this element and sizes them from its dimensions.
 - `ctx.players`: `[{ id, slot, name, color, role, calibration, input, send(message), buzz(ms) }]`.
   `input` exposes the latest phone state: `state` (packet or null), `buttons`, `values`, `shakes`
   (monotonic count), `alive` (false when the phone has been silent > 0.5 s — treat as hands off).
+- `player.name` is unique among players in the room or the current run. The optional
+  `player.displayName` aliases it, and `player.avatar` is an icon ID (`fox`, `cat`, `frog`,
+  `bear`, `rabbit`, `owl`, `panda`, `penguin`) on host and phone. The display name is for play.
+  Guest score saves still use the guest's original nickname.
 - `player.link` is a read-only snapshot `{ state, delayMs, rate, direct, silentMs }`, refreshed
   during play. The phone's `ctx.player.link` includes its local connection state. States include
   `checking`, `good`, `okay`, `poor`, `offline`, `asleep`, and `sensors`; phones also report
@@ -113,9 +120,19 @@ export default {
   Both listener registration functions return an unsubscribe callback.
 - `ctx.demo`: true when the arcade plays the game by itself for a preview (no phones). The game
   must then drive every player with a bot and loop for at least 12 s.
-- `ctx.finish(results)`: `[{ playerId, score, detail }]`. Use a finite numeric score or `null`
+- The optional `ctx.presentation` is `clean` or `hero`. The capture queries `?clean=1` and
+  `?hero=1` set it when starting a demo, with `ctx.demo` still true.
+  It is undefined for live play and ordinary demos, which still use `ctx.demo`.
+  Games may hide their own HUD in either mode and use a dedicated camera for `hero`. The platform
+  hides its chrome in both modes. Demo players supplied by the platform are named `봇 1` through `봇 4`.
+- `ctx.paused` is a live boolean on host and phone while the host end dialog is open.
+  A game may pause gameplay and its own clock while continuing to render. Reset the frame delta
+  or shift clock deadlines on resume. The shell does not suspend a game's renderer or timers.
+- `ctx.finish(results)`: `[{ playerId, score, detail, recap?, place? }]`. Use a finite numeric score or `null`
   for an unrecorded attempt, and an optional text detail. The platform ranks finite scores and
-  submits them. A game keeps the same player objects for the duration of a run.
+  submits them. `recap` is a short player-specific stat for the result card. Use a positive
+  integer `place` to communicate a game-specific finish even when a score is unrecorded.
+  A game keeps the same player objects for the duration of a run.
 - Games render split-screen or shared-screen as fits; they must handle 1, 2, 3 and 4 players and a
   phone that goes silent mid-game.
 

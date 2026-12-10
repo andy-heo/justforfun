@@ -74,6 +74,7 @@ export function phone(color) {
     place(root, sphere, glass, [x + .004, y, -.097], [.023, .023, .005]);
   }
   place(root, sphere, flash, [-.123, .654, -.074], [.022, .022, .008]);
+  root.setTint = (value) => { edge.color.set(value); painted.color.set(value); };
   root.disposeMaterial = () => { edge.dispose(); painted.dispose(); };
   return root;
 }

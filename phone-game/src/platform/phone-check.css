@@ -1,0 +1,6 @@
+.phone-check-card { padding:13px; }
+.phone-check-card h1 { margin:0 0 8px; color:var(--qa-gold); font-size:1.5rem; }
+.phone-check-card p { margin:8px 0 0; }
+.phone-check-list { display:flex; flex-wrap:wrap; gap:6px; padding:0; margin:8px 0; list-style:none; }
+.phone-check-list li { flex:1 0 auto; padding:6px 8px; background:var(--qa-recessed); border:1px solid var(--qa-edge); font-size:.88rem; }
+.phone-check-list [data-done=true] { color:var(--qa-mint); border-color:var(--qa-mint); }

@@ -9,13 +9,20 @@ export function rememberCalibration(game, epoch, steps) {
       ((!needsOrientation.has(kind) || vector(step.orientation)) && (kind !== 'aim-center' || vector(step.zero))));
   });
   if (!valid) return null;
-  return { game: game.id, pose: game.pose, epoch, steps: structuredClone(steps) };
+  return { game: game.id, pose: game.pose, epoch, first: game.calibration[0], steps: structuredClone(steps) };
 }
 
 export function reuseCalibration(saved, game, epoch) {
   if (!game.calibration.length) return [];
-  if (saved?.game !== game.id || saved.pose !== game.pose || saved.epoch !== epoch) return null;
-  return structuredClone(saved.steps);
+  if (saved?.pose !== game.pose || saved.epoch !== epoch) return null;
+  if (saved.game === game.id) return structuredClone(saved.steps);
+  const first = game.calibration[0];
+  const previous = saved.steps[0];
+  if (first.kind === 'hold' && saved.first?.kind === 'hold' && !previous?.skipped &&
+      vector(previous?.orientation) && (saved.first.seconds ?? 1) >= (first.seconds ?? 1)) {
+    return structuredClone([previous]);
+  }
+  return null;
 }
 
 export function rematchRequestText(by) {

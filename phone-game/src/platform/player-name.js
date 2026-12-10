@@ -15,3 +15,21 @@ export function saveNickname(value) {
 }
 
 export const playerName = (nickname, user, slot) => nickname || user?.name || `P${slot}`;
+
+export function roomDisplayNames(players) {
+  const slots = [...players].sort((a, b) => a.slot - b.slot || a.id - b.id);
+  const bases = slots.map(({ nickname, user, slot }) => playerName(nickname, user, slot));
+  const taken = new Set(bases);
+  const seen = new Set();
+  return new Map(slots.map(({ id, slot }, index) => {
+    const base = bases[index];
+    let name = base;
+    if (seen.has(base)) {
+      name = `${base} ·P${slot}`;
+      while (taken.has(name)) name += '·';
+      taken.add(name);
+    }
+    seen.add(base);
+    return [id, name];
+  }));
+}

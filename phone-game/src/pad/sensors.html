@@ -32,20 +32,24 @@
       </header>
       <p id="trouble" class="warning" hidden></p>
 
-      <!-- 센서 시험용 화면 -->
       <div class="lab">
-        <section class="readout" aria-label="센서 값">
+        <section class="phone-check-card panel">
+          <h1>폰 점검</h1>
+          <ol class="phone-check-list" id="phone-check"><li>1. 기울이기</li><li>2. 흔들기</li><li>3. 화면 누르기</li></ol>
+          <p id="phone-check-result" role="status">폰을 좌우로 기울인 뒤, 가볍게 흔들어 봐요.</p>
+        </section>
+        <details class="readout" aria-label="센서 값">
+          <summary>자세한 센서 값</summary>
           <p id="tilt" class="tilt">폰을 기울여 보세요</p>
           <p id="rate" class="rate"></p>
-        </section>
+        </details>
         <section id="sim" class="sim" hidden aria-label="센서 없이 시험하기">
           <div id="sim-area" class="sim-area"><span id="sim-dot" class="sim-dot"></span></div>
           <label>좌우 회전 <input id="sim-turn" type="range" min="-180" max="180" value="0"></label>
+          <button id="sim-shake" type="button">흔들기 해 보기</button>
         </section>
         <section class="keys">
-          <button class="key center" type="button" data-button="CENTER">가운데 맞춤</button>
-          <button class="key a" type="button" data-button="A">버튼 A</button>
-          <button class="key b" type="button" data-button="B">버튼 B</button>
+          <button class="key a" type="button" data-button="A">여기를 톡 눌러요</button>
         </section>
       </div>
 

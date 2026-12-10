@@ -23,7 +23,24 @@ export default {
 
 ### host.js
 
-Size your renderer and HUD from `ctx.stage`. During live play the arcade reserves a strip above it for phone connection warnings.
+Optional manifest fields `tags: ['파티']`, `duration: 60`, and
+`controlHint: '폰을 위로 튕겨요.'` describe a game in the picker and lobby. A role can add
+`roleHint: '움직이는 친구를 잡아요.'`. The lobby derives the hold instructions from `pose`.
+
+The host and phone receive the unique room display name as `player.name` (also `displayName`)
+and the character's `player.avatar` ID. Use the name in the HUD and the avatar alongside the
+slot colour. Use `recap` in a result row for a stat such as `최고 12콤보`, and `place` for a
+game-specific finish. The score still decides the arcade's ranking and record.
+Use `avatarIcon(player.avatar)` from `../../platform/player-avatar.js` for the same character marker as the lobby.
+
+Read `ctx.paused` each frame if your game should stop its clock for the host's end dialog. For
+capture, `ctx.presentation === 'clean'` or `'hero'` means a bot-driven demo with no platform UI.
+In both modes omit your game HUD. For `'hero'` you may set a separate camera for the cover.
+
+Size your renderer and HUD from `ctx.stage`. The arcade's transient connection alerts and controls sit at the edges of live play.
+
+The preview recorder opens `?clean=1` and writes an eight-second 1080p clip.
+Run `node scripts/record-previews.mjs --output-dir <folder> your-game` to review a capture before replacing your game's preview.
 
 ```js
 export function createGame(ctx) {

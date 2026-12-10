@@ -137,3 +137,5 @@ button { font: inherit; color: inherit; }
 .key.a { grid-area: a; color: var(--mint); }
 .key.b { grid-area: b; color: var(--amber); }
 .key.down { border-color: currentColor; background: var(--qa-raised); transform: scale(.97); }
+.sensor-pad .keys { display:block; }
+.sensor-pad .key.a { width:100%; min-height:55px; padding:10px; font-size:1.15rem; }

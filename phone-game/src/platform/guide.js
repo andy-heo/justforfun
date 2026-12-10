@@ -38,6 +38,13 @@ function illustration() {
   </svg>`;
 }
 
+export function poseIllustration(pose) {
+  const node = element('div', 'pose-illustration');
+  node.dataset.pose = pose;
+  node.innerHTML = illustration();
+  return node;
+}
+
 export function guide(pose, step, progress = 0, { read, color } = {}) {
   const node = element('div', 'cal-guide');
   const effective = step.kind === 'aim-center' ? 'gun' : pose;

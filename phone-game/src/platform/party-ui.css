@@ -1,0 +1,22 @@
+.room-avatar { display:inline-grid; place-items:center; flex:none; width:1.6em; height:1.6em; line-height:1; font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif; }
+.game-banner { display:flex; align-items:end; min-height:145px; isolation:isolate; position:relative; overflow:hidden; border:2px solid var(--qa-edge); background:var(--scene-art) center 47% / cover no-repeat, var(--qa-surface); }
+.game-banner::before { content:''; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,#110d27 0%,#15102ed9 40%,#17102c25 100%),linear-gradient(0deg,#100c22b0,transparent 70%); }
+.game-banner-copy { padding:clamp(14px,2vw,28px); }
+.game-banner-copy p { max-width:49ch; color:var(--qa-ink); }
+.game-banner[data-winner] { border-color:var(--player-color,var(--qa-gold)); }
+.game-banner[data-winner] .game-banner-copy { color:var(--qa-gold); }
+.game-banner[data-winner]::before { background:linear-gradient(90deg,#251939 8%,#372333d9 48%,#422a354f),linear-gradient(0deg,#35263880,transparent 75%); }
+.choice-identity { display:flex; align-items:center; gap:8px; width:100%; }
+.choice-identity > .room-avatar { width:38px; height:38px; background:color-mix(in srgb,var(--player-color),var(--qa-night) 62%); border:1px solid var(--player-color); font-size:24px; }
+.choice-head:empty { display:none; }
+.choice-segments { display:flex; flex-wrap:wrap; gap:5px; min-width:0; }
+.choice-segment { flex:0 1 auto; text-align:center; min-width:0; font-size:.87rem!important; line-height:1.3; }
+.choice-segment[aria-pressed=true] { color:var(--qa-shadow); background:var(--qa-sky); border-color:var(--qa-sky); }
+.choice-role-hint { color:var(--qa-muted); font-size:.78rem; word-break:keep-all; }
+.pose-illustration { position:relative; width:min(100%,122px); aspect-ratio:1.45; background:radial-gradient(#424e82,#262755 72%); border:1px solid var(--qa-edge); }
+.room-rounds { padding:12px 15px; background:#252148; border-left:3px solid var(--qa-sky); }
+.room-rounds h2 { margin:0 0 3px; font-size:1rem; color:var(--qa-gold); }
+.room-rounds p { margin:0; font-size:.9rem; }
+.room-round-list:empty { display:none; }
+.room-round-list { list-style:none; margin:6px 0 0; padding:0; color:var(--qa-muted); font-size:.8rem; }
+.streak,.personal-best { color:var(--qa-mint); }

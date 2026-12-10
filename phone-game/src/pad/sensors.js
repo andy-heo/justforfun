@@ -1,11 +1,14 @@
 import { PadLink } from '../shared/link.js';
 import { BUTTON, encodeState, isRoomCode, normalizeRoomCode } from '../shared/protocol.js';
 import { readNickname, playerName } from '../platform/player-name.js';
+import { PhoneCheck } from '../platform/phone-check.js';
+import { ShakeDetector } from '../platform/sensors.js';
 import { hasJoinedRoom, ignoreLabVisit, nextPageEpoch, padHref, rememberJoinedRoom } from '../platform/room-navigation.js';
 import { playerColors } from '../platform/ui.js';
 import '../shared/room.css';
 import '../platform/shell.css';
 import './sensors.css';
+import '../platform/phone-check.css';
 
 const SEND_GAP = 14; // 초당 약 70회까지만 보낸다
 const HEARTBEAT = 100; // 센서가 없어도 버튼과 연결 상태가 전해지도록 보내는 최소 주기
@@ -61,6 +64,11 @@ if (!isSecureContext) {
 // ── 센서 ─────────────────────────────────────────────────
 
 const sensors = { o: null, a: null, r: null };
+const check = new PhoneCheck();
+const detector = new ShakeDetector();
+const checklist = document.querySelector('#phone-check');
+const verdict = document.querySelector('#phone-check-result');
+let simShakes = 0;
 let buttons = 0;
 let order = 0;
 let lastSent = 0;
@@ -71,7 +79,10 @@ function push(force) {
   const now = performance.now();
   if (!link || (!force && now - lastSent < SEND_GAP)) return;
   lastSent = now;
-  link.send(encodeState(++order, sensors, buttons, [], 0, epoch));
+  const shakes = simulated ? simShakes : detector.count;
+  check.observe(sensors.o, shakes, Boolean(buttons & BUTTON.A));
+  if (check.display(checklist)) verdict.textContent = '세 동작을 확인했어요. 게임할 준비가 됐어요!';
+  link.send(encodeState(++order, sensors, buttons, [], shakes & 65535, epoch));
 }
 
 // 아이폰은 사용자가 누른 순간에만 센서 허용을 물어볼 수 있다. 안드로이드는 묻지 않고 바로 된다.
@@ -98,7 +109,10 @@ function listenSensors() {
   addEventListener('devicemotion', (event) => {
     const gravity = event.accelerationIncludingGravity;
     const spin = event.rotationRate;
-    if (gravity && [gravity.x, gravity.y, gravity.z].every(Number.isFinite)) sensors.a = [gravity.x, gravity.y, gravity.z];
+    if (gravity && [gravity.x, gravity.y, gravity.z].every(Number.isFinite)) {
+      sensors.a = [gravity.x, gravity.y, gravity.z];
+      detector.update(sensors.a, performance.now());
+    }
     if (spin && [spin.alpha, spin.beta, spin.gamma].every(Number.isFinite)) sensors.r = [spin.alpha, spin.beta, spin.gamma];
   });
 }
@@ -130,6 +144,7 @@ function simulateSensors() {
   turn.addEventListener('input', () => {
     sensors.o[0] = Number(turn.value);
   });
+  document.querySelector('#sim-shake').addEventListener('click', () => { simShakes++; push(true); });
   setInterval(() => {
     sensorEvents++;
     push(false);

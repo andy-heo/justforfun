@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 const project = fileURLToPath(new URL('../', import.meta.url));
 const gamesRoot = join(project, 'src', 'games');
 const host = '127.0.0.1';
-const width = 960;
-const height = 540;
+const width = 1920;
+const height = 1080;
 const fps = 30;
-const seconds = 10;
+const seconds = 8;
 const windows = process.platform === 'win32';
 // 브리치의 두 번째 구역에서 로봇이 나타나고, 카트의 출발 안내가 사라지면 녹화해요.
 const gameplay = {
@@ -228,15 +228,17 @@ async function encode(ffmpeg, frames, output) {
   const { child, done } = start(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'mjpeg', '-i', 'pipe:0',
-    '-vf', 'scale=' + width + ':' + height + ',format=yuv420p', '-an',
-    '-c:v', 'libvpx', '-deadline', 'good', '-cpu-used', '4', '-threads', '6',
-    '-crf', '16', '-b:v', '1200k', '-maxrate', '1450k', '-bufsize', '1600k', output
+    '-vf', 'scale=' + width + ':' + height + ',eq=gamma=1.12:saturation=1.04,format=yuv420p', '-an',
+    '-c:v', 'libvpx-vp9', '-deadline', 'good', '-cpu-used', '5', '-threads', '6', '-row-mt', '1',
+    '-crf', '29', '-b:v', '1450k', '-maxrate', '1700k', '-bufsize', '1800k', output
   ], { stdio: ['pipe', 'ignore', 'inherit'] });
   await Promise.all([pipeline(Readable.from(images()), child.stdin, { signal }), done]);
 }
 
-async function saveVideo(encoded, id) {
-  const destination = join(gamesRoot, id, 'preview.webm');
+async function saveVideo(encoded, id, outputRoot) {
+  const folder = join(outputRoot, id);
+  await mkdir(folder, { recursive: true });
+  const destination = join(folder, 'preview.webm');
   const temporary = destination + '.' + process.pid + '.tmp';
   try {
     await copyFile(encoded, temporary);
@@ -248,25 +250,24 @@ async function saveVideo(encoded, id) {
 }
 
 async function record() {
-  const ids = await selectGames(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  const outputIndex = args.indexOf('--output-dir');
+  const outputDirectory = outputIndex === -1 ? undefined : args.splice(outputIndex, 2)[1];
+  if (outputIndex !== -1 && !outputDirectory) throw new Error('--output-dir needs a directory.');
+  const outputRoot = outputDirectory ? resolve(outputDirectory) : gamesRoot;
+  const ids = await selectGames(args);
   const [chrome, ffmpeg] = await Promise.all([findChrome(), findFfmpeg()]);
   const tempRoot = await realpath(tmpdir());
   const scratch = await mkdtemp(join(tempRoot, 'quest-arcade-preview-'));
   let page;
   try {
-    const [vitePort, workerPort, inspectorPort] = await allocatePorts(3);
+    const [vitePort] = await allocatePorts(1);
     const arcadeUrl = 'http://' + host + ':' + vitePort + '/';
-    await mkdir(join(project, 'dist'), { recursive: true });
-    const worker = start(process.execPath, [
-      'node_modules/wrangler/bin/wrangler.js', 'dev', '--ip', host, '--port', String(workerPort),
-      '--inspector-port', String(inspectorPort), '--persist-to', join(scratch, 'worker'),
-      '--show-interactive-dev-session', 'false'
-    ]);
     const vite = start(process.execPath, [
-      'node_modules/vite/bin/vite.js', '--host', host, '--port', String(vitePort), '--strictPort'
-    ], { env: { ...process.env, WRANGLER_PORT: String(workerPort) } });
+      'node_modules/vite/bin/vite.js', '--host', host, '--port', String(vitePort), '--strictPort', '--bypass-lock'
+    ], { stdio: ['ignore', 'ignore', 'inherit'] });
     await Promise.race([
-      waitUntil(() => http(arcadeUrl + 'api/me'), 'Vite and Wrangler startup', 30000), worker.done, vite.done
+      waitUntil(() => http(arcadeUrl), 'Vite startup', 30000), vite.done
     ]);
 
     const profile = join(scratch, 'chrome');
@@ -287,12 +288,12 @@ async function record() {
     for (const id of ids) {
       try {
         console.log('Recording ' + id + '…');
-        const frames = await capture(page, id, arcadeUrl);
+        const frames = await capture(page, id, arcadeUrl + '?clean=1');
         const encoded = join(scratch, id + '.webm');
         // 인코딩 중에는 게임을 잠시 비워서 CPU를 함께 쓰지 않아요.
         await page.call('Page.navigate', { url: 'about:blank' });
         await encode(ffmpeg, frames, encoded);
-        const bytes = await saveVideo(encoded, id);
+        const bytes = await saveVideo(encoded, id, outputRoot);
         console.log(id + ': ' + frames.length + ' captured frames, ' + (bytes / 1e6).toFixed(2) + ' MB');
       } catch (error) {
         if (signal.aborted) throw error;

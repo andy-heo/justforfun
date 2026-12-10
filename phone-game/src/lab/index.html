@@ -13,8 +13,8 @@
     <header class="lab-head">
       <div>
         <div class="brand"><img class="brand-mark" src="../platform/brand/quest-mark.png" width="48" height="48" alt=""> Quest Arcade</div>
-        <h1>폰 센서 시험</h1>
-        <p class="muted">폰을 기울여 모형이 따라 움직이는지 확인해요.</p>
+        <h1>폰 점검</h1>
+        <p class="muted">기울이고, 흔들고, 눌러서 게임을 준비해요.</p>
       </div>
       <div class="lab-actions">
         <a id="arcade-back" class="action primary" href="/">아케이드로 돌아가기</a>
@@ -44,12 +44,13 @@
           <h2><span class="lab-slot" data-field="slot"></span> <span data-field="name"></span></h2>
           <span class="lab-verdict" data-field="verdict" role="status"></span>
         </header>
-        <dl class="lab-stats">
-          <div><dt>편도 지연</dt><dd><strong data-field="latency">–</strong> <span>ms</span></dd></div>
-          <div><dt>초당 수신</dt><dd><strong data-field="rate">–</strong> <span>회</span></dd></div>
-        </dl>
+        <ol class="phone-check-list" data-field="checks"><li></li><li></li><li></li></ol>
         <details>
-          <summary>자세한 센서 값</summary>
+          <summary>자세한 연결과 센서 값</summary>
+          <dl class="lab-stats">
+            <div><dt>편도 지연</dt><dd><strong data-field="latency">측정 중</strong> <span>ms</span></dd></div>
+            <div><dt>초당 수신</dt><dd><strong data-field="rate">측정 중</strong> <span>회</span></dd></div>
+          </dl>
           <dl class="lab-raw">
             <div><dt>연결 방식</dt><dd data-field="path"></dd></div>
             <div><dt>최대 지연</dt><dd data-field="worst"></dd></div>

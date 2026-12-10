@@ -1,25 +1,27 @@
 // 폰을 기울이거나 버튼을 누르면 컴퓨터에서도 같은 움직임을 볼 수 있어요.
 
 import {
-  BoxGeometry, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry,
+  CircleGeometry, DirectionalLight, GridHelper, HemisphereLight,
+  Mesh, MeshBasicMaterial, OrthographicCamera,
   Scene, WebGLRenderer
 } from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PadInput } from '../shared/input.js';
 import { LatencyWindow, linkQuality } from '../shared/latency.js';
 import { HostLink } from '../shared/link.js';
 import { deviceQuaternion } from '../shared/orientation.js';
 import { fullscreenControls } from '../platform/fullscreen.js';
+import { phone as phoneModel } from '../platform/guide-model.js';
 import { BUTTON, makeRoomCode } from '../shared/protocol.js';
 import { hostRoom, roomQr } from '../shared/room.js';
 import { cleanNickname, playerName } from '../platform/player-name.js';
+import { PhoneCheck } from '../platform/phone-check.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
 import { isPadTab, roomSlots } from '../platform/room-slots.js';
 import { playerColors } from '../platform/ui.js';
 import '../shared/room.css';
 import '../platform/shell.css';
 import './lab.css';
+import '../platform/phone-check.css';
 
 const SPACING = 1.46;
 const cards = document.querySelector('#pads');
@@ -81,39 +83,17 @@ function resize() {
 
 new ResizeObserver(resize).observe(visual);
 
-const bodyGeometry = new RoundedBoxGeometry(.76, 1.56, .1, 4, .05);
-const screenGeometry = new PlaneGeometry(.66, 1.44);
-const earGeometry = new PlaneGeometry(.2, .035);
-const keyGeometry = new PlaneGeometry(.26, .2);
-const lensGeometry = new BoxGeometry(.24, .24, .03);
-const lensMaterial = new MeshStandardMaterial({ color: '#11151f', roughness: .3, metalness: .6 });
-const idleKey = new Color('#1d2738');
-const keyColors = { [BUTTON.A]: new Color('#7cf5c4'), [BUTTON.B]: new Color('#ffb454') };
+const tapGeometry = new CircleGeometry(.11, 24);
+const tapMaterial = new MeshBasicMaterial({ color: '#7cf5c4' });
 
-// 모델은 폰과 같은 좌표로 만든다: x 오른쪽, y 위쪽, z 화면 바깥.
 function createPhone(color) {
-  const bodyMaterial = new MeshStandardMaterial({ color, roughness: .48, metalness: .35 });
-  const phone = new Group();
-  phone.add(new Mesh(bodyGeometry, bodyMaterial));
-
-  const screen = new Mesh(screenGeometry, new MeshBasicMaterial({ color: '#0c1220' }));
-  screen.position.z = .051;
-  const ear = new Mesh(earGeometry, new MeshBasicMaterial({ color: '#7cf5c4' }));
-  ear.position.set(0, .64, .052);
-  const lens = new Mesh(lensGeometry, lensMaterial);
-  lens.position.set(-.2, .56, -.06);
-  phone.add(screen, ear, lens);
-
-  const keys = {};
-  for (const [bit, x] of [[BUTTON.A, -.16], [BUTTON.B, .16]]) {
-    const key = new Mesh(keyGeometry, new MeshBasicMaterial({ color: idleKey }));
-    key.position.set(x, -.52, .052);
-    keys[bit] = key;
-    phone.add(key);
-  }
-  return { phone, keys };
+  const phone = phoneModel(color);
+  const tap = new Mesh(tapGeometry, tapMaterial);
+  tap.position.set(0, -.47, .05);
+  tap.visible = false;
+  phone.add(tap);
+  return { phone, tap };
 }
-
 
 function layout() {
   const sorted = [...pads.values()].sort((a, b) => (a.slot ?? a.id) - (b.slot ?? b.id));
@@ -132,7 +112,7 @@ function identifyCard(pad) {
   pad.fields.slot.textContent = `P${slot}`;
   pad.fields.name.textContent = name === `P${slot}` ? '' : name;
   pad.card.style.setProperty('--player-color', color);
-  pad.phone.children[0].material.color.set(color);
+  pad.phone.setTint(color);
 }
 
 function addPad(id, user) {
@@ -140,12 +120,12 @@ function addPad(id, user) {
   const fields = Object.fromEntries([...card.querySelectorAll('[data-field]')].map((node) => [node.dataset.field, node]));
   cards.append(card);
 
-  const { phone, keys } = createPhone(playerColors[id - 1]);
+  const { phone, tap } = createPhone(playerColors[id - 1]);
   scene.add(phone);
   const pad = {
-    id, slot: null, user, nickname: '', phone, keys, card, fields,
+    id, slot: null, user, nickname: '', phone, tap, card, fields,
     relayRow: card.querySelector('[data-row="relay"]'),
-    input: new PadInput(), yaw: null, rate: null, direct: false,
+    input: new PadInput(), check: new PhoneCheck(), yaw: null, rate: null, direct: false,
     latency: { direct: new LatencyWindow(), relay: new LatencyWindow() }
   };
   pads.set(id, pad);
@@ -160,9 +140,7 @@ function removePad(id) {
   pads.delete(id);
   pad.card.remove();
   scene.remove(pad.phone);
-  for (const child of pad.phone.children) {
-    if (child.material !== lensMaterial) child.material.dispose();
-  }
+  pad.phone.disposeMaterial();
   layout();
 }
 
@@ -186,7 +164,9 @@ const link = new HostLink(room, {
   state(id, message) {
     const pad = pads.get(id);
     const pressed = pad?.input.accept(message);
-    if (pressed == null || !message.o) return;
+    if (pressed == null) return;
+    pad.check.observe(message.o, pad.input.shakes, Boolean(message.b & BUTTON.A));
+    if (!message.o) return;
     if (pad.yaw === null || pressed & BUTTON.CENTER) pad.yaw = message.o[0];
   },
   event(id, event) {
@@ -225,15 +205,16 @@ function updateCards() {
     const sensor = input.alive ? input.state : null;
     const health = !sensor || !(sensor.o || sensor.a || sensor.r) ? 'missing'
       : linkQuality(active.average, pad.rate) === 'poor' ? 'slow' : 'good';
-    const verdict = { missing: '센서 값이 없어요', slow: '느려요', good: '잘 돼요' }[health];
+    const done = pad.check.display(fields.checks);
+    const verdict = { missing: '폰 점검을 기다려요', slow: '연결이 조금 느려요', good: done ? '게임 준비가 됐어요!' : '세 가지 동작을 해 봐요' }[health];
     card.dataset.health = health;
     if (fields.verdict.textContent !== verdict) fields.verdict.textContent = verdict;
     fields.path.textContent = pad.direct ? '직접 연결' : '중계 서버';
-    fields.latency.textContent = delayNumber(active.average);
+    fields.latency.textContent = active.average === null ? '측정 중' : delayNumber(active.average);
     fields.worst.textContent = delayText(active.worst);
     pad.relayRow.hidden = !pad.direct;
     fields.relay.textContent = delayText(latency.relay.average);
-    fields.rate.textContent = pad.rate ?? '–';
+    fields.rate.textContent = pad.rate ?? '측정 중';
     fields.tilt.textContent = values(sensor?.o, 0, '°');
     fields.accel.textContent = values(sensor?.a, 1, '');
     fields.spin.textContent = values(sensor?.r, 1, '');
@@ -253,12 +234,11 @@ setInterval(() => {
 
 layout();
 renderer?.setAnimationLoop(() => {
+  if (document.hidden || !pads.size) return;
   for (const pad of pads.values()) {
     const orientation = pad.input.state?.o;
     if (orientation) deviceQuaternion(pad.phone.quaternion, orientation[0], orientation[1], orientation[2], pad.yaw);
-    for (const bit of [BUTTON.A, BUTTON.B]) {
-      pad.keys[bit].material.color.copy(pad.input.buttons & bit ? keyColors[bit] : idleKey);
-    }
+    pad.tap.visible = Boolean(pad.input.buttons & BUTTON.A);
   }
   renderer.render(scene, camera);
 });

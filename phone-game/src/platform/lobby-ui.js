@@ -1,12 +1,14 @@
 import { button, element, playerColors } from './ui.js';
+import { avatarIcon } from './player-avatar.js';
 import './lobby.css';
 
 export function playerMarker(player) {
   const marker = element('span', 'choice-marker');
   if (player.color) marker.style.setProperty('--player-color', player.color);
-  if (player.slot) marker.append(element('span', 'choice-dot'));
+  if (player.avatar) marker.append(avatarIcon(player.avatar));
+  else if (player.slot) marker.append(element('span', 'choice-dot'));
   const seat = player.slot ? `P${player.slot}` : '';
-  const name = player.name === seat ? seat : [seat, player.name].filter(Boolean).join(' ');
+  const name = player.name || seat;
   marker.append(element('span', '', name));
   return marker;
 }
@@ -29,13 +31,17 @@ export function rosterGrid(players, roles = [], { ownId, onSlot, afterSlot, link
       card.dataset.lobbyFocus = 'slot-' + slot;
     }
     const title = element('span', 'choice-head');
-    title.append(element('strong', '', `P${slot}`), element('span', 'choice-tag', own ? '내 자리' : ''));
-    card.append(title, element('strong', 'choice-name', player ? (player.name === `P${slot}` && !linkMarker ? '연결됐어요' : player.name) : '빈 자리'));
+    if (player?.name !== `P${slot}`) title.append(element('strong', '', `P${slot}`));
+    if (own) title.append(element('span', 'choice-tag', '내 자리'));
+    const identity = element('span', 'choice-identity');
+    identity.append(player ? avatarIcon(player.avatar) : element('span', 'room-avatar', '+'),
+      element('strong', 'choice-name', player?.name ?? '빈 자리'));
+    card.append(title, identity);
     if (player) {
       const role = roles.find((item) => item.id === player.role);
       const info = element('span', 'choice-info');
       if (role) info.append(element('span', '', role.name));
-      const status = element('span', 'choice-state', player.disconnected ? '빈 자리' : player.active === false ? '대기 중' : player.ready ? '준비됐어요' : '준비 전');
+      const status = element('span', 'choice-state', player.disconnected ? '끊김' : player.active === false ? '대기 중' : player.ready ? '✓ 준비 완료' : '준비 전');
       status.dataset.ready = String(!!player.ready);
       info.append(status);
       card.append(info);
@@ -67,6 +73,7 @@ export function roleGrid(roles, players, { ownId, onRole, afterRole } = {}) {
     const count = role.limit === undefined ? `${holders.length}명` : `${holders.length}/${role.limit}`;
     title.append(element('strong', '', role.name), element('span', 'choice-count', count));
     card.append(title);
+    if (role.roleHint) card.append(element('span', 'choice-role-hint', role.roleHint));
     if (own) card.append(element('span', 'choice-tag', '내 선택'));
     if (holders.length) {
       const people = element('span', 'choice-people');
@@ -111,19 +118,17 @@ export function optionGrid(items, values, authors, onOption, changed = []) {
   for (const item of items) {
     const row = element('div', 'choice-option');
     if (changed.includes(item.id)) row.dataset.changed = 'true';
-    const label = element('label', '', item.name);
-    const input = element('select');
-    input.dataset.option = item.id;
-    input.dataset.lobbyFocus = 'option-' + item.id;
+    const label = element('strong', 'choice-option-label', item.name);
+    const choices = element('div', 'choice-segments');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', item.name);
     for (const entry of item.choices) {
-      const option = element('option', '', entry.name);
-      option.value = entry.id;
-      input.append(option);
+      const option = button(entry.name, () => onOption(item.id, entry.id), 'choice-segment');
+      option.dataset.lobbyFocus = 'option-' + item.id + '-' + entry.id;
+      option.setAttribute('aria-pressed', String(values[item.id] === entry.id));
+      choices.append(option);
     }
-    input.value = values[item.id];
-    input.onchange = () => onOption(item.id, input.value);
-    label.append(input);
-    row.append(label);
+    row.append(label, choices);
     const last = authors?.[item.id];
     if (last) {
       const detail = element('div', 'choice-author muted', '마지막 변경');

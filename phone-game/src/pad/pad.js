@@ -4,21 +4,25 @@ import { encodeState, isRoomCode, isValues, normalizeRoomCode } from '../shared/
 import { holdSide } from '../shared/steering.js';
 import { coverFor, games, importPad } from '../platform/catalog.js';
 import { CalibrationStep, poseText, stepText } from '../platform/calibration.js';
-import { mascot, pixelIcon } from '../platform/brand.js';
+import { mascot } from '../platform/brand.js';
+import { controlHint, coverImage, gameBanner, gameBlurb, presentedRoles, sceneArt, tagsFor } from '../platform/game-presentation.js';
 import { guide, updateGuide } from '../platform/guide.js';
 import { calibrationDemo, shakePeriod } from '../platform/guide-motion.js';
 import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames } from '../platform/lobby-ui.js';
 import { linkBadge, linkDetails, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
+import { avatarIcon, avatarLabel, avatars, randomName, validAvatar } from '../platform/player-avatar.js';
 import { scoreText } from '../platform/record-format.js';
 import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { guestRecordNotice, recordsButton, resultBoard, saveGuestRecord } from '../platform/records.js';
+import { guestRecordNotice, recordsButton, saveGuestRecord } from '../platform/records.js';
+import { comparePersonalBest, rankText } from '../platform/room-history.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
 import '../shared/room.css';
 import '../platform/shell.css';
+import '../platform/party-ui.css';
 import '../platform/guide.css';
 import './pad.css';
 
@@ -31,6 +35,7 @@ document.body.toggleAttribute('data-sim', simulated);
 const content = document.querySelector('#pad-content');
 const status = document.querySelector('#pad-status');
 const identity = document.querySelector('#pad-player');
+const padBar = identity.parentElement;
 const linkNotice = document.querySelector('#pad-link-notice');
 const signalBadge = linkBadge();
 const roomLabel = element('span', 'pad-link-room');
@@ -47,6 +52,12 @@ signalToggle.setAttribute('aria-expanded', 'false');
 signalToggle.append(signalBadge, roomLabel);
 status.append(signalToggle, signalDetails);
 let nickname = readNickname();
+let avatar;
+try { avatar = localStorage.getItem('quest-avatar'); } catch {}
+if (!validAvatar(avatar)) avatar = null;
+let noticeKind = '';
+let noticeTimer;
+let celebratedRun;
 const nicknameForm = element('form', 'panel nickname-form');
 const nicknameInput = element('input');
 const nicknameLabel = element('label', '', '별명');
@@ -100,7 +111,8 @@ function push(force = false) {
   const now = performance.now();
   if (!link || (!force && now - lastSent < 14)) return;
   lastSent = now;
-  link.send(encodeState(++sequence, packet, buttons, values, detector.count & 65535, epoch));
+  const state = simulated && !packet.o ? { ...packet, o: simOrientation(game?.pose ?? 'upright') } : packet;
+  link.send(encodeState(++sequence, state, buttons, values, detector.count & 65535, epoch));
 }
 
 function send(type, data = {}) {
@@ -108,7 +120,7 @@ function send(type, data = {}) {
 }
 
 function sayReady() {
-  send('ready', { tab: link.tabId, nickname });
+  send('ready', { tab: link.tabId, nickname, avatar });
 }
 
 nicknameForm.onsubmit = (event) => {
@@ -121,7 +133,7 @@ function rename(value) {
   if (value === nickname) return;
   nickname = value;
   saveNickname(nickname);
-  send('nickname', { nickname });
+  send('nickname', { nickname, avatar });
 }
 
 function vibrate(ms) {
@@ -178,7 +190,7 @@ function listenSensors() {
 
 function sendPresence() {
   const message = { t: 'presence', hidden: document.hidden,
-    sensors: simulated ? Boolean(packet.o || packet.a) : performance.now() - lastSensorAt < 1500 };
+    sensors: simulated || performance.now() - lastSensorAt < 1500 };
   if (!link?.sendReliable(message) && link?.status.direct) link.send(JSON.stringify(message));
 }
 
@@ -237,6 +249,18 @@ function showStatus(current = link?.status ?? {}) {
   } else if (state === 'sensors' && !simulated) {
     showLinkNotice(linkNotice, state, '센서 값이 안 와요', { detail: '휴대폰의 동작 센서 권한을 확인해 주세요.' });
   } else showLinkNotice(linkNotice, '', '');
+  syncPlayNotice();
+}
+
+function syncPlayNotice(reset = false) {
+  const kind = linkNotice.dataset.kind ?? '';
+  if (!reset && kind === noticeKind) return;
+  noticeKind = kind;
+  linkNotice.removeAttribute('data-expired');
+  clearTimeout(noticeTimer);
+  if (content.dataset.scene === 'play' && kind && !['full', 'replaced'].includes(kind)) {
+    noticeTimer = setTimeout(() => { linkNotice.dataset.expired = ''; }, 4000);
+  }
 }
 
 function fromHost(message) {
@@ -272,10 +296,17 @@ function view(name, ...children) {
   if (content.dataset.scene !== name) {
     records.close({ focus: false });
     content.dataset.scene = name;
+    document.body.dataset.scene = name;
+    if (name === 'play') signalToggle.prepend(identity);
+    else padBar.append(identity);
+    syncPlayNotice(true);
     content.classList.remove('scene-in');
     void content.offsetWidth;
     content.classList.add('scene-in');
   }
+  const themed = game && ['lobby', 'calibrate', 'countdown', 'results', 'demo'].includes(name);
+  content.classList.toggle('themed-pad', Boolean(themed));
+  if (themed) sceneArt(content, game);
   content.replaceChildren(...children);
 }
 
@@ -297,7 +328,8 @@ function start() {
       lockScreen(true);
     }
     keepAwake();
-    connect();
+    if (!avatar && !nickname) profile();
+    else connect();
   }, 'primary');
   if (joined) card.append(element('strong', 'room-code', room));
   else {
@@ -338,6 +370,7 @@ function connect() {
   addEventListener('online', () => showStatus());
   addEventListener('offline', () => showStatus());
   if (!simulated) listenSensors();
+  else setInterval(() => { if (!document.hidden) push(); }, 1000 / 60);
   setInterval(() => {
     if (performance.now() - lastSent >= 70) push(true);
     if (scene?.phase === 'calibrate') calibration?.tick();
@@ -369,7 +402,7 @@ function setScene(next, resume = false) {
   identity.hidden = !player;
   if (player) {
     const name = player.name || roomMessage?.name || `P${player.slot}`;
-    identity.textContent = name;
+    identity.replaceChildren(avatarIcon(player.avatar), document.createTextNode(name));
     identity.style.setProperty('--player-color', player.color);
     document.body.style.setProperty('--accent', player.color);
     const matches = sameNames(next.roster, player);
@@ -404,7 +437,8 @@ function setScene(next, resume = false) {
   if (next.phase === 'home') renderHome();
   if (next.phase === 'lobby') renderLobby(previous);
   if (next.phase === 'demo') view('demo',
-    title('게임 시연 중이에요', game.title),
+    gameBanner(game, title('게임 시연 중이에요', game.title)),
+    button('이 게임에 참여하기', () => send('demo-join'), 'primary'),
     backButton('시연 닫기')
   );
   if (next.phase === 'calibrate' && (!unchanged || next.step !== previous.step)) renderCalibration();
@@ -414,26 +448,61 @@ function setScene(next, resume = false) {
       || JSON.stringify(next.result) !== JSON.stringify(previous.result))) renderResults();
 }
 
-function renderHome() {
-  const card = element('div', 'panel pad-selection');
-  const cover = element('img');
-  cover.alt = '';
-  cover.src = coverFor(game.id);
-  card.append(cover, title(game.title, game.blurb));
-  if (scene.gamePicker) {
-    const picker = element('div', 'game-picker muted', '이 게임을 골랐어요');
-    picker.prepend(playerMarker(scene.gamePicker));
-    card.append(picker);
+function chooseAvatar(id) {
+  avatar = id;
+  try { localStorage.setItem('quest-avatar', id); } catch {}
+  send('nickname', { nickname, avatar });
+}
+
+function avatarPicker(selected, onPick) {
+  const grid = element('div', 'avatar-picker');
+  grid.setAttribute('aria-label', '캐릭터 선택');
+  for (const id of avatars) {
+    const option = button('', () => {
+      for (const child of grid.children) child.setAttribute('aria-pressed', String(child === option));
+      onPick(id);
+    }, 'avatar-choice');
+    option.setAttribute('aria-pressed', String(id === selected));
+    option.append(avatarIcon(id), element('span', '', avatarLabel(id)));
+    grid.append(option);
   }
-  const controls = element('div', 'remote');
-  const previous = button('', () => send('browse', { direction: -1 }));
-  const next = button('', () => send('browse', { direction: 1 }));
-  previous.append(pixelIcon('left'));
-  next.append(pixelIcon('right'));
-  previous.setAttribute('aria-label', '이전 게임');
-  next.setAttribute('aria-label', '다음 게임');
-  controls.append(previous, button('선택', () => { vibrate(16); send('select'); }, 'primary'), next);
-  view('home', title('게임을 골라요', '컴퓨터 화면에서 함께 골라요.'), card, controls,
+  return grid;
+}
+
+function profile() {
+  let selection = avatars[Math.floor(Math.random() * avatars.length)];
+  const form = element('form', 'panel profile-card');
+  const label = element('label', 'entry-label', '내 이름');
+  const name = element('input', 'guest-score-name');
+  name.type = 'text';
+  name.maxLength = 24;
+  name.placeholder = '별명을 지어요';
+  label.append(name);
+  const dice = button('랜덤 이름', () => { name.value = randomName(selection); });
+  const finish = (useName) => {
+    if (useName) rename(cleanNickname(name.value));
+    chooseAvatar(selection);
+    connect();
+  };
+  const next = element('button', 'primary', '캐릭터와 입장하기');
+  next.type = 'submit';
+  form.onsubmit = (event) => { event.preventDefault(); finish(true); };
+  form.append(label, avatarPicker(selection, (id) => { selection = id; }), dice, next, button('지금 입장하기', () => finish(false)));
+  view('profile', title('이름과 캐릭터', '이번 파티에서 어떤 모습으로 놀까요?'), form);
+}
+
+function renderHome() {
+  const grid = element('div', 'pad-game-grid');
+  for (const entry of games) {
+    const card = button('', () => { vibrate(16); send('select', { game: entry.id }); }, 'pad-game-card');
+    card.dataset.game = entry.id;
+    card.append(coverImage(entry, ''), element('strong', '', entry.title),
+      element('span', '', tagsFor(entry).slice(0, 2).join(' · ')));
+    grid.append(card);
+  }
+  const customize = element('details', 'pad-customize');
+  customize.append(element('summary', '', '캐릭터 바꾸기'), avatarPicker(avatar ?? scene.player.avatar, chooseAvatar));
+  view('home', title('게임을 골라요', '카드를 누르면 컴퓨터에 대기실이 열려요.'), grid, customize,
     recordsButton((opener) => records.show(game, room, null, opener)));
   records.resume(room);
 }
@@ -470,29 +539,35 @@ function swapCard(kind, value) {
 function renderLobby(previous) {
   const focused = content.contains(document.activeElement) ? document.activeElement.dataset.lobbyFocus : null;
   const { roster, player, active, optionAuthors = {} } = scene;
-  const header = element('div', 'pad-lobby-head');
-  header.append(title(game.title, active ? '자리를 눌러 위치를 바꿔요.' : '참가하려면 앞쪽 자리로 바꿔요.'));
+  const header = gameBanner(game, title(game.title, gameBlurb(game)));
+  let ready;
   if (active) {
-    const ready = button(player.ready ? '준비 취소' : '준비됐어요', () => send('lobby-ready', { ready: !player.ready }), 'lobby-ready');
+    ready = button(player.ready ? '✓ 준비 완료' : '준비하기',
+      () => { vibrate(20); send('lobby-ready', { ready: !player.ready }); }, 'lobby-ready primary');
     ready.setAttribute('aria-pressed', String(player.ready));
     ready.dataset.lobbyFocus = 'ready';
-    header.append(ready);
   }
-  const items = [header, rosterGrid(roster, game.roles ?? [], {
+  const roles = presentedRoles(game);
+  const items = [header, element('p', 'pad-control-hint', controlHint(game)), rosterGrid(roster, roles, {
     ownId: player.id,
     onSlot: (slot) => send('slot', { slot }),
     afterSlot: (slot) => swapCard('slot', slot)
   })];
   const activity = activityCard(scene.activity);
   if (activity && !(scene.swap && scene.activity.by.id === player.id && scene.activity.outcome === 'conflict')) items.push(activity);
-  if (game.roles?.length) {
+  if (roles.length) {
     const section = element('section', 'pad-lobby-section');
-    section.append(element('h2', '', active ? '역할을 골라요' : '친구들이 고른 역할'), roleGrid(game.roles, roster, {
+    section.append(element('h2', '', active ? '내 역할을 골라요' : '친구들이 고른 역할'), roleGrid(roles, roster, {
       ownId: player.id,
       onRole: active ? (role) => send('role', { role }) : null,
       afterRole: (role) => swapCard('role', role)
     }));
     items.push(section);
+  }
+  if (ready) {
+    const dock = element('div', 'pad-ready-dock');
+    dock.append(ready);
+    items.push(dock);
   }
   if (game.options.length) {
     const changed = previous?.phase === 'lobby' && previous.run === scene.run
@@ -670,9 +745,13 @@ function renderCountdown() {
   const { active, countdown } = scene;
   const summary = !countdown ? `폰이 ${game.players[0]}대 이상 연결되면 시작해요.`
     : active ? '곧 새 게임을 시작해요.' : '이번 게임이 끝날 때까지 잠깐 기다려요.';
-  const parts = [title(game.title, summary), rematchRequest()];
+  const card = sceneArt(element('div', 'pad-round-countdown'), game);
+  if (scene.accent) card.style.setProperty('--round-accent', scene.accent);
+  const parts = [title(game.title, summary)];
+  if (scene.rematchBy) parts.push(rematchRequest());
   if (countdown) parts.push(element('strong', 'panel rematch-number', String(countdown)));
-  view('countdown', ...parts, backButton('대기실로'));
+  card.append(...parts, backButton('대기실로'));
+  view('countdown', card);
 }
 
 async function renderPlay() {
@@ -701,6 +780,7 @@ async function renderPlay() {
     mount.replaceChildren();
     padInstance = module.createPad({
       root: mount, player: { ...scene.player, get link() { return phoneQuality; } }, options: scene.options, sensors,
+      get paused() { return ticket === lifecycle && scene.paused === true; },
       setButton(bit, down) {
         if (ticket !== lifecycle || !Number.isInteger(bit)) return;
         buttons = down ? buttons | bit : buttons & ~bit;
@@ -735,7 +815,8 @@ function guestForm(data, attempt) {
   const input = element('input', 'guest-score-name');
   Object.assign(input, { type: 'text', value: nickname, maxLength: 96, placeholder: `${nicknameLimit}자까지 입력해요`, autocomplete: 'off' });
   label.append(input);
-  const submit = element('button', 'primary', '비로그인으로 기록 올리기');
+  label.hidden = Boolean(nickname && !/^p[1-4]$/i.test(nickname.normalize('NFKC')));
+  const submit = element('button', 'primary', label.hidden ? `${nickname} 이름으로 올리기` : '비로그인으로 기록 올리기');
   submit.type = 'submit';
   const feedback = element('p', 'guest-score-feedback');
   feedback.setAttribute('role', 'status');
@@ -746,6 +827,7 @@ function guestForm(data, attempt) {
     const name = cleanNickname(input.value);
     input.value = name;
     if (!name || /^p[1-4]$/i.test(name.normalize('NFKC'))) {
+      label.hidden = false;
       feedback.textContent = '순위에 쓸 별명을 먼저 지어 주세요.';
       input.focus();
       return;
@@ -769,6 +851,11 @@ function guestForm(data, attempt) {
       'signed-in': '이미 로그인했어요. 앱을 다시 열어 기록을 확인해요.',
       'already-saved': '이 기록은 이미 올렸어요.'
     }[saved?.error] ?? '기록을 올리지 못했어요. 다시 시도해 주세요.';
+    if (saved?.error === 'nickname-blocked' || saved?.error === 'nickname-required') {
+      label.hidden = false;
+      submit.textContent = '비로그인으로 기록 올리기';
+      input.focus();
+    }
     submit.disabled = false;
   };
   return form;
@@ -788,11 +875,16 @@ function renderResults() {
   const expiresAt = row?.expiresAt ?? update?.expiresAt;
   const canClaim = !roomMessage && (pending || guestSaved) && (!claimUntil || claimUntil > Date.now());
   const card = element('div', 'panel pad-score');
-  card.append(
-    element('span', 'chip', row?.rank ? `${row.rank}위` : entry.score.label),
-    element('strong', 'pad-score-value', scoreText(row?.score, entry.score))
-  );
-  if (row?.detail) card.append(element('p', 'muted', row.detail));
+  if (rankText(row)) card.append(element('strong', 'pad-score-rank', rankText(row)));
+  if (Number.isFinite(row?.score)) card.append(element('strong', 'pad-score-value', scoreText(row.score, entry.score)));
+  if (row?.recap || row?.detail) card.append(element('p', 'muted', row.recap || row.detail));
+  const previous = comparePersonalBest(entry, data.variant, data.roundKey ?? `${room}:${data.run}`, row?.score);
+  if (previous?.improved && previous.previous !== null) {
+    card.append(element('strong', 'personal-best', '새 기록!'),
+      element('p', 'muted', `이전 최고 ${scoreText(previous.previous, entry.score)}`));
+  } else if (previous?.previous !== null && previous) {
+    card.append(element('p', 'muted', `내 최고 ${scoreText(previous.previous, entry.score)}`));
+  }
   if (Number.isFinite(row?.score)) {
     let feedback = '기록을 저장하지 못했어요.';
     if (saved) feedback = 'Torch 기록을 저장했어요.';
@@ -807,9 +899,9 @@ function renderResults() {
     if (canClaim) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
-        const { game, variant, run, result, unavailable } = data;
+        const { game, variant, run, roundKey, result, unavailable } = data;
         try {
-          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, result, unavailable, at: Date.now() }));
+          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, at: Date.now() }));
         } catch {}
       };
       card.append(login);
@@ -821,11 +913,18 @@ function renderResults() {
     if (scene) setScene(scene, true);
   }, 'primary'));
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
-  const heading = title('내 기록을 확인해요', entry.title);
-  heading.classList.add('pad-result-title');
-  heading.prepend(pixelIcon('trophy'));
-  view('results', heading, card, actions,
-    resultBoard(entry, data.variant, room, { posting: data.posting && !saved, showLogin: !canClaim, openRecords: records.show }));
+  const won = row?.rank === 1;
+  const line = won ? (row.tied ? '공동 1위예요!' : '이겼어요!') : row?.rank ? '다음 판도 함께해요' : '이번엔 기록 없이 끝났어요';
+  const art = gameBanner(entry, title(line, entry.title));
+  if (won) {
+    art.dataset.winner = '';
+    if (celebratedRun !== data.run) {
+      celebratedRun = data.run;
+      navigator.vibrate?.([65, 55, 75, 55, 140]);
+    }
+  }
+  if (scene?.player?.avatar) art.querySelector('.game-banner-copy').prepend(avatarIcon(scene.player.avatar));
+  view('results', art, card, actions, recordsButton((opener) => records.show(entry, room, data.variant, opener)));
   records.resume(room);
 }
 
