@@ -45,3 +45,10 @@ export function scoreBeat(state, verdicts) {
   state.streak = 0;
   return false;
 }
+
+export const gradeFor = best => '★'.repeat(best >= 10 ? 3 : best >= 4 ? 2 : 1);
+
+export function teamResult(best, completed) {
+  return { outcome: !completed ? 'stopped' : best >= 4 ? 'clear' : 'failed',
+    headline: '함께 최고 ' + best + '회!', score: best, grade: gradeFor(best) };
+}

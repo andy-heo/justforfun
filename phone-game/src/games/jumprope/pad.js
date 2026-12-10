@@ -12,7 +12,7 @@ export function createPad(ctx) {
   const root = document.createElement('section');
   root.className = 'party-control rope-control pixel-ui';
   root.style.setProperty('--slot', ctx.player.color);
-  root.innerHTML = '<p></p><h2 role="status">폰을 꽉 잡아요</h2><div class="rope-dial" aria-label="줄 타이밍"><strong>0회</strong><i></i></div><button class="pixel-button" data-tone="primary" disabled>뛰어요</button>';
+  root.innerHTML = '<p class="rope-player"></p><h2 role="status">폰을 꽉 잡아요</h2><div class="rope-dial" aria-label="줄 타이밍"><strong>0회</strong><i></i></div><button class="pixel-button" data-tone="primary" disabled>뛰어요</button>';
   const verdict = document.createElement('div');
   verdict.className = 'rope-verdict';
   verdict.hidden = true;

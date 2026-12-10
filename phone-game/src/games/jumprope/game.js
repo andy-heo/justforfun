@@ -7,6 +7,6 @@ export default {
     { id: 'retry', name: '다시 세어요 · 끝까지 연습해요' }, { id: 'hearts', name: '하트 세 개 · 세 번 도전해요' }, { id: 'end', name: '여기서 끝내요 · 한 번만 도전해요' }
   ] }],
   calibration: [{ kind: 'hold', seconds: 1 }, { kind: 'flick', direction: 'up' }],
-  score: { label: '최고 연속 횟수 (회)', unit: 'pts', better: 'higher' },
+  score: { label: '최고 연속 횟수 (회)', unit: '회', better: 'higher' },
   variant: options => options.trip === 'end' ? 'single' : options.trip === 'hearts' ? 'hearts' : 'retry'
 };

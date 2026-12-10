@@ -15,3 +15,15 @@
 .rope-control[data-verdict=early] .rope-verdict,.rope-control[data-verdict=late] .rope-verdict{background:#7d4710cb;color:#fff1ae}
 .rope-team-card{position:absolute;bottom:16%;left:50%;transform:translateX(-50%);padding:1em 1.6em;text-align:center;color:#fff1b2;font-size:clamp(16px,2vw,29px);width:max-content;max-width:84%}
 .rope-team-card[hidden]{display:none}
+
+.rope-player{display:flex;align-items:center;justify-content:center;gap:.45em;line-height:1.4;min-height:2em}
+.rope-control h2{display:block;line-height:1.35;min-height:2.7em;align-content:center;overflow-wrap:anywhere}
+.jumprope-hud .party-nameplate{max-width:min(120px,22%);white-space:nowrap;display:flex;align-items:center;gap:4px}
+.jumprope-hud .party-nameplate[hidden]{display:none}
+.jumprope-hud .party-nameplate b{overflow:hidden;text-overflow:ellipsis}
+.jumprope-hud .party-nameplate>span{font-size:clamp(19px,1.45vw,28px);flex:none;margin:0}
+.rope-milestone{position:absolute;top:32%;left:50%;transform:translateX(-50%);color:#fff3b9;font-size:clamp(42px,7vw,125px);line-height:1;text-shadow:4px 5px #943359,0 3px 11px #20182d;z-index:4}
+.rope-milestone-burst{position:absolute;inset:8% 10% 8%;overflow:hidden;z-index:3}
+.rope-milestone-burst[hidden],.rope-milestone[hidden]{display:none}
+.rope-milestone-burst i{position:absolute;left:var(--x);top:4%;width:clamp(5px,.55vw,12px);height:.75em;background:hsl(calc(var(--i)*81deg),95%,70%);animation:rope-confetti .94s cubic-bezier(.12,.4,.78,1) both;animation-delay:calc(var(--i)*3ms)}
+@keyframes rope-confetti{0%{transform:translate(0,-12px) rotate(0);opacity:0}16%{opacity:1}86%{opacity:1}100%{transform:translate(calc((var(--i) - 12)*9px),55vh) rotate(420deg);opacity:0}}

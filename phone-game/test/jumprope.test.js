@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ClockEstimator } from '../src/games/jumprope/clock.js';
-import { judgeJump, nextBeat, ropeProgress, scoreBeat } from '../src/games/jumprope/logic.js';
+import { teamResult, judgeJump, nextBeat, ropeProgress, scoreBeat } from '../src/games/jumprope/logic.js';
 import { Impulse } from '../src/games/logroll/impulse.js';
 import { rules } from '../src/games/jumprope/logic.js';
 
@@ -38,4 +38,10 @@ test('그립을 고치는 짧은 흔들림이나 천천히 돌리기는 무시�
     const a=i*.008;
     assert.equal(d.sample([9.8*Math.sin(a),9.8*Math.cos(a),0],1+i/60,rules.flick),false);
   }
+});
+
+test('team results distinguish finishing, falling short and a host stop', () => {
+  assert.deepEqual(teamResult(12, true), { outcome: 'clear', headline: '함께 최고 12회!', score: 12, grade: '★★★' });
+  assert.equal(teamResult(3, true).outcome, 'failed');
+  assert.equal(teamResult(12, false).outcome, 'stopped');
 });

@@ -1,7 +1,7 @@
 import './pad.css';
 import * as T from 'three';
 import { round } from '../logroll/round.js';
-import { judgeJump, nextBeat, ropeProgress, rules, scoreBeat } from './logic.js';
+import { gradeFor, judgeJump, nextBeat, ropeProgress, rules, scoreBeat, teamResult } from './logic.js';
 import game from './game.js';
 import { chips, projectChips, nameOf } from '../redlight/broadcast.js';
 import { signal } from '../redlight/feedback.js';
@@ -22,6 +22,20 @@ export function createGame(ctx) {
     const tags = chips(hud, entries.map(e => ({ ...e, height: 2.83 })));
     let hearts = 3;
     let milestone = -99;
+    const milestoneCard = document.createElement('div');
+    milestoneCard.className = 'rope-milestone';
+    milestoneCard.hidden = true;
+    hud.append(milestoneCard);
+    const burst = document.createElement('div');
+    burst.className = 'rope-milestone-burst';
+    burst.hidden = true;
+    for (let i=0;i<24;i++) {
+      const flag = document.createElement('i');
+      flag.style.setProperty('--i',i);
+      flag.style.setProperty('--x', (i * 43) % 100 + '%');
+      burst.append(flag);
+    }
+    hud.append(burst);
     let warning = -1;
     const crowd = [];
     let tripAt = -100;
@@ -218,6 +232,12 @@ export function createGame(ctx) {
             cue('sync');
             if (state.streak % 5 === 0) {
               milestone = t;
+              if ([10,25,50].includes(state.streak)) {
+                milestoneCard.textContent = '×' + state.streak + '!';
+                milestoneCard.hidden = burst.hidden = false;
+                milestoneCard.dataset.at = String(state.streak);
+                burst.replaceChildren(...Array.from(burst.children, flag => flag.cloneNode(true)));
+              }
               cue('win');
               for (const x of [-4.4, 0, 4.4]) world?.effects.burst(x, 4.4, .5, 'cheer', 36);
             }
@@ -243,6 +263,7 @@ export function createGame(ctx) {
         }
         const afterTrip = t - tripAt;
         const afterMilestone = t - milestone;
+        if (afterMilestone >= 1) milestoneCard.hidden = burst.hidden = true;
         drawRope(afterTrip < .11 ? tripAt : t);
         const night = t >= 25;
         if (court) {
@@ -294,14 +315,18 @@ export function createGame(ctx) {
           (mode === 'hearts' ? '♥'.repeat(Math.max(0,hearts)) + ' · ' : '') + mark + ' ' + (t >= 25 ? '야간 · ' : '') + rhythms[beat.kind]);
         return t >= finishedAt;
       },
+      team(completed) {
+        return teamResult(state.best, completed);
+      },
       success: () => state.best >= 4,
       podiumTitle: () => state.best <= 3 ? '다시 도전해요!' : state.best < 10 ? '좋았어요!' : '최고의 팀이에요!',
       podiumHint: () => '우리 팀 최고 ' + state.best + '회!',
       podium(stars, age, dt) {
+        milestoneCard.hidden = burst.hidden = true;
         if (scorecard.hidden) {
           const mvp = [...entries].sort((a,b) => b.clean - a.clean || a.trips - b.trips)[0];
           const tripped = [...entries].sort((a,b) => b.trips - a.trips)[0];
-          scorecard.textContent = '★'.repeat(state.best >= 10 ? 3 : state.best >= 4 ? 2 : 1) + ' · 최고 ' + state.best +
+          scorecard.textContent = gradeFor(state.best) + ' · 최고 ' + state.best +
             '회 · 가장 정확한 친구 ' + nameOf(mvp.p) + ' · 가장 많이 걸린 친구 ' + nameOf(tripped.p) + ' ' + tripped.trips + '회';
           scorecard.hidden = false;
         }
@@ -315,7 +340,7 @@ export function createGame(ctx) {
           if (state.best < 4) e.actor.pose('sad', age);
         }
       },
-      result(e) { return { score: state.best, recap: '팀 최고 ' + state.best + '회 · 성공 ' + e.clean + '회 · 걸림 ' + e.trips + '회', detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
+      result(e) { return { score: state.best, place: 1, recap: '함께 최고 ' + state.best + '회 · ' + gradeFor(state.best) + ' · 성공 ' + e.clean + '회 · 걸림 ' + e.trips + '회', detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
       status(e, t) {
         return { verdict: t-e.checkedAt < .58 ? e.verdict : '', best: state.best, streak: state.streak, progress: ropeProgress(t, beat),
           beat: { ...beat, at: roundView.begin + beat.at }, cue: rhythms[beat.kind],
