@@ -46,9 +46,9 @@ export function scoreBeat(state, verdicts) {
   return false;
 }
 
-export const gradeFor = best => '★'.repeat(best >= 10 ? 3 : best >= 4 ? 2 : 1);
+export const gradeFor = best => best >= 25 ? '★★★' : best >= 10 ? '★★' : best >= 4 ? '★' : null;
 
 export function teamResult(best, completed) {
   return { outcome: !completed ? 'stopped' : best >= 4 ? 'clear' : 'failed',
-    headline: '함께 최고 ' + best + '회!', score: best, grade: gradeFor(best) };
+    headline: !completed ? '이번 판을 마쳤어요' : best >= 4 ? '팀 기록을 세웠어요!' : '다시 박자를 맞춰요', score: best, grade: gradeFor(best) };
 }

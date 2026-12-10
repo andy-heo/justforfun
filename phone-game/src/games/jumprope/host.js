@@ -3,7 +3,7 @@ import * as T from 'three';
 import { round } from '../logroll/round.js';
 import { gradeFor, judgeJump, nextBeat, ropeProgress, rules, scoreBeat, teamResult } from './logic.js';
 import game from './game.js';
-import { chips, projectChips, nameOf } from '../redlight/broadcast.js';
+import { anchorHeadChips, chips, nameOf } from '../redlight/broadcast.js';
 import { signal } from '../redlight/feedback.js';
 
 const reasons = { early: '너무 일찍 뛰었어요', late: '조금 늦었어요', miss: '뛰지 않았어요' };
@@ -19,7 +19,7 @@ export function createGame(ctx) {
     let assessed = false;
     let played = false;
     let finishedAt = Infinity;
-    const tags = chips(hud, entries.map(e => ({ ...e, height: 2.83 })));
+    const tags = chips(hud, entries);
     let hearts = 3;
     let milestone = -99;
     const milestoneCard = document.createElement('div');
@@ -307,7 +307,7 @@ export function createGame(ctx) {
           }
           e.label.textContent = '걸림 ' + e.trips + '회';
         }
-        if (world) projectChips(tags, world.camera);
+        if (world) anchorHeadChips(tags, world.camera);
         hud.classList.toggle('party-last-seconds', rules.duration - t <= 10);
         const mark = { normal: '♪', double: '×2', pause: 'Ⅱ', fake: '?' }[beat.kind];
         hud.dataset.phase = t-tripAt < .45 ? 'red' : 'go';
@@ -326,7 +326,7 @@ export function createGame(ctx) {
         if (scorecard.hidden) {
           const mvp = [...entries].sort((a,b) => b.clean - a.clean || a.trips - b.trips)[0];
           const tripped = [...entries].sort((a,b) => b.trips - a.trips)[0];
-          scorecard.textContent = gradeFor(state.best) + ' · 최고 ' + state.best +
+          scorecard.textContent = (gradeFor(state.best) ? gradeFor(state.best) + ' · ' : '') + '최고 ' + state.best +
             '회 · 가장 정확한 친구 ' + nameOf(mvp.p) + ' · 가장 많이 걸린 친구 ' + nameOf(tripped.p) + ' ' + tripped.trips + '회';
           scorecard.hidden = false;
         }
@@ -340,7 +340,10 @@ export function createGame(ctx) {
           if (state.best < 4) e.actor.pose('sad', age);
         }
       },
-      result(e) { return { score: state.best, place: 1, recap: '함께 최고 ' + state.best + '회 · ' + gradeFor(state.best) + ' · 성공 ' + e.clean + '회 · 걸림 ' + e.trips + '회', detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
+      result(e) {
+        const recap = '성공 ' + e.clean + '회 · 걸림 ' + e.trips + '회';
+        return { score: state.best, place: 1, recap, detail: recap + ' · 일찍 ' + e.early + '회 · 늦게 ' + e.late + '회' };
+      },
       status(e, t) {
         return { verdict: t-e.checkedAt < .58 ? e.verdict : '', best: state.best, streak: state.streak, progress: ropeProgress(t, beat),
           beat: { ...beat, at: roundView.begin + beat.at }, cue: rhythms[beat.kind],

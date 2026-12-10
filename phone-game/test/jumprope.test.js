@@ -41,7 +41,7 @@ test('그립을 고치는 짧은 흔들림이나 천천히 돌리기는 무시�
 });
 
 test('team results distinguish finishing, falling short and a host stop', () => {
-  assert.deepEqual(teamResult(12, true), { outcome: 'clear', headline: '함께 최고 12회!', score: 12, grade: '★★★' });
-  assert.equal(teamResult(3, true).outcome, 'failed');
+  assert.deepEqual(teamResult(12, true), { outcome: 'clear', headline: '팀 기록을 세웠어요!', score: 12, grade: '★★' });
+  assert.deepEqual(teamResult(0, true), { outcome: 'failed', headline: '다시 박자를 맞춰요', score: 0, grade: null });
   assert.equal(teamResult(12, false).outcome, 'stopped');
 });
