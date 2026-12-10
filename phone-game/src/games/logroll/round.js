@@ -1,4 +1,4 @@
-import { playerColors } from '../../platform/catalog.js';
+import { coverFor, playerColors } from '../../platform/catalog.js';
 import { createWorld } from '../redlight/world.js';
 import { momentArt } from '../redlight/art.js';
 import { nameOf } from '../redlight/broadcast.js';
@@ -18,7 +18,11 @@ export function round(ctx, game, { duration, water, setup }) {
   const headline = hud.querySelector('.party-status strong');
   const hint = hud.querySelector('small');
   hud.hidden = ctx.presentation === 'clean' || ctx.presentation === 'hero';
-  ctx.stage.append(canvas, hud);
+  const cover = document.createElement('div');
+  cover.className = 'party-scene-loader';
+  cover.style.backgroundImage = 'url("' + coverFor(game.id) + '")';
+  cover.setAttribute('aria-hidden', 'true');
+  ctx.stage.append(canvas, hud, cover);
   let world;
   try { world = createWorld(canvas, water, game.id); } catch (error) { console.error(error); }
   const players = ctx.demo ? playerColors.map((color, i) => ({ id: i, color, name: 'P' + (i + 1) })) : ctx.players;
@@ -32,6 +36,7 @@ export function round(ctx, game, { duration, water, setup }) {
     return { p, i, label, fallback: p.calibration?.some(s => s.skipped), actor: world?.person(p.color) };
   });
   const now = () => performance.now() / 1000;
+  let pausedAt = null;
   const tone = (hz, seconds = .14) => {
     if (!ctx.audio || ctx.audio.state !== 'running') return;
     const oscillator = ctx.audio.createOscillator();
@@ -47,8 +52,9 @@ export function round(ctx, game, { duration, water, setup }) {
   const view = (a, b) => { headline.textContent = a; hint.textContent = b; };
   let begin = now() + (ctx.demo ? .8 : 3.6);
   let last = now();
-  const loadUntil = last + 2;
+  const loadUntil = last + 4;
   let ready = !world;
+  if (ready) cover.remove();
   let broadcast = 0;
   let frame;
   let done = false;
@@ -58,9 +64,13 @@ export function round(ctx, game, { duration, water, setup }) {
     if (done) return;
     done = true;
     cancelAnimationFrame(frame);
-    ctx.finish(podium?.rows ?? rowsAt(Math.min(duration, Math.max(0, now() - begin))));
+    ctx.finish(podium?.rows ?? rowsAt(Math.min(duration, Math.max(0, (pausedAt ?? now()) - begin))));
   }
-  const rowsAt = t => entries.map(e => ({ playerId: e.p.id, ...gameRound.result(e, t) }));
+  function rowsAt(t) {
+    const rows = entries.map(e => ({ playerId: e.p.id, ...gameRound.result(e, t) }));
+    return rows.map(row => ({ ...row, place: row.place ?? (Number.isFinite(row.score) ? 1 + rows.filter(other =>
+      Number.isFinite(other.score) && (game.score.better === 'lower' ? other.score < row.score : other.score > row.score)).length : undefined) }));
+  }
   function celebrate(t, scoreAt) {
     const rows = rowsAt(scoreAt);
     const scores = rows.map(row => row.score).filter(Number.isFinite);
@@ -72,22 +82,37 @@ export function round(ctx, game, { duration, water, setup }) {
       const point = e.actor.root.getWorldPosition(e.actor.root.position.clone());
       world.effects.burst(point.x, point.y + .8, point.z, 'cheer', 16);
     }
-    playCue(ctx.audio, stars.length ? 'win' : 'miss');
+    playCue(ctx.audio, (gameRound.success?.() ?? !!stars.length) ? 'win' : 'miss');
+    for (const e of entries) e.p.send?.({ type: 'status', count: 0, ...gameRound.status(e, scoreAt), closed: true });
     for (const e of entries) signal(e.p, stars.includes(e) ? 'win' : 'miss');
   }
   const stop = ctx.onEnd(finish);
   const off = ctx.onPadEvent((player, event) => {
     const entry = entries.find(e => e.p === player);
-    if (!done && !podium && entry && event) gameRound.event?.(entry, event, now() - begin);
+    if (!done && !ctx.paused && !podium && entry && event) gameRound.event?.(entry, event, now() - begin);
   });
   function tick() {
     const t = now();
+    if (ctx.paused) {
+      pausedAt ??= t;
+      last = t;
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    if (pausedAt !== null) {
+      const pause = t - pausedAt;
+      begin += pause;
+      if (podium) podium.at += pause;
+      last = t;
+      pausedAt = null;
+    }
     const realDt = t - last;
     const dt = Math.min(.055, realDt);
     last = t;
     if (!ready) {
       ready = Boolean(world.art.characters?.image && world.scene.background?.isTexture) || t >= loadUntil;
       if (!ready) begin += realDt;
+      else cover.remove();
     }
     const elapsed = t - begin;
     const count = Math.max(0, Math.ceil(elapsed * -1));
@@ -96,15 +121,15 @@ export function round(ctx, game, { duration, water, setup }) {
       const { stars, at } = podium;
       const age = t - at;
       illustration(stars.length ? 'winner' : 'result');
-      const title = gameRound.podiumTitle?.(stars) ?? (stars.length ? stars.map(e => e.p.name).join(' · ') + ' 승리!' : '시간이 끝났어요!');
-      view(title, gameRound.podiumHint?.() ?? (stars.length ? '결과를 확인해요' : '이번에는 완주한 팀이 없어요'));
+      const title = gameRound.podiumTitle?.(stars, age) ?? (stars.length ? stars.map(e => e.p.name).join(' · ') + ' 승리!' : '시간이 끝났어요!');
+      view(title, gameRound.podiumHint?.(stars, age) ?? (stars.length ? '결과를 확인해요' : '이번에는 완주한 팀이 없어요'));
       for (const e of entries) {
         if (!e.actor) continue;
         e.actor.pose(stars.includes(e) ? 'cheer' : 'sad', age);
       }
       gameRound.podium?.(stars, age, dt);
       world?.render(dt);
-      if (age >= 2.45) return finish();
+      if (age >= (gameRound.podiumDuration?.() ?? 2.45)) return finish();
       frame = requestAnimationFrame(tick);
       return;
     }
@@ -125,5 +150,5 @@ export function round(ctx, game, { duration, water, setup }) {
     frame = requestAnimationFrame(tick);
   }
   tick();
-  return { dispose() { cancelAnimationFrame(frame); off(); stop(); world?.dispose(); canvas.remove(); hud.remove(); } };
+  return { dispose() { cancelAnimationFrame(frame); off(); stop(); world?.dispose(); canvas.remove(); hud.remove(); cover.remove(); } };
 }

@@ -36,10 +36,23 @@ export function dressLake(world) {
   for (const x of [-.83, .83]) {
     for (const z of [-1.6, 1.75]) cylinder(.095, .115, 1.1, '#75543f', dock, x, -.13, z);
   }
+  const spectators = [];
   for (let i = 0; i < 3; i++) {
     const spectator = world.person(['#d6a461','#7ea4aa','#ac7462'][i], dock);
     spectator.root.position.set((i-1)*.64, .11, -.68);
     spectator.root.scale.setScalar(.79);
-    spectator.pose(i === 1 ? 'cheer' : 'freeze', 1.8 + i);
+    spectators.push(spectator);
   }
+  const wash = new T.InstancedMesh(new T.PlaneGeometry(1.6, .2),
+    new T.MeshBasicMaterial({ color: '#acd4b5', transparent: true, opacity: .44, depthWrite: false, side: T.DoubleSide }), 40);
+  for (let i=0;i<wash.count;i++) {
+    stem.position.set(-24 + i * 1.25, -.472, -10.7 + .68 * Math.sin(i * .9));
+    stem.rotation.set(-Math.PI/2, 0, .22 * Math.sin(i * 1.21));
+    stem.scale.set(.61 + .68 * Math.abs(Math.sin(i)), .8, 1);
+    stem.updateMatrix();
+    wash.setMatrixAt(i, stem.matrix);
+  }
+  scene.add(wash);
+  world.art.surface(wash.material, 'foam');
+  return { spectators, wash };
 }
