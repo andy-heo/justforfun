@@ -1,4 +1,4 @@
-import { BRANCH_HEIGHT, ROCK_HEIGHT, RUN_LIMIT, clamp, speedAt } from './course.js';
+import { RUN_LIMIT, clamp, clearanceHeight, speedAt } from './course.js';
 import { JUMP_LENGTH, STUMBLE_LENGTH, animationValues, duckLevel, skeletonFor, verticalShape } from './motion.js';
 
 export { RUN_LIMIT, courseFromSeed, obstacleProgress, tempo, speedAt, distanceAt } from './course.js';
@@ -6,12 +6,12 @@ export { EXIT_LENGTH, JUMP_LENGTH, STUMBLE_LENGTH } from './motion.js';
 
 export const DUCK_LENGTH = .55;
 export const INVULNERABILITY = .96;
-export const actionLead = (kind) => kind === 'jump' ? .36 : .27;
+export const actionLead = (kind) => kind === 'jump' ? .36 : .28;
 
 export function newRunner() {
   return {
     hearts: 3, ended: null, jumpAt: -Infinity, duckAt: -Infinity, duckFrom: 0, duckUntil: -Infinity,
-    releaseAt: -Infinity, hitAt: -Infinity, held: false
+    releaseAt: -Infinity, hitAt: -Infinity, held: false, clears: 0, near: 0, gifts: 0, combo: 0
   };
 }
 
@@ -50,23 +50,60 @@ export function runnerPose(runner, time) {
   return 'run';
 }
 
-export function meetObstacle(runner, obstacle) {
-  const { at, kind } = obstacle;
-  if (runner.ended !== null || at < runner.hitAt + INVULNERABILITY) return false;
+export function resolveObstacle(runner, obstacle) {
+  const { at, kind, type } = obstacle;
+  if (runner.ended !== null || at < runner.hitAt + INVULNERABILITY) return 'ignored';
   const impact = animationValues(runner, at);
   const { bottom, top } = verticalShape(skeletonFor(impact));
-  const cleared = kind === 'jump' ? bottom >= ROCK_HEIGHT : top <= BRANCH_HEIGHT;
-  if (cleared) return false;
+  const height = clearanceHeight(obstacle);
+  const margin = kind === 'jump' ? bottom - height : height - top;
+  if (type === 'gift') {
+    if (margin < 0) return 'miss';
+    runner.gifts++;
+    if (runner.hearts < 3) runner.hearts++;
+    return 'gift';
+  }
+  if (margin >= 0) {
+    runner.clears++;
+    runner.combo++;
+    if (margin < 6) {
+      runner.near++;
+      return 'near';
+    }
+    return 'pass';
+  }
+  runner.combo = 0;
   runner.hitFrom = impact;
   runner.hitAt = at;
   runner.jumpAt = -Infinity;
   runner.duckUntil = -Infinity;
-  if (--runner.hearts === 0) runner.ended = at;
-  return true;
+  if (--runner.hearts === 0) {
+    runner.ended = at;
+    return 'out';
+  }
+  return 'hit';
 }
 
 export function scoreTime(runner, elapsed) {
   return Math.round(clamp(runner.ended ?? elapsed, 0, RUN_LIMIT) * 100) / 100;
+}
+
+// 표시되는 0.01초 안쪽에서 통과 수를 우선하고, 같을 땐 아슬아슬한 통과를 비교해요.
+export function scoreRank(runner, elapsed) {
+  return scoreTime(runner, elapsed) + (runner.clears * 256 + runner.near) * 7e-8;
+}
+
+export function raceOrder(a, b, time) {
+  const live = Number(a.ended !== null) - Number(b.ended !== null);
+  if (live) return live;
+  if (a.ended !== null) return scoreRank(b, time) - scoreRank(a, time);
+  return b.hearts - a.hearts || b.clears - a.clears || b.near - a.near || b.gifts - a.gifts;
+}
+
+export function applyPressure(course, next, time) {
+  const obstacle = course.slice(next).find((item) => item.at >= time + 2.4 && item.kind === 'jump' && item.type !== 'gift' && !item.pressure);
+  if (obstacle) obstacle.pressure = true;
+  return obstacle;
 }
 
 export function clockText(time) {
