@@ -38,7 +38,7 @@ export function loadArt(onReady) {
     const texture = loader.load(url, () => settled(false), undefined, () => settled(true));
     texture.colorSpace = key === 'rough' ? T.NoColorSpace : T.SRGBColorSpace;
     if (['water', 'deck', 'rough', 'hull'].includes(key)) {
-      texture.wrapS = texture.wrapT = T.RepeatWrapping;
+      texture.wrapS = texture.wrapT = key === 'water' ? T.MirroredRepeatWrapping : T.RepeatWrapping;
       texture.anisotropy = 4;
     }
     if (key === 'deck' || key === 'rough') texture.repeat.set(2, .8);
@@ -59,10 +59,33 @@ export function flatImage(key) {
   return image;
 }
 
-export function decorateResults() {
+export function decorateResults(entries, winner, mode) {
   const screen = document.querySelector('[data-scene="results"]:has(.results-intro)');
   if (!screen) return;
-  const decorate = () => screen.querySelector('.results-intro')?.classList.add('duel-score-art');
+  const decorate = () => {
+    const title = screen.querySelector('.results-intro');
+    if (!title || title.classList.contains('duel-score-art')) return;
+    title.classList.add('duel-score-art');
+    const podium = document.createElement('ol');
+    podium.className = 'duel-podium';
+    const ranked = [...entries].sort((a, b) => Number(b === winner) - Number(a === winner) ||
+      b.stats.wins - a.stats.wins || b.stats.hits - a.stats.hits);
+    ranked.slice(0, mode === 'ladder' ? 3 : 1).forEach((entry, i) => {
+      const card = document.createElement('li');
+      card.style.setProperty('--player-color', entry.color);
+      const name = document.createElement('strong');
+      name.textContent = mode === 'solo' ? `${entry.stats.wins}연승` : `${i + 1} · ${entry.name}`;
+      const record = document.createElement('small');
+      record.textContent = `반격 ${entry.stats.counters}회`;
+      card.append(name, record);
+      podium.append(card);
+    });
+    title.after(podium);
+    if (mode === 'solo') {
+      const retry = screen.querySelector('.actions button');
+      if (retry) retry.textContent = '다시 도전';
+    }
+  };
   decorate();
   // 저장 상태가 바뀌면 공용 결과 화면이 다시 그려져요.
   const observer = new MutationObserver(() => {

@@ -1,37 +1,20 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { bladeSample, detectSlash, glyphs, guardAngle, labels, lineAngle, newDetector, quantize, slashThreshold } from './motion.js';
-import { charged, holdGuard, makeRound, modeFor, points, stats, stepRound, swing } from './match.js';
+import { blockedBy, charged, currents, dodge, holdGuard, kits, makeRound, modeFor, points, stats, stepRound, swing } from './match.js';
 import { combat, motion } from './tuning.js';
 import { setAutomaticMode } from './game.js';
 import { arena } from './arena.js';
 import { decorateResults } from './art.js';
+import { duelAudio, stickers } from './feedback.js';
 import '../../platform/pixel.css';
 import './duel.css';
 
-const instructions = ['폰을 꽉 잡고 옆으로 세워요', '가볍게 가로로 휘둘러요', '가볍게 세로로 휘둘러요', '화면을 한 번 눌러요'];
-const modeLabel = { solo: '혼자 도전', duel: '선승제 대결', ladder: '승자 연전' };
+const modeLabel = { solo: '연승 도전', duel: '선승제 대결', ladder: '승자 연전' };
 const botNames = ['솔', '파도', '해무'];
-const events = { hit: '밀어냈어요!', block: '막았어요! 반격할 기회예요', counter: '빈틈을 노렸어요!', power: '가드를 뚫었어요!' };
-
-function tone(audio, kind) {
-  if (audio?.state !== 'running') return;
-  const start = audio.currentTime;
-  const duration = kind === 'splash' ? .45 : .15;
-  const osc = audio.createOscillator();
-  const envelope = audio.createGain();
-  osc.type = kind === 'block' ? 'triangle' : 'sine';
-  osc.frequency.setValueAtTime(kind === 'block' ? 690 : kind === 'slash' ? 285 : 175, start);
-  osc.frequency.exponentialRampToValueAtTime(kind === 'block' ? 240 : 48, start + duration);
-  envelope.gain.setValueAtTime(.095, start);
-  envelope.gain.exponentialRampToValueAtTime(.001, start + duration);
-  osc.connect(envelope).connect(audio.destination);
-  osc.start(start);
-  osc.stop(start + duration);
-}
-
-function calibration(now) {
-  return { step: 0, since: now, still: now, progress: 0, peaks: [], noise: 0, touch: false };
-}
+const events = { hit: '명중', block: '방어', counter: '반격!', power: '강타!', miss: '회피!' };
+const tip = '막는 칼과 나란히 휘둘러요 · 막힌 상대의 빈틈을 노려요';
+const lineOf = fighter => fighter?.guard == null ? null : quantize(fighter.guard);
+const calibration = () => ({ step: 0, peaks: [], noise: 0, touch: false, fallback: false });
 
 export function createGame(ctx) {
   const mode = ctx.demo || !ctx.options.mode || ctx.options.mode === 'auto' ?
@@ -39,12 +22,14 @@ export function createGame(ctx) {
   if (!ctx.demo) setAutomaticMode(mode);
   const target = ctx.options.length === '5' ? 3 : 2;
   const started = performance.now();
+  const audio = duelAudio(ctx.audio);
+  const clean = ctx.presentation === 'hero' || ctx.presentation === 'clean';
   const entries = ctx.players.map(player => ({
-    player, id: player.id, name: ctx.demo ? '노을' : player.name, color: player.color, stats: stats(),
-    cal: calibration(started), detector: newDetector(), bot: ctx.demo, lastCheer: -Infinity, touchSerial: 0
+    player, id: player.id, name: ctx.demo ? '노을' : player.displayName ?? player.name, avatar: player.avatar, color: player.color, stats: stats(),
+    cal: calibration(), detector: newDetector(), bot: ctx.demo, lastCheer: -Infinity, touchSerial: 0, kit: 0
   }));
   const bots = botNames.map((name, rank) => ({
-    id: name, name, rank, color: ['#35c9a5', '#5b8def', '#f0624d'][rank], stats: stats(), bot: true
+    id: name, name, rank, kit: [0, 2, 1][rank], color: ['#35c9a5', '#5b8def', '#f0624d'][rank], stats: stats(), bot: true
   }));
   const ladder = entries.length === 1 ? [...entries, ...bots] : entries;
   const canvas = document.createElement('canvas');
@@ -52,6 +37,7 @@ export function createGame(ctx) {
   canvas.setAttribute('aria-label', '물 위의 결투 경기장');
   const hud = document.createElement('section');
   hud.className = 'duel-hud pixel-ui';
+  hud.hidden = clean;
   hud.innerHTML = `
     <header class="duel-top">
       <div class="pixel-panel duel-brand"><h1>물빛 아레나</h1><small></small></div>
@@ -59,7 +45,11 @@ export function createGame(ctx) {
     </header>
       <div class="duel-pair">${[0, 1].map(() => '<section class="pixel-panel duel-fighter"><span class="pixel-badge pixel-player"></span><strong></strong><progress class="pixel-meter" max="100" aria-label="기운"></progress><small></small><em></em></section>').join('')}</div>
     <div class="duel-message pixel-panel" role="status"></div>
-    <div class="duel-cal pixel-panel"><div class="duel-trainer"><i></i><b>↔</b></div><h2>폰을 꽉 잡아요</h2><p>주변을 살피고 작고 가볍게 휘둘러요.</p><div class="duel-cal-list"></div></div>
+    <div class="duel-cal"><div class="duel-cal-copy"><h2>가드를 읽고<br>밀어내요</h2><p>${tip}</p><div class="duel-cal-list"></div></div></div>
+    <div class="duel-round-title" hidden><strong></strong><small></small></div>
+    <div class="duel-ko" hidden><b></b><strong></strong><small></small></div>
+    <div class="duel-cues">${[0,1].map(() => '<div class="duel-cue"><b></b><small></small></div>').join('')}</div>
+    <ol class="duel-queue" hidden></ol><div class="duel-stickers"></div>
     <footer class="duel-foot pixel-panel">막는 칼과 나란히 휘둘러요 · 막힌 상대의 빈틈을 노려요</footer>
   `;
   ctx.stage.append(canvas, hud);
@@ -68,7 +58,7 @@ export function createGame(ctx) {
   const calRows = entries.map(entry => {
     const row = document.createElement('div');
     row.style.setProperty('--player-color', entry.color);
-    row.innerHTML = '<span class="pixel-badge pixel-player"></span><progress class="pixel-meter" max="1"></progress><small></small>';
+    row.innerHTML = '<span class="pixel-badge pixel-player"></span><small></small>';
     row.firstChild.textContent = entry.name;
     get('.duel-cal-list').append(row);
     return row;
@@ -77,6 +67,8 @@ export function createGame(ctx) {
   get('.duel-brand small').textContent = modeLabel[mode];
   const display = arena(canvas);
   let round;
+  let enteredAt = started;
+  let holdUntil = 0;
   let phase = 'calibration';
   let due = started + motion.calibrationMs;
   let stage = 0;
@@ -88,11 +80,13 @@ export function createGame(ctx) {
   let done = false;
   let flash = '';
   let flashUntil = 0;
-  let cheer = '';
-  let cheerUntil = 0;
+  const cues = [...hud.querySelectorAll('.duel-cue')];
+  const queue = () => mode === 'ladder' ? ladder.slice(stage + 2) : [];
 
   function startRound(now) {
-    round = makeRound([champion, opponent]);
+    round = makeRound([champion, opponent], ctx.demo ? 0 : stage % currents.length, stage % 2);
+    enteredAt = now;
+    holdUntil = 0;
     for (const [i, fighter] of round.fighters.entries()) {
       fighter.botAt = .55 + i * .4;
       fighter.botGuard = i * 2;
@@ -106,55 +100,54 @@ export function createGame(ctx) {
     if (done) return;
     done = true;
     ctx.finish(entries.map(({ id, stats: record }) => ({
-      playerId: id, score: points(record), detail: `${record.wins}승 · 유효타 ${record.hits}회`
+      playerId: id,
+      score: mode === 'solo' ? record.wins || null : points(record) || null,
+      detail: mode === 'solo' ? `${record.wins}연승 · 반격 ${record.counters}회` :
+        `${record.wins}승 · 유효타 ${record.hits}회 · 반격 ${record.counters}회`,
+      recap: `반격 ${record.counters}회 · 유효타 ${record.hits}회`
     })));
-    if (!ctx.demo) decorateResults();
+    if (!ctx.demo) decorateResults(entries, round?.winner?.entry, mode);
   }
 
   function nextRound(now) {
-    if (ctx.demo) {
-      startRound(now);
-      return;
-    }
+    if (ctx.demo) return startRound(now);
     if (mode === 'duel') {
-      if (round.winner.entry.stats.wins >= target) finish();
-      else startRound(now);
-      return;
+      if (round.winner.entry.stats.wins >= target) return finish();
+      stage++;
+      return startRound(now);
     }
+    if (mode === 'solo' && round.winner.entry !== champion) return finish();
     stage++;
-    if (stage >= (mode === 'solo' ? bots.length : ladder.length - 1)) {
-      finish();
-      return;
-    }
+    if (mode === 'ladder' && stage >= ladder.length - 1) return finish();
     champion = mode === 'solo' ? entries[0] : round.winner.entry;
-    opponent = mode === 'solo' ? bots[stage] : ladder[stage + 1];
+    if (mode === 'solo') {
+      const base = bots[stage % bots.length];
+      opponent = { ...base, id: `${base.id}-${stage}`, rank: Math.min(2, stage), level: stage, stats: stats() };
+    } else opponent = ladder[stage + 1];
     startRound(now);
   }
 
-  function playSlash(fighter, line) {
-    if (swing(round, fighter, line)) tone(ctx.audio, 'slash');
+  function pulse(entry, kind) {
+    if (!ctx.demo) entry.player?.send({ type: 'pulse', kind });
   }
 
-  function updateCalibration(entry, sample, slash, packet, now) {
+  function playSlash(fighter, line) {
+    const accepted = swing(round, fighter, line);
+    audio.play(accepted ? 'slash' : 'miss');
+    pulse(fighter.entry, accepted ? 'slash' : 'miss');
+  }
+
+  function updateCalibration(entry, sample, slash) {
     const { cal } = entry;
-    if (cal.step === 0) {
-      if (!sample || !packet.o || sample.speed > motion.neutralSpeed ||
-          guardAngle(packet.o) === null || quantize(guardAngle(packet.o)) !== 0) {
-        cal.still = now;
-        cal.progress = 0;
-      } else {
-        cal.noise = Math.max(cal.noise, sample.speed);
-        cal.progress = Math.min(1, (now - cal.still) / motion.holdMs);
-        if (cal.progress >= 1) { cal.step++; cal.progress = 0; }
-      }
-    } else if (cal.step < 3 && slash) {
-      entry.lastSample = slash.line;
-      if (slash.line === (cal.step - 1) * 2) {
-        cal.peaks.push(slash.peak);
-        cal.step++;
-        entry.player.buzz(35);
-      }
-    }
+    if (cal.step) return;
+    if (sample && sample.speed < motion.neutralSpeed) cal.noise = Math.max(cal.noise, sample.speed);
+    if (!slash) return;
+    entry.lastSample = slash.line;
+    cal.peaks.push(slash.peak);
+    cal.step = 1;
+    pulse(entry, 'ready');
+    audio.play('block');
+    display.impact('block', round.fighters[entry === round.fighters[1].entry ? 1 : 0]);
   }
 
   function readPhone(entry, now) {
@@ -164,7 +157,6 @@ export function createGame(ctx) {
     if (!input.alive || !packet) {
       if (fighter) holdGuard(fighter, null, round.time);
       entry.detector = newDetector();
-      if (entry.cal.step === 0) entry.cal.still = now;
       return;
     }
     const button = Boolean(input.buttons & BUTTON.A);
@@ -173,14 +165,19 @@ export function createGame(ctx) {
       const angle = entry.cal.touch ?
         lineAngle(Number.isInteger(touchLine) && touchLine >= 0 && touchLine < 4 ? touchLine : 0) :
         guardAngle(packet.o);
+      const previous = lineOf(fighter);
       holdGuard(fighter, button ? angle : null, round.time);
+      if (lineOf(fighter) !== null && lineOf(fighter) !== previous) {
+        audio.play('guard');
+        pulse(entry, 'guard');
+      }
     }
     if (entry.packet === packet || entry.cal.touch) return;
     entry.packet = packet;
     const sample = bladeSample(packet);
     const result = detectSlash(entry.detector, sample, input.seen, slashThreshold(entry.cal.noise, entry.cal.peaks));
     entry.detector = result.state;
-    if (phase === 'calibration') updateCalibration(entry, sample, result.slash, packet, now);
+    if (phase === 'calibration') updateCalibration(entry, sample, result.slash);
     if (result.slash && fighter && phase === 'fight') {
       entry.lastSample = result.slash.line;
       playSlash(fighter, result.slash.line);
@@ -196,7 +193,7 @@ export function createGame(ctx) {
       const read = guard >= 0 && Math.random() < [.30, .65, .91][rank];
       const line = read ? guard : Math.floor(Math.random() * 4);
       playSlash(fighter, line);
-      fighter.botAt = time + 1.05 + (2 - rank) * .35 + Math.random() * .85;
+      fighter.botAt = time + Math.max(.75, 1.05 + (2 - rank) * .35 - (fighter.entry.level ?? 0) * .037) + Math.random() * .85;
       fighter.botGuard = Math.floor(Math.random() * 4);
     } else {
       const react = other.attack?.pending && !other.attack.power && rank === 2 &&
@@ -206,15 +203,28 @@ export function createGame(ctx) {
     }
   }
 
-  function feedback(kind, attacker, defender) {
-    flash = events[kind];
-    flashUntil = performance.now() + 1000;
-    tone(ctx.audio, kind);
-    display.impact(kind, defender);
-    if (!ctx.demo) {
-      attacker.entry.player?.buzz(kind === 'block' ? 80 : 27);
-      defender.entry.player?.buzz(kind === 'block' ? 34 : 100);
-    }
+  function feedback(kind, attacker, defender, push) {
+    flash = push ? `${events[kind]} · +${push.toFixed(1)} m` : events[kind];
+    flashUntil = performance.now() + 780;
+    message.dataset.impact = kind;
+    audio.play(kind, attacker.entry.stats.hits + Math.floor(round.time));
+    display.impact(kind, defender, attacker.attack?.line);
+    if (kind !== 'miss') holdUntil = performance.now() + (kind === 'power' ? 92 : 78);
+    pulse(attacker.entry, kind === 'hit' ? 'landed' : kind);
+    if (kind !== 'miss') pulse(defender.entry, kind === 'block' ? 'block' : 'hit');
+  }
+
+  const playerView = entry => ({ name: entry.name, color: entry.color, avatar: entry.avatar });
+  function sticker(entry, index) {
+    const item = document.createElement('span');
+    item.textContent = stickers[index];
+    const icon = document.createElement('small');
+    icon.textContent = entry.name;
+    item.append(icon);
+    item.style.setProperty('--cheer-color', entry.color);
+    item.style.setProperty('--cheer-offset', `${(entry.player.slot ?? 1) * 11 + index * 6}%`);
+    get('.duel-stickers').append(item);
+    item.addEventListener('animationend', () => item.remove(), { once: true });
   }
 
   function status(entry, now) {
@@ -224,14 +234,19 @@ export function createGame(ctx) {
     entry.player.send({
       type: 'state', phase, mode, winner: round?.winner?.entry.name ?? '',
       active: Boolean(fighter), names: round?.fighters.map(item => item.entry.name) ?? [],
-      step: entry.cal.step, progress: entry.cal.progress, touch: entry.cal.touch,
+      step: entry.cal.step, touch: entry.cal.touch,
       touchSerial: entry.touchSerial,
-      skip: now - started > 2800, line: entry.lastSample ?? null,
+      fallback: entry.cal.fallback, line: entry.lastSample ?? null,
+      winnerOwn: round?.winner?.entry === entry,
+      next: queue().map(playerView),
+      live: round?.fighters.map(item => ({ ...playerView(item.entry), guard: lineOf(item) })) ?? [],
+      openings: [0, 1, 2, 3].filter(line => !blockedBy(guard ?? null, line)),
+      current: currents[round?.current ?? 0].name,
       guard: fighter?.guard == null ? null : quantize(fighter.guard),
       rivalGuard: guard == null ? null : quantize(guard), stamina: fighter?.stamina ?? 0,
       charged: fighter ? charged(fighter, round.time) : false, ready: fighter ? round.time >= fighter.ready : false,
       count: phase === 'count' ? Math.max(1, Math.ceil((due - now) / 1000)) : 0,
-      info: now < flashUntil ? flash : now < cheerUntil ? cheer : ''
+      info: now < flashUntil ? flash : '', kit: entry.kit
     });
   }
 
@@ -240,19 +255,35 @@ export function createGame(ctx) {
     if (!entry || !event || done) return;
     const now = performance.now();
     if (event.type === 'sync') status(entry, now);
-    if (phase === 'calibration') {
-      if (event.type === 'touch' && now - started > 2800) {
-        entry.cal.touch = true;
-        entry.cal.step = 4;
-      } else if (event.type === 'tap' && entry.cal.step === 3) entry.cal.step++;
+    if (event.type === 'kit' && phase === 'calibration' && Number.isInteger(event.index) && kits[event.index]) {
+      entry.kit = event.index;
+      pulse(entry, 'guard');
+    }
+    if (event.type === 'touch' && (phase === 'calibration' || phase === 'count')) {
+      entry.cal.touch = true;
+      entry.cal.step = 1;
+      pulse(entry, 'ready');
+      status(entry, now);
       return;
     }
+    if (phase === 'calibration') return;
     const fighter = round?.fighters.find(item => item.entry === entry);
-    if (event.type === 'cheer' && !fighter && now - entry.lastCheer > 900) {
+    if (event.type === 'cheer' && phase !== 'replay' && now - entry.lastCheer > 1450) {
       entry.lastCheer = now;
-      cheer = `${entry.name} 님이 응원해요!`;
-      cheerUntil = now + 1050;
-      entry.player.buzz(25);
+      const index = Number.isInteger(event.index) && event.index >= 0 && event.index < stickers.length ? event.index : 1;
+      sticker(entry, index);
+      const favorite = event.target === 1 ? round.fighters[1] : round.fighters[0];
+      if (!fighter && phase === 'fight' && favorite && !favorite.cheered && round.time > 2) {
+        favorite.stamina = Math.min(100, favorite.stamina + 4);
+        favorite.cheered = true;
+      }
+      audio.play('cheer');
+      pulse(entry, 'cheer');
+    }
+    if (event.type === 'dodge' && fighter && phase === 'fight') {
+      const moved = dodge(round, fighter);
+      audio.play(moved ? 'dodge' : 'miss');
+      pulse(entry, moved ? 'dodge' : 'miss');
     }
     if (event.type === 'slash' && fighter && phase === 'fight' && entry.cal.touch) {
       if (Number.isInteger(event.line) && event.line >= 0 && event.line <= 3) {
@@ -266,62 +297,107 @@ export function createGame(ctx) {
   const offEnd = ctx.onEnd(finish);
 
   function draw(now, dt) {
-    get('.duel-cal').hidden = phase !== 'calibration';
-    get('.duel-pair').hidden = phase === 'calibration';
-    get('.duel-time strong').textContent = phase === 'calibration' ? '준비' :
-      `${Math.max(0, Math.ceil(combat.roundLimit - round.time))}초`;
-    get('.duel-time small').textContent = mode === 'duel' ? `${target}선승` : `${stage + 1}번째 대결`;
-    if (phase === 'calibration') {
-      for (const [i, entry] of entries.entries()) {
-        const row = calRows[i];
-        row.querySelector('progress').value = (entry.cal.step + entry.cal.progress) / 4;
-        const seen = entry.lastSample;
-        row.querySelector('small').textContent = (instructions[entry.cal.step] ?? '준비됐어요') +
-          (seen === undefined ? '' : ` · ${glyphs[seen]} ${labels[seen]}`);
-      }
-      const pending = entries.find(entry => entry.cal.step < 4)?.cal;
-      const current = pending?.step ?? 4;
-      get('.duel-trainer').dataset.step = current;
-      get('.duel-trainer').style.setProperty('--duel-progress', `${(current + (pending?.progress ?? 0)) * 25}%`);
-      get('.duel-trainer b').textContent = ['↔', '↔', '↕', '↓', '✓'][current];
+    const calibrating = phase === 'calibration';
+    const remaining = Math.max(0, Math.ceil(combat.roundLimit - round.time));
+    const [left, right] = round.fighters;
+    const leader = left.depth === right.depth ? null : left.depth < right.depth ? left : right;
+    const replay = phase === 'replay' ? (now - (due - combat.replay * 1000)) / 1000 : 0;
+    get('.duel-cal').hidden = !calibrating;
+    get('.duel-pair').hidden = calibrating;
+    get('.duel-time strong').textContent = calibrating ? '준비' : `${remaining}초`;
+    get('.duel-time').toggleAttribute('data-urgent', phase === 'fight' && remaining <= 5);
+    get('.duel-time small').textContent = phase === 'fight' && remaining <= 5 ?
+      (leader ? `${leader.entry.name} 우세` : '동점') : currents[round.current].name;
+    if (calibrating) entries.forEach((entry, i) => {
+      calRows[i].querySelector('small').textContent = entry.cal.step ?
+        (entry.cal.touch ? '✓ 버튼' : '✓ 모션') : '○ 휘둘러요';
+    });
+    const title = get('.duel-round-title');
+    title.hidden = phase !== 'count';
+    title.querySelector('strong').textContent = `${left.entry.name}  vs  ${right.entry.name}`;
+    title.querySelector('small').textContent = `${mode === 'duel' ? `${target * 2 - 1}판 ${target}선승` : modeLabel[mode]} · ${currents[round.current].hint}`;
+    message.hidden = phase !== 'fight';
+    message.textContent = now < flashUntil ? flash : round.rally && round.time < 12.1 ? '회복 부표 · 기운 +22' :
+      round.current === 2 && round.time % 6 > 5 ? '곧 큰물결 · 막으세요!' : '';
+    const ko = get('.duel-ko');
+    ko.hidden = phase !== 'replay' || replay < .35;
+    if (!ko.hidden) {
+      ko.style.setProperty('--victor', round.winner.entry.color);
+      ko.querySelector('b').textContent = round.ringout ? 'KO' : '판정';
+      ko.querySelector('strong').textContent = `${round.winner.entry.name} 승리`;
+      ko.querySelector('small').textContent = round.ringout ? '물에 빠졌어요!' :
+        { distance: '중앙에 더 가까웠어요', stamina: '남은 기운이 더 많아요', priority: '이번 판 우선권으로 결정됐어요' }[round.judgment];
     }
-    message.hidden = phase === 'calibration';
-    message.toggleAttribute('data-winner', phase === 'replay');
-    message.textContent = phase === 'count' ? (ctx.demo ? '곧 시작해요' : `폰을 꽉 잡아요 · ${Math.ceil((due - now) / 1000)}`) :
-      phase === 'replay' ? `${round.winner.entry.name} 승리! · ${round.ringout ? '물에 빠졌어요!' : '시간이 다 됐어요'}` :
-      now < flashUntil ? flash : now < cheerUntil ? cheer : '';
-    for (const [i, fighter] of (round?.fighters ?? []).entries()) {
+    round.fighters.forEach((fighter, i) => {
       const card = cards[i];
+      const attack = fighter.attack?.pending ? fighter.attack.line : null;
+      const guard = lineOf(fighter);
+      const line = attack ?? guard;
       card.style.setProperty('--player-color', fighter.entry.color);
       card.querySelector('span').textContent = fighter.entry.name;
-      card.querySelector('strong').textContent = `${fighter.entry.stats.wins}승`;
+      card.querySelector('strong').textContent = mode === 'duel' ?
+        `●`.repeat(fighter.entry.stats.wins) + `○`.repeat(Math.max(0, target - fighter.entry.stats.wins)) :
+        `${fighter.entry.stats.wins}승`;
       card.querySelector('progress').value = fighter.stamina;
-      card.querySelector('em').textContent = `가장자리까지 ${Math.max(0, combat.edge - fighter.depth).toFixed(1)} m`;
-      const line = fighter.entry.lastSample ?? fighter.lastLine;
-      const guard = fighter.guard === null ? null : quantize(fighter.guard);
-      card.querySelector('small').textContent = charged(fighter, round.time) ? '강타 준비!' :
-        guard !== null ? `${glyphs[guard]} ${labels[guard]} 막기` :
-        line !== null ? `${glyphs[line]} ${labels[line]} 베기` : '칼을 들어요';
+      card.querySelector('em').textContent = `안전선 ${Math.max(0, round.edge - fighter.depth).toFixed(1)} m`;
+      card.querySelector('small').textContent = line === null ? '○' : glyphs[line];
+      const cue = cues[i];
+      cue.hidden = phase !== 'fight';
+      cue.style.setProperty('--player-color', fighter.entry.color);
+      cue.dataset.action = attack !== null ? 'attack' : guard !== null ? 'guard' : 'open';
+      cue.querySelector('b').textContent = line === null ? '○' : glyphs[line];
+      cue.querySelector('small').textContent = attack !== null ? '공격' : guard !== null ?
+        (charged(fighter, round.time) ? '강타 준비' : '가드') : '열림';
+    });
+    const waiting = queue();
+    const list = get('.duel-queue');
+    list.hidden = calibrating || !waiting.length;
+    const key = waiting.map(entry => entry.id).join('/');
+    if (list.dataset.key !== key) {
+      list.dataset.key = key;
+      list.replaceChildren(...waiting.map((entry, i) => {
+        const item = document.createElement('li');
+        item.style.setProperty('--player-color', entry.color);
+        const portrait = document.createElement('i');
+        portrait.className = 'duel-avatar';
+        if (entry.avatar && typeof entry.avatar === 'string') {
+          const image = document.createElement('img');
+          image.src = entry.avatar;
+          image.alt = '';
+          portrait.append(image);
+        }
+        item.append(portrait, `${i === 0 ? '다음' : i + 1 + '번째'} · ${entry.name}`);
+        return item;
+      }));
     }
-    get('.duel-foot').textContent = mode === 'ladder' && phase !== 'fight' ?
-      '이긴 사람은 남고, 다음 친구가 도전해요' : '막는 칼과 나란히 휘둘러요 · 막힌 상대의 빈틈을 노려요';
-    display.draw(round, phase, now, dt, phase === 'replay' ? (now - (due - combat.replay * 1000)) / 1000 : 0);
+    get('.duel-foot').hidden = calibrating;
+    get('.duel-foot').textContent = phase === 'count' ? `${Math.ceil((due - now) / 1000)} · ${tip}` : tip;
+    const anchors = display.draw(round, phase, now, dt, replay, (now - enteredAt) / 1000);
+    anchors?.forEach(([x, y], i) => {
+      cues[i].style.left = `${x}%`;
+      cues[i].style.top = `${y}%`;
+    });
   }
 
   function tick(now) {
-    const elapsed = (now - lastFrame) / 1000;
+    const elapsed = Math.min(.1, (now - lastFrame) / 1000);
     const dt = Math.min(.075, elapsed);
     lastFrame = now;
     if (!ctx.demo) for (const entry of entries) readPhone(entry, now);
-    if (phase === 'calibration' && (entries.every(entry => entry.cal.step === 4) || now >= due)) {
+    audio.breeze();
+    if (phase === 'calibration' && ((now - started >= 4000 && entries.every(entry => entry.cal.step)) || now >= due)) {
       for (const entry of entries) {
-        if (entry.cal.step < 4) { entry.cal.touch = true; entry.cal.step = 4; }
+        if (!entry.cal.step) {
+          entry.cal.touch = true;
+          entry.cal.fallback = true;
+          entry.cal.step = 1;
+        }
         entry.detector = newDetector();
       }
       startRound(now);
     }
     if (phase === 'count' && now >= due) phase = 'fight';
-    if (phase === 'fight') {
+    if (phase === 'fight' && now >= holdUntil) {
       const [a, b] = round.fighters;
       if (a.entry.bot) botPlay(a, b);
       if (b.entry.bot) botPlay(b, a);
@@ -329,7 +405,9 @@ export function createGame(ctx) {
       if (round.winner) {
         phase = 'replay';
         due = now + combat.replay * 1000;
-        if (round.ringout) tone(ctx.audio, 'splash');
+        audio.play(mode === 'solo' && round.winner.entry !== champion ? 'loss' : 'win');
+        if (round.ringout) audio.play('splash');
+        for (const fighter of round.fighters) pulse(fighter.entry, fighter === round.winner ? 'win' : 'loss');
       }
     }
     if (phase === 'replay' && now >= due) nextRound(now);
@@ -343,6 +421,7 @@ export function createGame(ctx) {
   }
 
   if (ctx.demo) startRound(started);
+  else round = makeRound([champion, opponent]);
   frame = requestAnimationFrame(tick);
   return {
     dispose() {
@@ -351,6 +430,7 @@ export function createGame(ctx) {
       offEvent();
       offEnd();
       display.dispose();
+      audio.dispose();
       hud.remove();
       canvas.remove();
     }

@@ -3,7 +3,7 @@ export const motion = {
   noiseMultiplier: 3, minTravel: 8, minMs: 44, maxMs: 260, gapMs: 95,
   cooldownMs: 300, twistFraction: .55, verticalAlignment: .87,
   horizontalAlignment: .36, minimumProjection: .28, neutralSpeed: 35,
-  holdMs: 700, calibrationMs: 24000
+  calibrationMs: 7000
 };
 
 export const combat = {

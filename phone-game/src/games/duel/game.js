@@ -24,5 +24,8 @@ export default {
   // 회전 속도가 필요한 보정은 게임 화면에서 함께 진행해요.
   calibration: [],
   score: { label: '아레나 점수', unit: 'pts', better: 'higher' },
-  variant: (options) => !options.mode || options.mode === 'auto' ? automaticMode : options.mode
+  variant: (options) => {
+    const mode = !options.mode || options.mode === 'auto' ? automaticMode : options.mode;
+    return mode === 'solo' ? 'solo-streak' : mode;
+  }
 };

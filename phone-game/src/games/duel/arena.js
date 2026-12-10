@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { charged } from './match.js';
+import { charged, kits } from './match.js';
 import { lineAngle } from './motion.js';
 import { flatImage, loadArt, segmentGeometry, sheetFor } from './art.js';
 import { flutter, makeField, makeWater } from './field.js';
@@ -78,11 +78,12 @@ function robot(scene, art) {
     chain.extremity.position.copy(end);
   }
 
-  function pose(fighter, time, wall, fall, dx, won) {
+  function pose(fighter, time, wall, fall, dx, won, entrance) {
     const dir = -fighter.side;
     root.rotation.set(fall * .52, dir * .39, -dir * fall * 1.5);
     root.position.y = -fall * fall * 2.75;
-    root.position.z = .07 * fighter.side + fall * .39;
+    root.position.z = .07 * fighter.side + fall * .39 +
+      Math.sin(limit((fighter.dodgedUntil - time) / .28) * Math.PI) * 1.02;
     const stagger = time - fighter.stagger;
     const wobble = fighter.stagger > 0 ? Math.max(0, 1 - stagger / .48) : 0;
     const lean = .045 * Math.sin(wall * .003 + fighter.side) - wobble * .2;
@@ -90,7 +91,8 @@ function robot(scene, art) {
     head.rotation.set(wobble * -.15, dir * .12, wobble * dir * .16);
     const expression = won ? 2 : wobble > .1 || fall > .08 ? 1 : 0;
     portraits.forEach((face, index) => { face.visible = index === expression; });
-    const breathing = .026 * Math.sin(wall * .005);
+    const breathing = .048 * Math.sin(wall * .005);
+    head.position.y = 1.995 + breathing * .39;
     for (let i = 0; i < 2; i++) {
       const s = i * 2 - 1;
       const step = Math.min(.28, Math.abs(dx) * 6);
@@ -116,11 +118,12 @@ function robot(scene, art) {
     }
     hand.y += wobble * .18 + fall * .26 + (won ? .24 : 0);
     if (won) theta = 1.28;
+    if (entrance < 1.05) theta -= (1 - limit(entrance / 1.05)) * Math.PI * 1.15;
     aim(arms[1], V(.43, 1.61 + breathing, 0), hand, V(.56, -.5, -.5));
     aim(arms[0], V(-.43, 1.61 + breathing, 0), V(-.44, 1.17 + wobble * .3 + fall * .6, .31), V(-.5, -.7, -.5));
     arms[1].extremity.quaternion.setFromUnitVectors(Y, V(dir * Math.cos(theta), Math.sin(theta), .10).normalize());
   }
-  return { root, paint, pose, id: null };
+  return { root, paint, pose, armor, id: null };
 }
 
 export function arena(canvas) {
@@ -200,7 +203,7 @@ export function arena(canvas) {
   rim.position.set(2, 4, -8);
   scene.add(sun, bounce, rim);
   const water = makeWater(scene, art.water);
-  const flags = makeField(scene, art);
+  const { flags, rails, deck } = makeField(scene, art);
   const models = [robot(scene, art), robot(scene, art)];
   const contact = new T.ShaderMaterial({
     transparent: true, depthWrite: false,
@@ -216,11 +219,26 @@ export function arena(canvas) {
     map, blending: T.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false
   });
   const spark = new T.Sprite(effectMaterial(art.hit));
+  const trails = models.map(() => {
+    const trail = new T.Sprite(effectMaterial(art.block));
+    trail.material.color.set('#ffcf83');
+    trail.renderOrder = 2;
+    scene.add(trail);
+    return trail;
+  });
   const splash = new T.Sprite(effectMaterial(art.splash));
+  const buoy = new T.Sprite(new T.SpriteMaterial({ map: art.buoy, alphaTest: .43, toneMapped: false }));
+  buoy.scale.set(.49, .71, 1);
+  scene.add(buoy);
   spark.renderOrder = splash.renderOrder = 4;
   scene.add(spark, splash);
   let effectAt = -Infinity;
   let effectX;
+  let effectKind;
+  let impactSide;
+  let impactAngle = 0;
+  let holdPoseAt = 0;
+  const screen = new T.Vector3();
   const foam = part(scene, new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial({
     map: art.ripple, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false
   }), 0, -1.28, 0, false);
@@ -239,13 +257,14 @@ export function arena(canvas) {
   let sum = 0;
   let samples = 0;
   let warmFrames = 0;
+  let slowWindows = 0;
   let shownRound;
   let lastMs = 0;
 
   function resize() {
     width = Math.max(1, canvas.clientWidth);
     height = Math.max(1, canvas.clientHeight);
-    const ratio = tier === 2 ? Math.min(devicePixelRatio, 1) : tier === 1 ? .86 : .66;
+    const ratio = tier > 0 ? Math.min(devicePixelRatio, 1) : .72;
     renderer.shadowMap.enabled = tier > 0;
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
@@ -264,61 +283,102 @@ export function arena(canvas) {
   resize();
 
   return {
-    impact(kind, receiver) {
+    impact(kind, receiver, line = 0) {
       effectAt = performance.now();
+      effectKind = kind;
+      impactSide = receiver.side;
+      impactAngle = lineAngle(line);
+      holdPoseAt = effectAt + (kind === 'miss' ? 0 : 78);
       spark.material.map = kind === 'block' ? art.block : art.hit;
       effectX = receiver.side * Math.min(5.25, receiver.depth - (kind === 'block' ? .38 : .82));
     },
-    draw(round, phase, now, dt, replay) {
+    draw(round, phase, now, dt, replay, entrance = 2) {
       if (width !== canvas.clientWidth || height !== canvas.clientHeight) resize();
       const frameMs = now - lastMs;
       lastMs = now;
-      if (warmFrames++ > 10 && !document.hidden) {
+      if (canvas.dataset.art === 'ready' && warmFrames++ > 35 && !document.hidden) {
         sum += frameMs;
         samples++;
         if (samples >= 90 || sum >= 1500 && samples >= 6) {
           const mean = sum / samples;
           canvas.dataset.frameMs = mean.toFixed(1);
-          if (tier > 0 && mean > 17.5) { tier--; resize(); }
+          slowWindows = mean > 17.5 ? slowWindows + 1 : 0;
+          if (tier > 0 && slowWindows >= (tier === 2 ? 1 : 2)) {
+            tier--;
+            slowWindows = 0;
+            resize();
+          }
           sum = samples = 0;
         }
       }
       water.uniforms.time.value += phase === 'replay' ? dt * .44 : dt;
       flutter(flags, water.uniforms.time.value);
+      rails.forEach((rail, i) => { rail.position.x = (i ? 1 : -1) * (round.edge + .32); });
       const falling = phase === 'replay' && round.ringout;
+      if (falling) replay = Math.min(.4, replay) * .4 + Math.max(0, replay - .4);
       const fallSide = falling ? -round.winner.side : 0;
       const zoom = falling ? Math.sin(limit(replay / 2.1) * Math.PI) : 0;
       const fit = Math.max(1, 1.62 / camera.aspect);
-      camera.position.set(.22 + fallSide * zoom * .74, 5.3 * fit - zoom * .43, 11.9 * fit - zoom * .73);
+      const effect = (now - effectAt) / 460;
+      const kick = effect >= 0 && effect < .38 && effectKind !== 'miss' ? Math.sin(effect * 85) * (1 - effect / .38) * .05 : 0;
+      const intro = phase === 'calibration' ? 1 - limit(entrance / 4) : 0;
+      deck.position.y = -.026 + Math.sin(water.uniforms.time.value * 1.22) * .025;
+      deck.rotation.z = round.tilt;
+      buoy.visible = phase === 'fight' && round.current !== 0 && round.time > 9.25 && round.time < 11;
+      if (buoy.visible) buoy.position.set(0, .42 + .10 * Math.sin(round.time * 9), .16);
+      camera.position.set(.15 + fallSide * zoom * .74 + kick * Math.cos(impactAngle) * (impactSide ?? 0) + intro * .8,
+        4.85 * fit - zoom * .43 - intro * .50 + kick * Math.sin(impactAngle),
+        11.5 * fit - zoom * .62 - intro * .42 - Math.abs(kick) * 4);
       camera.lookAt(fallSide * zoom * 1.31, .79, 0);
+      camera.updateMatrixWorld();
+      const anchors = [];
       models.forEach((model, i) => {
         const fighter = round?.fighters[i];
         model.root.visible = Boolean(fighter);
         blots[i].visible = Boolean(fighter);
         if (!fighter) return;
+        const kit = kits[fighter.entry.kit] ?? kits[0];
+        model.root.scale.set(1.12 * kit.width, 1.12 * kit.height, 1.12);
         if (model.id !== fighter.entry.id) { model.id = fighter.entry.id; model.paint(fighter.entry.color); }
-        const drop = fighter.side === fallSide ? limit((replay - .13) / 1.42) : 0;
+        const drop = fighter.side === fallSide ? limit((replay - .16) / 1.53) : 0;
         const x = fighter.side * Math.min(5.62, fighter.depth) + fallSide * drop * 1.58;
         const previous = model.root.position.x;
-        model.root.position.x = shownRound === round ? T.MathUtils.lerp(previous, x, 1 - Math.exp(-dt * 11)) : x;
-        model.pose(fighter, round.time, now, drop, model.root.position.x - previous, round.winner === fighter && phase === 'replay');
+        const stop = now < holdPoseAt && phase !== 'calibration';
+        if (!stop) {
+          model.root.position.x = shownRound === round ? T.MathUtils.lerp(previous, x, 1 - Math.exp(-dt * 11)) : x;
+          model.pose(fighter, round.time, now, drop, model.root.position.x - previous, round.winner === fighter && phase === 'replay', entrance);
+          model.root.position.y += deck.position.y + Math.sin(deck.rotation.z) * model.root.position.x;
+        }
+        model.armor.color.setScalar(stop && fighter.side === impactSide ? 2.05 : 1);
+        screen.set(model.root.position.x, 2.58 * kit.height + model.root.position.y, model.root.position.z).project(camera);
+        anchors.push([(screen.x + 1) * 50, (1 - screen.y) * 50]);
+        const trail = trails[i];
+        const attack = fighter.attack;
+        trail.visible = phase === 'fight' && Boolean(attack?.pending);
+        if (trail.visible) {
+          trail.position.set(model.root.position.x - fighter.side * .46, 1.78, .28);
+          trail.scale.set(1.68, .62, 1);
+          trail.material.rotation = lineAngle(attack.line);
+          trail.material.opacity = attack.power ? .98 : .66;
+        }
         blots[i].position.x = model.root.position.x;
         blots[i].visible = drop < .33;
       });
       shownRound = round;
-      const effect = (now - effectAt) / 460;
-      spark.visible = effect < 1;
+      spark.visible = effect < 1 && effectKind !== 'miss';
       if (spark.visible) {
         spark.position.set(effectX, 1.56, .35);
-        spark.scale.setScalar(1.22 + effect * 1.8);
+        spark.scale.setScalar((effectKind === 'power' || effectKind === 'counter' ? 2.21 : 1.36) + effect * 1.8);
         spark.material.opacity = .95 * (1 - effect ** 2);
         spark.material.rotation = .18 + effect * .47;
       }
-      foam.visible = falling && replay > .84;
-      splash.visible = foam.visible && replay < 1.69;
+      const contactRipple = effect < 1 && effectKind !== 'miss';
+      foam.visible = (falling && replay > .84) || contactRipple;
+      splash.visible = falling && replay > .84 && replay < 1.69;
       if (foam.visible) {
-        const ripple = limit((replay - .84) / 1.25);
-        foam.position.x = fallSide * 6.51;
+        const ripple = splash.visible || falling && replay > .84 ? limit((replay - .84) / 1.25) : effect;
+        foam.position.x = falling && replay > .84 ? fallSide * 6.51 : effectX;
+        foam.position.z = falling && replay > .84 ? .12 : 2.30;
         foam.scale.setScalar(.49 + ripple * 1.85);
         foam.material.opacity = .78 * (1 - ripple);
         if (splash.visible) {
@@ -329,6 +389,7 @@ export function arena(canvas) {
       }
       if (tier === 2) composer.render();
       else renderer.render(scene, camera);
+      return anchors;
     },
     dispose() {
       const geometry = new Set();

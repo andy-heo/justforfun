@@ -27,13 +27,16 @@ export function makeField(scene, art) {
   const stripe = new T.PlaneGeometry(.77, 3.75);
   const beam = new T.BoxGeometry(11.55, .045, .061);
   const flags = [];
+  const rails = [];
   const flagGeo = new T.PlaneGeometry(1.30, .82, 14, 1);
   const flagMaterial = painted(art.pennant);
   const buoyMaterial = painted(art.buoy);
   const helmMaterial = painted(art.plaque);
   const buoyGeo = new T.PlaneGeometry(.67, 1.0);
   for (const side of [-1, 1]) {
-    mesh(deck, stripe, tread, side * 5.42, .023, 0).rotation.x = -Math.PI / 2;
+    const edge = mesh(deck, stripe, tread, side * 5.42, .023, 0);
+    edge.rotation.x = -Math.PI / 2;
+    rails.push(edge);
     mesh(deck, beam, teal, 0, -.17, side * 2.02);
     mesh(deck, new T.CylinderGeometry(.044, .094, 2.16, 10), hull, side * 5.65, 1.07, -1.87);
     const pennant = mesh(deck, flagGeo.clone(), flagMaterial, side * 5.0, 1.65, -1.80);
@@ -44,8 +47,13 @@ export function makeField(scene, art) {
     const rimPlate = mesh(deck, new T.PlaneGeometry(1.65, .50), helmMaterial, side * 3.82, -.43, 2.02);
     if (side < 0) rimPlate.scale.x = -1;
     mesh(deck, new T.PlaneGeometry(1.12, .62), helmMaterial, side * 6.25, -.77, -4.41).rotation.y = side * -.12;
+    const bollard = new T.CylinderGeometry(.079, .118, .20, 10);
+    mesh(deck, bollard, hull, side * 4.97, .10, 1.68);
+    mesh(deck, bollard, hull, side * 4.61, .10, 1.68);
+    const loop = mesh(deck, new T.TorusGeometry(.21, .042, 6, 19), tread, side * 4.79, .17, 1.68);
+    loop.rotation.x = -Math.PI / 2;
   }
-  return flags;
+  return { flags, rails, deck };
 }
 
 export function flutter(flags, time) {

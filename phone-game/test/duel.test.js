@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { upVector } from '../src/shared/steering.js';
 import { bladeSample, detectSlash, guardAngle, lineAngle, newDetector, quantize, slashThreshold } from '../src/games/duel/motion.js';
-import { blockedBy, holdGuard, makeRound, modeFor, points, stats, stepRound, swing } from '../src/games/duel/match.js';
+import { blockedBy, dodge, holdGuard, makeRound, modeFor, points, stats, stepRound, swing } from '../src/games/duel/match.js';
 
 function trace(samples) {
   let state = newDetector();
@@ -88,4 +88,45 @@ test('입력이 없을 때도 시간 제한으로 라운드가 끝나요', () =>
   assert.ok(round.winner);
   assert.equal(round.ringout, false);
   assert.deepEqual([1, 2, 3, 4].map(modeFor), ['solo', 'duel', 'ladder', 'ladder']);
+});
+
+test('회피 시간에는 공격이 빗나가고 회피를 연속으로 쓸 수 없어요', () => {
+  const round = makeRound(roster());
+  const [a, b] = round.fighters;
+  assert.equal(dodge(round, b), true);
+  assert.equal(dodge(round, b), false);
+  assert.equal(b.stamina, 71);
+  swing(round, a, 0);
+  stepRound(round, .2, kind => assert.equal(kind, 'miss'));
+  assert.equal(b.depth, 1.1);
+  assert.equal(a.entry.stats.hits, 0);
+  assert.ok(a.vulnerable > round.time);
+});
+
+test('안전선, 파도, 흔들배가 서로 다른 방식으로 거리를 바꿔요', () => {
+  const narrow = makeRound(roster(), 1);
+  narrow.fighters[1].depth = 4.8;
+  stepRound(narrow, 8, assert.fail);
+  assert.equal(narrow.winner, narrow.fighters[0]);
+  assert.equal(narrow.ringout, true);
+  const surf = makeRound(roster(), 2);
+  const [a, b] = surf.fighters;
+  holdGuard(b, 0, 0);
+  stepRound(surf, 6, assert.fail);
+  assert.ok(a.depth > b.depth);
+  const rocking = makeRound(roster(), 3);
+  rocking.fighters[0].depth = 4;
+  stepRound(rocking, 1, assert.fail);
+  assert.ok(rocking.fighters[0].depth > 4);
+  assert.ok(rocking.tilt > 0);
+});
+
+test('파쇄형은 균형형보다 느리지만 더 멀리 밀어요', () => {
+  const base = makeRound(roster());
+  const weighted = makeRound(roster());
+  weighted.fighters[0].entry.kit = 1;
+  for (const round of [base, weighted]) swing(round, round.fighters[0], 0);
+  assert.ok(weighted.fighters[0].attack.impact > base.fighters[0].attack.impact);
+  for (const round of [base, weighted]) stepRound(round, .25, () => {});
+  assert.ok(weighted.fighters[1].depth > base.fighters[1].depth);
 });
