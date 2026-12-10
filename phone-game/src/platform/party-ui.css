@@ -1,5 +1,22 @@
-.room-avatar { display:inline-grid; place-items:center; flex:none; width:1.6em; height:1.6em; line-height:1; font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif; }
-.room-avatar > img { display:block; width:100%; height:100%; object-fit:contain; }
+.room-avatar { line-height:1; }
+.room-avatar:not(:has(img)) { display:inline-grid; place-items:center; flex:none; width:1.5em; height:1.5em; }
+.choice-identity > .room-avatar { --room-avatar-size:38px; }
+.party-seat > .room-avatar { --room-avatar-size:clamp(32px,3.75vw,56px); }
+.lobby-layout .choice-identity > .room-avatar { --room-avatar-size:76px; }
+.cal-card .linked-player .room-avatar { --room-avatar-size:34px; }
+.play-identity .room-avatar { --room-avatar-size:72px; }
+.podium-player .room-avatar { --room-avatar-size:76px; }
+.podium-card[data-rank="1"] .podium-player .room-avatar { --room-avatar-size:110px; }
+.avatar-choice .room-avatar { --room-avatar-size:39px; }
+.pad-content[data-scene=results] .game-banner .room-avatar { --room-avatar-size:82px; }
+@media (min-width:1650px) and (min-height:900px) {
+  .home-arcade .party-seat > .room-avatar { --room-avatar-size:64px; }
+}
+@media (max-width:760px) {
+  .lobby-layout .choice-identity > .room-avatar { --room-avatar-size:54px; }
+  .podium-player .room-avatar { --room-avatar-size:57px; }
+  .podium-card[data-rank="1"] .podium-player .room-avatar { --room-avatar-size:77px; }
+}
 .game-banner { display:flex; align-items:end; min-height:145px; isolation:isolate; position:relative; overflow:hidden; border:2px solid var(--qa-edge); background:var(--scene-art) center 47% / cover no-repeat, var(--qa-surface); }
 .game-banner::before { content:''; position:absolute; z-index:-1; inset:0; background:linear-gradient(90deg,#110d27 0%,#15102ed9 40%,#17102c25 100%),linear-gradient(0deg,#100c22b0,transparent 70%); }
 .game-banner-copy { padding:clamp(14px,2vw,28px); }

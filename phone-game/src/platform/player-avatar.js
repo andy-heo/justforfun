@@ -1,6 +1,5 @@
 import { element } from './ui.js';
 
-const portraits = import.meta.glob('./assets/avatars/*.webp', { eager: true, query: '?url', import: 'default' });
 const sprites = {
   fox: ['여우', '용감한 여우'],
   cat: ['고양이', '별빛 고양이'],
@@ -21,10 +20,16 @@ export const randomName = (id) => sprites[id]?.[1] ?? sprites.fox[1];
 export function avatarIcon(id, className = '') {
   const icon = element('span', ['room-avatar', className].filter(Boolean).join(' '));
   icon.setAttribute('aria-hidden', 'true');
+  Object.assign(icon.style, {
+    display: 'inline-flex', inlineSize: 'var(--room-avatar-size, 1.5em)', blockSize: 'var(--room-avatar-size, 1.5em)',
+    flex: 'none', verticalAlign: 'middle'
+  });
   const img = element('img');
-  img.src = portraits[`./assets/avatars/${validAvatar(id) ? id : 'fox'}.webp`];
+  const avatar = validAvatar(id) ? id : 'fox';
+  img.src = new URL(`./assets/avatars/${avatar}.webp`, import.meta.url).href;
   img.alt = '';
   img.decoding = 'async';
+  Object.assign(img.style, { display: 'block', inlineSize: '100%', blockSize: '100%', objectFit: 'cover' });
   icon.append(img);
   return icon;
 }
