@@ -22,7 +22,7 @@ import { addTeamVerdict, finishRound } from '../platform/team-result.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
-import { isPadTab, roomSlots } from '../platform/room-slots.js';
+import { isPadTab, planLiveSeat, roomSlots } from '../platform/room-slots.js';
 import { button, element, json, loginLink, playerColors, serverWaiting } from '../platform/ui.js';
 import '../shared/room.css';
 import '../platform/shell.css';
@@ -107,6 +107,7 @@ let lobby;
 let rematch = null;
 let countdownTimer = 0;
 let endTimer = 0;
+let loadTimer = 0;
 let readyTimer = 0;
 let countdownValue = 0;
 let toolbarTimer = 0;
@@ -182,11 +183,14 @@ function bindPlayer(wireId, tab) {
   const player = tabs.get(tab) ?? makeRoomPlayer(tab, wireId);
   if (route.player && route.player !== player) disconnectPlayer(route.player);
   if (player.wireId !== wireId && routes.get(player.wireId)?.player === player) routes.get(player.wireId).player = null;
-  const used = new Set([...connected(), ...racers].filter((item) => item !== player).map((item) => item.slot));
-  if (!racers.includes(player)) {
-    player.slot = slots.assign(tab, player.slot, used);
-    if (!used.has(player.slot)) slots.remember(tab, player.slot);
+  const seat = planLiveSeat(player, connected(), phase === 'play' && !demo ? racers : [], slots.assign);
+  if (!seat) return null;
+  if (seat.holder) {
+    seat.holder.slot = seat.moveTo;
+    slots.remember(seat.holder.tab, seat.moveTo);
   }
+  player.slot = seat.slot;
+  slots.remember(tab, player.slot);
   player.wireId = wireId;
   player.user = route.user;
   if (!player.connected) qualities.set(player, { health: new PadLinkHealth(), value: measuring });
@@ -436,7 +440,6 @@ const link = new HostLink(room, {
   status(status) {
     relayStatus = status;
     updateRelayStatus();
-    if (status.relay) broadcast();
   },
   join(id, user) {
     routes.set(id, { user: user ?? null, player: null });
@@ -446,6 +449,10 @@ const link = new HostLink(room, {
     routes.delete(id);
     if (!player) return;
     disconnectPlayer(player);
+    if (loadTimer && !demo && racers.filter((entry) => entry.connected).length < game.players[0]) {
+      cancelGameLoad('폰 연결을 확인하고 다시 시작해 주세요.');
+      return;
+    }
     if (phase === 'lobby') fillRoles();
     refresh();
     broadcast();
@@ -952,6 +959,7 @@ function renderLobby(changed = []) {
     } }));
   const activity = activityCard(lobbyActivity);
   if (activity) main.append(activity);
+  if (loadError) main.append(element('p', 'panel game-load-notice', loadError));
   if (game.options.length) main.append(optionGrid(game.options, options(), optionAuthors.get(game.id), setOption, changed));
   const extra = openGameLobby();
   const rail = element('aside', 'rail');
@@ -1215,6 +1223,13 @@ document.addEventListener('pointermove', revealToolbar, { passive: true });
 playTools.addEventListener('focusin', revealToolbar);
 addEventListener('resize', () => { if (phase === 'play') positionToolbar(); });
 
+function cancelGameLoad(message = '') {
+  const preview = demo;
+  loadError = message;
+  goHome();
+  if (!preview) openLobby();
+}
+
 async function startPlay(preview = false) {
   const ready = phase === 'calibrate' || phase === 'countdown' || (phase === 'results' && rematch);
   if (preview ? phase !== 'home' : !ready) return;
@@ -1254,7 +1269,12 @@ async function startPlay(preview = false) {
     demoBanner.replaceChildren(join, heading('시연 중', '폰으로 참여하면 시작해요'), button('시연 닫기', stopPlay));
   }
   loadError = '';
-  stage.replaceChildren(element('p', 'loading-game', '게임을 여는 중이에요…'));
+  const loading = element('div', 'loading-game pixel-ui');
+  const wait = element('p', '', '게임을 여는 중이에요…');
+  wait.setAttribute('role', 'status');
+  loading.append(wait, button(demo ? '시연 닫기' : '대기실로', () => cancelGameLoad(), 'pixel-button'));
+  stage.replaceChildren(loading);
+  loadTimer = setTimeout(() => cancelGameLoad('게임을 여는 데 시간이 오래 걸려요. 다시 시도해 주세요.'), 10000);
   playTools.replaceChildren(button(demo ? '시연 닫기' : '게임 끝내기', demo ? stopPlay : askToEnd), playFullscreen);
   if (audio?.state !== 'running') playTools.append(button('소리 켜기', (event) => { unlockAudio(); event.currentTarget.remove(); }));
   revealToolbar();
@@ -1269,6 +1289,13 @@ async function startPlay(preview = false) {
   try {
     const module = await importGame(game.id);
     if (phase !== 'play' || run !== starting) return;
+    if (!demo) {
+      racers = racers.filter((player) => player.connected);
+      if (racers.length < game.players[0]) {
+        cancelGameLoad('폰 연결을 확인하고 다시 시작해 주세요.');
+        return;
+      }
+    }
     stage.replaceChildren();
     const events = gameListeners;
     const ending = endListeners;
@@ -1282,6 +1309,8 @@ async function startPlay(preview = false) {
     });
     if (phase !== 'play' || run !== starting) instance.dispose();
     else {
+      clearTimeout(loadTimer);
+      loadTimer = 0;
       gameInstance = instance;
       positionToolbar();
       showPlayIdentity();
@@ -1295,12 +1324,13 @@ async function startPlay(preview = false) {
   } catch (error) {
     console.error(error);
     if (buildReloading() || phase !== 'play' || run !== starting) return;
-    loadError = `${withObjectParticle(currentGame.title)} 열지 못했어요. 다시 시도해 주세요.`;
-    goHome();
+    cancelGameLoad(`${withObjectParticle(currentGame.title)} 열지 못했어요. 다시 시도해 주세요.`);
   }
 }
 
 function disposeGame() {
+  clearTimeout(loadTimer);
+  loadTimer = 0;
   clearTimeout(toolbarTimer);
   clearTimeout(identityTimer);
   playIdentity.hidden = true;
@@ -1586,7 +1616,8 @@ document.addEventListener('keydown', (event) => {
     if (endDialog.open) return;
     event.preventDefault();
     if (phase === 'play' && !demo) {
-      if (Object.hasOwn(playTools.dataset, 'idle')) revealToolbar();
+      if (loadTimer) cancelGameLoad();
+      else if (Object.hasOwn(playTools.dataset, 'idle')) revealToolbar();
       else askToEnd();
     }
     else if (phase === 'calibrate' || phase === 'countdown') backToLobby();

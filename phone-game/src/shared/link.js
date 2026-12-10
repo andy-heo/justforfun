@@ -122,7 +122,10 @@ export class PadLink {
     this.#handlers = handlers;
     this.#relay = new Relay(relayUrl(room, `role=pad&k=${this.tabId}`), {
       message: (text) => this.#fromRelay(text),
-      close: (fatal) => this.#set({ relay: false, host: this.status.direct && this.status.host, fatal, retrying: !fatal })
+      close: (fatal) => {
+        if (fatal) this.#dropDirect(false);
+        this.#set({ relay: false, host: this.status.direct && this.status.host, fatal, retrying: !fatal });
+      }
     });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) this.#relay.retryNow();
@@ -156,6 +159,7 @@ export class PadLink {
     const message = decode(text);
     if (!message) return;
     if (message.t === 'welcome') {
+      if (message.id !== this.status.id) this.#dropDirect(false);
       this.#handlers.onMessage(message);
       this.#set({ relay: true, id: message.id, host: message.host, fatal: null, retrying: false });
       if (message.host && !this.#channel) this.#startDirect(true);
@@ -192,7 +196,7 @@ export class PadLink {
     const generation = ++this.#generation;
     const peer = this.#peer = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const channel = peer.createDataChannel('pad', { ordered: false, maxRetransmits: 0 });
-    const signal = (body) => this.#relay.send(JSON.stringify({ t: 'rtc', g: generation, ...body }));
+    const signal = (body) => this.#peer === peer && this.#relay.send(JSON.stringify({ t: 'rtc', g: generation, ...body }));
 
     channel.onopen = () => {
       if (this.#peer !== peer) return;
@@ -202,7 +206,7 @@ export class PadLink {
       this.#attempts = 0;
       this.#set({ direct: true });
     };
-    channel.onmessage = (event) => this.#fromDirect(event.data);
+    channel.onmessage = (event) => { if (this.#peer === peer) this.#fromDirect(event.data); };
     channel.onclose = () => {
       if (this.#peer === peer) this.#dropDirect(true);
     };
@@ -303,6 +307,8 @@ export class HostLink {
         for (const id of [...this.#peers.keys()]) if (!present.has(id)) this.#remove(id);
         for (const id of present) this.#peerFor(id, message.users?.[id]);
       } else if (message?.t === 'join') {
+        // The relay can recycle a wire ID before the previous socket's close is reported.
+        this.#remove(message.id);
         this.#peerFor(message.id, message.user);
       } else if (message?.t === 'leave') {
         this.#remove(message.id);
@@ -361,12 +367,12 @@ export class HostLink {
   }
 
   async #signal(peer, message) {
-    if (!canDirect) return;
+    if (!canDirect || this.#peers.get(peer.id) !== peer) return;
     if (message.sdp?.type === 'offer') {
       this.#closeDirect(peer);
       const connection = peer.connection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
       const generation = peer.generation = message.g;
-      const reply = (body) => this.send(peer.id, { t: 'rtc', g: generation, ...body });
+      const reply = (body) => peer.connection === connection && this.send(peer.id, { t: 'rtc', g: generation, ...body });
       connection.onicecandidate = (event) => {
         if (event.candidate) reply({ ice: event.candidate });
       };
@@ -390,7 +396,9 @@ export class HostLink {
       this.#handlers.path?.(peer.id, true);
     };
     channel.onopen = opened;
-    channel.onmessage = (event) => this.#fromPad(peer, event.data, 'direct');
+    channel.onmessage = (event) => {
+      if (peer.connection === connection && peer.channel === channel) this.#fromPad(peer, event.data, 'direct');
+    };
     channel.onclose = () => {
       if (peer.connection === connection) this.#closeDirect(peer);
     };

@@ -12,11 +12,11 @@ import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames
 import { linkBadge, linkDetails, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { avatarIcon, avatarLabel, avatars, randomName, validAvatar } from '../platform/player-avatar.js';
-import { parTone, scoreStandingText, scoreText } from '../platform/record-format.js';
+import { parTone, scoreText } from '../platform/record-format.js';
 import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
 import { guestRecordNotice, recordsButton, saveGuestRecord } from '../platform/records.js';
-import { comparePersonalBest, partialResult, rankText, soloScoredResult } from '../platform/room-history.js';
+import { comparePersonalBest, partialResult, phoneResultHeadline, rankText, soloScoredResult } from '../platform/room-history.js';
 import { addTeamVerdict } from '../platform/team-result.js';
 import { buildReloading, watchBuild } from '../platform/build-recovery.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
@@ -955,13 +955,7 @@ function renderResults() {
   }, 'primary'));
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
   const won = row?.competitive && row.rank === 1;
-  const parStanding = tone ? scoreStandingText(rank, row.score, entry.score) : null;
-  let line = Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요';
-  if (data.team) line = data.team.headline;
-  else if (won) line = data.winnerHeadline ?? (row.tied ? '공동 1위예요!' : '이겼어요!');
-  else if (soloScore) line = soloScore.headline;
-  else if (parStanding || partial) line = parStanding ?? partial.headline;
-  else if (row?.competitive && row.rank) line = data.winnerHeadline ? rank : '다음 판도 함께해요';
+  const line = phoneResultHeadline(row, entry.score, data);
   const art = gameBanner(entry, title(line, entry.title));
   if (data.team) addTeamVerdict(art, data.team, entry);
   if (won) {

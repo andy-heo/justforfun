@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comparePersonalBest, countedRoomRoundText, groupRoomRounds, partialResult, rankRoundResults, rankText, roomLeader, roomRoundText, roundWinners, sharedRoomRounds, soloScoredResult } from '../src/platform/room-history.js';
+import { comparePersonalBest, countedRoomRoundText, groupRoomRounds, partialResult, phoneResultHeadline, rankRoundResults, rankText, roomLeader, roomRoundText, roundWinners, sharedRoomRounds, soloScoredResult } from '../src/platform/room-history.js';
 import { personalBestScope } from '../worker/session.js';
 
 test('a lone ranked player has a result rather than a win', () => {
@@ -33,6 +33,27 @@ test('solo records lead with a formatted score and keep a meaningful finish amon
   assert.deepEqual(soloScoredResult({ score: 0, place: 1 }, { unit: 'par' }), { headline: 'E', rank: '' });
   assert.deepEqual(soloScoredResult({ score: 60750, place: 12 }, { unit: 'ms' }), { headline: '1:00.75', rank: '12위' });
   assert.equal(soloScoredResult({ score: null, place: 12 }, { unit: 'ms' }), null);
+});
+
+test('phone results lead with place and formatted score across units', () => {
+  const row = { competitive: true, rank: 2, place: 2 };
+  for (const [unit, better, score, expected] of [
+    ['pts', 'higher', 222, '2위 · 222점'], ['ms', 'lower', 59983, '2위 · 0:59.98'],
+    ['s', 'higher', 22.45, '2위 · 22.45초'], ['s', 'lower', 59.983, '2위 · 0:59.98'],
+    ['par', 'lower', 11, '2위 · +11'], ['', 'higher', 50, '2위 · 50']
+  ]) assert.equal(phoneResultHeadline({ ...row, score }, { unit, better }), expected);
+  assert.equal(phoneResultHeadline({ ...row, rank: 1, tied: true, score: 250 }, { unit: 'pts' },
+    { winnerHeadline: '하늘 팀이 이겼어요!' }), '하늘 팀이 이겼어요!');
+  assert.equal(phoneResultHeadline({ score: 250 }, { unit: 'pts' }, { team: { headline: '작전 성공!' } }), '작전 성공!');
+});
+
+test('a placed partial finish leads with the rank and first recap segment', () => {
+  const format = { unit: 's', better: 'lower' };
+  assert.equal(phoneResultHeadline({ score: null, place: 12, recap: '12대 중 12위 · 2바퀴 중 0.2바퀴 · 코스 이탈 +1초' }, format),
+    '12대 중 12위 · 2바퀴 중 0.2바퀴');
+  assert.equal(phoneResultHeadline({ score: 47.93, place: 12 }, format, { solo: true }), '0:47.93 · 12위');
+  assert.equal(phoneResultHeadline({ score: null }, format), '이번에는 기록이 없어요');
+  assert.equal(phoneResultHeadline(null, format), '다음 판에 함께해요');
 });
 
 test('room history counts only adjacent identical displayed lines and preserves counts for phones', () => {

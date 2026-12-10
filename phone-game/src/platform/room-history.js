@@ -1,4 +1,4 @@
-import { scoreText } from './record-format.js';
+import { scoreStandingText, scoreText } from './record-format.js';
 
 const dateKey = () => new Date().toLocaleDateString('en-CA');
 
@@ -147,6 +147,19 @@ export function partialResult(row) {
   const standing = /^(?:\d+(?:대|명|팀) 중 )?(\d+)위$/.exec(lead);
   if (Number(standing?.[1]) === row.place) return { headline: lead, recap: rest.join(' · ') };
   return { headline: rankText(row), recap: recap ?? '' };
+}
+
+export function phoneResultHeadline(row, format, { team, winnerHeadline, solo } = {}) {
+  if (team) return team.headline;
+  if (!row) return '다음 판에 함께해요';
+  if (row.competitive && row.rank === 1) return winnerHeadline ?? (row.tied ? '공동 1위예요!' : '이겼어요!');
+  const soloScore = solo ? soloScoredResult(row, format) : null;
+  if (soloScore) return [soloScore.headline, soloScore.rank].filter(Boolean).join(' · ');
+  if (Number.isFinite(row.score)) return scoreStandingText(rankText(row), row.score, format);
+  const partial = partialResult(row);
+  if (!partial) return '이번에는 기록이 없어요';
+  const recap = row.place ? partial.recap.split(' · ')[0] : '';
+  return [partial.headline, recap].filter(Boolean).join(' · ');
 }
 
 export function roundWinners(rows) {
