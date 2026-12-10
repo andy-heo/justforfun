@@ -46,16 +46,16 @@ const fragmentShader = `
     vec2 centre = mix(lower,upper,vec2(.5,.53));
     vec2 pos = (vUv - lower) / (upper - lower);
     float motionAmount = motion[tile];
-    float road = (1.0 - smoothstep(.08,.50,pos.y)) * smoothstep(.23,.49,abs(pos.x-.5)) * motionAmount;
+    float road = (1.0 - smoothstep(.08,.50,pos.y)) * smoothstep(.12,.42,abs(pos.x-.5)) * motionAmount;
     vec2 uv = vUv;
     float heat = sin(pos.y*144.0 + clock*14.0) * sin(pos.x*41.0+clock*8.7);
     uv.x += .00125 * heat * motionAmount * exp(-28.0*dot(pos-vec2(.5,.32),pos-vec2(.5,.32)));
     vec3 color = texture2D(colorTex, clamp(uv,lower,upper)).rgb;
     if (road > .01) {
-      vec2 travel = (vUv - centre) * (.04 * road);
+      vec2 travel = (vUv - centre) * (.13 * road);
       color = mix(color,
         .56 * texture2D(colorTex, clamp(uv - travel,lower,upper)).rgb +
-        .44 * texture2D(colorTex, clamp(uv - travel*1.9,lower,upper)).rgb, road*.66);
+        .44 * texture2D(colorTex, clamp(uv - travel*1.9,lower,upper)).rgb, road*.83);
     }
     if (bloom) {
       vec2 spread = texel * 5.0;

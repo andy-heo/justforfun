@@ -11,7 +11,7 @@ export function updateMachineChoice(entry, event) {
 
 export function garageRoster(humans) {
   return humans.map(({ player, team, machine, ready }) => ({
-    slot: player.slot, name: player.name, color: player.color, team: team.id,
+    slot: player.slot, name: player.name, avatar: player.avatar, color: player.color, team: team.id,
     machine: machine.id, ready, connected: player.connected !== false
   })).sort((a, b) => a.slot - b.slot);
 }

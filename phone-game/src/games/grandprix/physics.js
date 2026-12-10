@@ -98,13 +98,14 @@ export function hitWall(car, track, here, dt) {
   car.z -= nz * over;
   const into = car.vx * nx + car.vz * nz;
   if (into <= 0) return 0;
-  const keep = 1 - clamp(into * .018, .06, .55);
+  const keep = 1 - clamp(into * .008, .08, .12);
   car.vx = (car.vx - nx * into * 1.24) * keep;
   car.vz = (car.vz - nz * into * 1.24) * keep;
   const heading = track.heading(here.index);
   const delta = angle(heading - car.heading);
   car.heading += angle(delta + (Math.abs(delta) > Math.PI / 2 ? Math.PI : 0)) * 4 * dt;
   if (into > 4) car.heading += sign * clamp(into * .032, Math.PI / 12, Math.PI / 6);
+  car.speed = car.vx * Math.sin(car.heading) + car.vz * Math.cos(car.heading);
   return into;
 }
 
@@ -112,7 +113,7 @@ function halfExtent(fx, fz, nx, nz) {
   return Math.abs(fx * nx + fz * nz) * TUNE.bodyLength + Math.abs(-fz * nx + fx * nz) * TUNE.bodyWidth;
 }
 
-export function hitCar(a, b, gentle = false) {
+export function hitCar(a, b, gentle = false, normal) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   if (dx ** 2 + dz ** 2 >= 4 * (TUNE.bodyLength ** 2 + TUNE.bodyWidth ** 2)) return 0;
@@ -132,18 +133,30 @@ export function hitCar(a, b, gentle = false) {
       nz = z * sign;
     }
   }
+  if (normal) { normal.x = nx; normal.z = nz; }
   const push = (depth + .012) / 2;
   a.x -= nx * push;
   a.z -= nz * push;
   b.x += nx * push;
   b.z += nz * push;
   const closing = Math.max(0, (a.vx - b.vx) * nx + (a.vz - b.vz) * nz);
-  const pushSpeed = closing * (gentle ? .50 : .61);
-  const keep = gentle || closing < .7 ? 1 : 1 - clamp(closing * .014, .05, .15);
-  a.vx = (a.vx - nx * pushSpeed) * keep;
-  a.vz = (a.vz - nz * pushSpeed) * keep;
-  b.vx = (b.vx + nx * pushSpeed) * keep;
-  b.vz = (b.vz + nz * pushSpeed) * keep;
+  if (!gentle && closing >= .7 && ax * bx + az * bz > .97 &&
+      a.vx * ax + a.vz * az > 0 && b.vx * bx + b.vz * bz > 0) {
+    // A glancing bump between cars moving together scrubs speed without swapping their pace.
+    const keep = 1 - clamp(closing * .009, .08, .12);
+    const steerAway = closing * .21 * (nx * az - nz * ax);
+    a.vx = a.vx * keep - az * steerAway;
+    a.vz = a.vz * keep + ax * steerAway;
+    b.vx = b.vx * keep + bz * steerAway;
+    b.vz = b.vz * keep - bx * steerAway;
+  } else {
+    const pushSpeed = closing * .5;
+    const keep = gentle || closing < .7 ? 1 : 1 - clamp(closing * .009, .08, .12);
+    a.vx = (a.vx - nx * pushSpeed) * keep;
+    a.vz = (a.vz - nz * pushSpeed) * keep;
+    b.vx = (b.vx + nx * pushSpeed) * keep;
+    b.vz = (b.vz + nz * pushSpeed) * keep;
+  }
   a.speed = a.vx * ax + a.vz * az;
   b.speed = b.vx * bx + b.vz * bz;
   return gentle ? 0 : closing;

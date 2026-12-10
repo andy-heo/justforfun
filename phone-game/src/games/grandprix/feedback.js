@@ -3,7 +3,7 @@ import { TUNE } from './tuning.js';
 
 export const HAPTICS = {
   throttle: 12, brake: [12, 14, 12], kerb: [14, 24, 14], wall: [80, 48, 23],
-  contact: 32, shift: 10, reset: [28, 45, 43], qualify: [18, 42, 35],
+  contact: [42, 25, 28], shift: 10, reset: [28, 45, 43], qualify: [18, 42, 35],
   go: [25, 45, 70], lap: [18, 34, 24], win: [40, 42, 40, 42, 105],
   finish: [34, 60, 65], miss: [80, 78, 24], dust: 17, pass: [8, 22, 8], assist: [13, 56, 24]
 };
@@ -14,7 +14,8 @@ export function recover(track, entry, intent, dt) {
   const off = Math.abs(lateral) > TUNE.roadHalf + TUNE.kerbWidth;
   if (off) state.off += dt;
   else if (state.strength === 0 || Math.abs(lateral) < TUNE.roadHalf - 1.6) state.off = 0;
-  const active = state.off >= TUNE.assistDelay;
+  const againstWall = Math.abs(lateral) >= TUNE.wallOffset - 2.6 && Math.abs(car.speed) < 8;
+  const active = state.off >= (againstWall ? 1.35 : TUNE.assistDelay);
   state.strength = clamp(state.strength + dt * (active ? 3.4 : -2.6), 0, 1);
   if (!state.strength || intent.brake) return intent;
   const { strength } = state;
@@ -31,6 +32,12 @@ export function recover(track, entry, intent, dt) {
     gas: intent.gas * (1 - strength) + gas * strength,
     brake: brake * strength
   };
+}
+
+export function speedCamera(speed, steering, bend = 0) {
+  const rush = clamp((speed - 120 / 3.6) / (28 / 3.6), 0, 1);
+  const straight = 1 - clamp(Math.max(Math.abs(steering) * 1.8, bend * 3.8), 0, 1);
+  return { rush, pull: rush * straight * .2, fov: rush * 8 };
 }
 
 export function keepCameraInside(track, camera, hint) {

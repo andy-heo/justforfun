@@ -1,7 +1,7 @@
 import { Color, PerspectiveCamera } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
 import { angle, carGrade, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
-import { aiControls, aiCount, gridModeFor, gridPosition, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from './race.js';
+import { aiControls, aiCount, gridModeFor, gridPosition, lapCount, lapProgress, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition, timingGap } from './race.js';
 import { createTrack, LapTimer } from './track.js';
 import { circuitFor, machineFor, MACHINES, teamFor, TEAMS, TUNE } from './tuning.js';
 import { createMinimap, paintRevs, revBar, telemetry } from './display.js';
@@ -12,7 +12,7 @@ import { createRaceRenderer } from './render.js';
 import { createTrackEffects } from './effects.js';
 import { createSound } from './sound.js';
 import { garageRoster, recommendation, updateMachineChoice } from './garage.js';
-import { drafting, keepCameraInside, recover, secondsLeft } from './feedback.js';
+import { drafting, keepCameraInside, recover, secondsLeft, speedCamera } from './feedback.js';
 import { driverLabels, finishBoard, podiumView, standing } from './broadcast.js';
 import { createGarageView } from './garage-view.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
@@ -28,7 +28,7 @@ export function createGame(ctx) {
   const circuit = circuitFor(hero ? 'glassline' : ctx.options.track);
   const mode = gridModeFor(ctx.options.start);
   const recommended = recommendation(circuit.kind);
-  const laps = [1, 2, 3, 5].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 2;
+  const laps = lapCount(ctx.options.laps, ctx.players.length);
   const track = createTrack(circuit.points);
   const qualifyLimit = Math.ceil(track.length / 32 + 16);
   const drawMap = createMinimap(track);
@@ -45,12 +45,14 @@ export function createGame(ctx) {
   overlay.className = 'gp-views';
   const modal = document.createElement('div');
   modal.className = 'gp-overlay';
+  modal.hidden = clean;
   root.append(renderer.domElement, overlay, modal);
   ctx.stage.append(root);
   overlay.hidden = clean;
   const sound = createSound(ctx.demo ? null : ctx.audio, circuit);
   const broadcast = new PerspectiveCamera(49, 1, .16, 1150);
-  const flash = new Color('#e9f2ff');
+  const flash = new Color('#fff8f4');
+  const contactNormal = { x: 0, z: 0 };
   let finishView;
   let flag;
   let wasPaused = false;
@@ -122,17 +124,19 @@ export function createGame(ctx) {
     if (w < 1 && x === 0) hud.classList.add('gp-hud-left');
     hud.style.cssText = `--slot:${entry.player.color};left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`;
     hud.innerHTML = `
-      <div class="gp-ident pixel-panel"><b class="pixel-badge pixel-player" data-ui="slot"></b><strong data-ui="name"></strong><span data-ui="team"></span></div>
-      <div class="gp-timing pixel-panel">
+      <div class="gp-live-timing pixel-panel"><div class="gp-ident"><b class="pixel-badge pixel-player" data-ui="slot"></b><strong data-ui="name"></strong><span data-ui="team"></span></div>
+      <div class="gp-timing">
         <div class="gp-position"><strong data-ui="position"></strong><small> / ${entries.length}</small></div>
         <div class="gp-lap">랩 <strong data-ui="lap"></strong><small data-ui="laps"> / ${laps}</small></div>
         <dl><dt>현재</dt><dd data-ui="time">—</dd><dt>최고</dt><dd data-ui="best">—</dd></dl>
       </div>
+      <div class="gp-gaps"><span data-ui="ahead"></span><span data-ui="behind"></span></div></div>
       <div class="gp-course pixel-panel"><span>${circuit.name}</span><canvas width="144" height="98" aria-label="서킷 지도"></canvas></div>
-      <div class="gp-speed pixel-panel">${revBar}<div><strong data-ui="speed">0</strong><small> km/h</small><b class="pixel-badge" data-ui="gear">1</b></div></div>
+      <div class="gp-speed pixel-panel">${revBar}<div><strong data-ui="speed">0</strong><small> km/h</small><b class="pixel-badge" data-ui="gear">1</b></div><label class="gp-draft" data-ui="draft"><span>슬립스트림</span><meter min="0" max="1" value="0"></meter></label></div>
       <div class="gp-notice pixel-toast" role="status" data-ui="notice" hidden></div>
       <section class="gp-qual-status pixel-panel" data-ui="qual" hidden><strong></strong><small></small></section>
-      <output class="gp-lap-delta pixel-badge" data-ui="delta" hidden></output>
+      <div class="gp-radio pixel-toast" data-ui="delta" hidden><small>팀 무전</small><strong></strong><span></span></div>
+      <div class="gp-fast-flash" data-ui="fastFlash" aria-hidden="true"></div>
       <progress class="gp-hold" data-ui="hold" max="1" value="0" aria-label="차를 세우는 중이에요" hidden></progress>
       <div class="gp-motion" aria-hidden="true"></div>
     `;
@@ -164,7 +168,7 @@ export function createGame(ctx) {
   startBoard.innerHTML = '<header><strong></strong><time class="pixel-badge"></time></header><ol></ol>';
   const boardRows = entries.map(() => {
     const item = document.createElement('li');
-    item.innerHTML = '<b></b><span></span><time></time>';
+    item.innerHTML = '<b></b><span class="gp-grid-driver"><span></span><strong></strong></span><time></time>';
     startBoard.querySelector('ol').append(item);
     return item;
   });
@@ -185,7 +189,7 @@ export function createGame(ctx) {
       <div class="gp-garage-list"><h2>출전 준비 <span class="gp-timer"><time></time></span></h2><p class="gp-garage-waiting" role="status"></p></div>
     </section>`;
     garageTime = modal.querySelector('.gp-timer');
-    garageViewer = createGarageView(modal.querySelector('.gp-garage-model'), featured.team, featured.player.slot, featured.player.color);
+    garageViewer = createGarageView(modal.querySelector('.gp-garage-model'), featured.team, featured.player.slot, featured.player.color, true);
     garageWaiting = modal.querySelector('.gp-garage-waiting');
     for (const entry of humans) {
       const row = document.createElement('button');
@@ -255,6 +259,16 @@ export function createGame(ctx) {
     if (entry === humans[0]) sound.cue(cue, strength);
   }
 
+  function impactCue(entry, kind, speed, side, front = 0) {
+    if (clock < (entry.impact?.until ?? 0)) return;
+    entry.impact = { kind, at: clock, lock: clock + TUNE.impactFreeze, until: clock + .67,
+      yaw: side * Math.PI / 60 };
+    entry.shake = Math.min(.33, .14 + speed * .014);
+    effects.emit(entry, 0, 12, side, front);
+    effects.skid(entry);
+    feedback(entry, kind, Math.min(1.25, speed * .14));
+  }
+
   function simulate() {
     const dt = TUNE.step;
     raceTime += dt;
@@ -297,13 +311,8 @@ export function createGame(ctx) {
       let here = track.locate(car.x, car.z, entry.index);
       const impact = hitWall(car, track, here, dt);
       if (impact > 2.5) {
-        if (impact > 4 && clock >= (entry.impact?.until ?? 0) - .38) {
-          entry.impact = { kind: 'wall', lock: clock + TUNE.wallFreeze, until: clock + .86 };
-          entry.shake = Math.min(.44, .15 + impact * .015);
-          effects.emit(entry, 0, 28, Math.sign(here.lateral));
-          effects.skid(entry);
-        }
-        feedback(entry, 'wall', Math.min(1.25, impact * .061));
+        if (impact > 4) impactCue(entry, 'wall', impact, Math.sign(here.lateral));
+        else feedback(entry, 'wall', .36);
         here = track.locate(car.x, car.z, here.index);
       }
       const ground = surface(here.lateral);
@@ -328,6 +337,9 @@ export function createGame(ctx) {
       entry.delta = best === null ? null : lap - best;
       entry.deltaUntil = clock + 5.3;
       entry.fastest = !entries.some((other) => other !== entry && other.timer.best !== null && other.timer.best < lap);
+      if (entry.fastest && entry.player && !clean) {
+        entry.ui.fastFlash.animate([{ opacity: .86 }, { opacity: 0 }], { duration: 440, easing: 'ease-out' });
+      }
       feedback(entry, 'lap');
       if (!ctx.demo && entry.timer.laps >= laps) finishers.push(entry);
     }
@@ -335,13 +347,13 @@ export function createGame(ctx) {
     for (const entry of raceOrder(finishers)) {
       entry.finishPlace = ++finishCount;
       entry.finishedAt = raceTime;
-      if (firstFinish === null) {
-        firstFinish = raceTime;
-        flag = { entry, at: clock };
+      firstFinish ??= raceTime;
+      const bestHuman = entry.player && !humans.some((other) => other !== entry && other.finishPlace !== null);
+      if (entry.player) {
         effects.celebrate(entry);
-        if (entry !== humans[0]) sound.cue('win');
+        flag = { entry, at: clock };
       }
-      feedback(entry, entry.finishPlace === 1 ? 'win' : 'finish');
+      feedback(entry, bestHuman ? 'win' : 'finish');
     }
     const gentle = raceTime < TUNE.ghostSeconds;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < entries.length; i++) {
@@ -350,14 +362,15 @@ export function createGame(ctx) {
         if (gentle && (a.car.x - b.car.x) ** 2 + (a.car.z - b.car.z) ** 2 < 3.4 ** 2) {
           a.ghostUntil = b.ghostUntil = Math.min(clock + .16, clock + TUNE.ghostSeconds - raceTime);
         }
-        const impact = hitCar(a.car, b.car, gentle);
+        const separating = (a.impact?.until ?? 0) > clock || (b.impact?.until ?? 0) > clock;
+        const impact = hitCar(a.car, b.car, gentle || separating, contactNormal);
         if (impact > 1.35 && pass === 0) {
-          for (const entry of [a,b]) {
-            if (clock < (entry.impact?.until ?? 0)) continue;
-            entry.impact = { kind: 'contact', until: clock + .53, lock: clock };
-            entry.shake = Math.min(.19, impact * .016);
-            effects.emit(entry, 0, 8);
-            feedback(entry, 'contact', impact * .12);
+          for (const [entry, towards] of [[a, 1], [b, -1]]) {
+            const sin = Math.sin(entry.car.heading), cos = Math.cos(entry.car.heading);
+            const across = (-cos * contactNormal.x + sin * contactNormal.z) * towards;
+            const along = (sin * contactNormal.x + cos * contactNormal.z) * towards;
+            const side = Math.sign(across) || towards;
+            impactCue(entry, 'contact', impact, side, Math.abs(along) > .72 ? Math.sign(along) : 0);
           }
         }
       }
@@ -419,8 +432,9 @@ export function createGame(ctx) {
 
   function writeStartBoard(order) {
     const qualifying = phase === 'qualifying';
-    startBoard.hidden = clean || ctx.demo || qualifying || phase !== 'formation';
+    startBoard.hidden = clean || ctx.demo || (qualifying ? humans.length > 1 : phase !== 'formation');
     if (startBoard.hidden) return;
+    startBoard.classList.toggle('qualifying', qualifying);
     startBoard.querySelector('header strong').textContent = qualifying ? '퀄리파잉 · 잠정 순위' : `${mode.name} · 출발 그리드`;
     startBoard.querySelector('header time').textContent = qualifying ? `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초` : '';
     startBoard.querySelector('header time').hidden = !qualifying;
@@ -429,12 +443,19 @@ export function createGame(ctx) {
       row.style.setProperty('--driver', entry.player?.color ?? '#c5cdd8');
       row.children[1].classList.toggle('pixel-player', Boolean(entry.player));
       row.children[0].textContent = phase === 'formation' && mode.id === 'together' && entry.player ? '1열' : i + 1;
-      row.children[1].textContent = entry.name;
+      const driver = row.children[1];
+      if (driver.dataset.name !== entry.name) {
+        driver.dataset.name = entry.name;
+        driver.children[0].replaceChildren(...(entry.player ? [avatarIcon(entry.player.avatar)] : []));
+        driver.children[1].textContent = entry.name;
+      }
       row.children[2].textContent = entry.qualTime !== null ? lapText(entry.qualTime) :
         qualifying && entry.timer.running ? lapText(entry.timer.elapsed(raceTime)) : '—';
       row.classList.toggle('timed', entry.qualTime !== null);
     });
   }
+
+  const progressText = (entry) => `${laps}바퀴 중 ${lapProgress(entry.timer.distance, track.size, laps).toFixed(1)}바퀴`;
 
   function report() {
     if (ending || ctx.demo) return;
@@ -443,13 +464,14 @@ export function createGame(ctx) {
     const order = preRaceOrder();
     ctx.finish(order.filter(({ player }) => player).map((entry) => {
       const { rank, gap, pace } = standing(entry, entries);
-      const finish = gap === null ? '' : ` · ${gap > 0 ? '+' + gap.toFixed(2) + '초' : lapText(entry.finishedAt)}`;
+      const elapsed = lapText(entry.finishedAt);
+      const finish = gap === null ? progressText(entry) : gap > 0 ? `${elapsed} · 선두 +${gap.toFixed(2)}초` : elapsed;
       return {
         playerId: entry.player.id,
         score: inRace ? scoreFor(entry) : null,
         place: inRace ? rank : undefined,
-        recap: !inRace ? '본선 출발 전에 마쳤어요' : `${entries.length}대 중 ${rank}위 · ${pace}${finish}`,
-        detail: !inRace ? '출발 전 종료' : gap === null ? '미완주' : gap > 0 ? `+${gap.toFixed(2)}초 · ${lapText(entry.finishedAt)}` : `우승 · ${lapText(entry.finishedAt)}`
+        recap: !inRace ? '본선 출발 전에 마쳤어요' : `${entries.length}대 중 ${rank}위 · ${finish}` + (pace ? ` · ${pace}` : ''),
+        detail: !inRace ? '출발 전 종료' : finish
       };
     }));
   }
@@ -457,10 +479,11 @@ export function createGame(ctx) {
   function podium(early = false) {
     transition('podium');
     const order = raceOrder(entries);
-    finishView = podiumView(world.scene, order);
-    modal.replaceChildren(finishBoard(order, circuit, laps, report, early));
+    const drivers = order.filter(({ player }) => player);
+    finishView = podiumView(world.scene, drivers);
+    modal.replaceChildren(finishBoard(order, drivers, circuit, laps, progressText, report, early));
     modal.classList.add('gp-podium-overlay');
-    modal.hidden = false;
+    modal.hidden = clean;
     for (const entry of humans) if (!entry.finishPlace) feedback(entry, 'miss');
   }
 
@@ -473,7 +496,7 @@ export function createGame(ctx) {
       position: order.indexOf(entry) + 1, lap: phase === 'qualifying' ? 1 : Math.min(laps, entry.timer.laps + 1),
       laps: phase === 'qualifying' ? 1 : laps,
       best: entry.timer.best, finished: entry.finishPlace !== null, qualTime: entry.qualTime,
-      gap, rank, finishTime: entry.finishedAt, raceLaps: entry.raceLaps,
+      gap, rank, finishTime: entry.finishedAt, raceLaps: entry.raceLaps, progress: progressText(entry),
       recovery: (entry.recovery?.strength ?? 0) > 0,
       stuck: (entry.recovery?.off ?? 0) > 3 || (entry.impact?.until ?? 0) > clock,
       hold: entry.both / TUNE.resetHold, close: phase === 'race' ? Math.ceil(secondsLeft(laps, raceTime, firstFinish)) : null,
@@ -523,7 +546,7 @@ export function createGame(ctx) {
     if (phase !== 'garage' && event?.type === 'hello') sync(entry, preRaceOrder());
   });
   const stop = ctx.onEnd(() => {
-    if (phase === 'race' || phase === 'finish') podium(true);
+    if (!clean && (phase === 'race' || phase === 'finish')) podium(true);
     else report();
   });
 
@@ -560,11 +583,23 @@ export function createGame(ctx) {
         ui.qual.children[0].textContent = phaseTime < 3 ? '퀄리파잉! 지금 한 바퀴를 달려요' : `퀄리파잉 · ${entry.previousPosition}위`;
         ui.qual.children[1].textContent = `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초 · 목표 ${lapText(order[0]?.qualTime ?? null)}`;
       }
+      const position = order.indexOf(entry);
+      const ahead = order[position - 1], behind = order[position + 1];
+      const aheadGap = timingGap(track, ahead, entry), behindGap = timingGap(track, entry, behind);
+      const gapText = (label, rival, seconds) => label + (rival ? ' ' +
+        (rival.player ? 'P' + rival.player.slot : rival.name) + ' · ' + seconds.toFixed(1) + '초' : ' —');
+      ui.ahead.parentElement.hidden = phase !== 'race';
+      ui.ahead.textContent = gapText('앞', ahead, aheadGap);
+      ui.behind.textContent = gapText('뒤', behind, behindGap);
+      ui.draft.hidden = phase !== 'race';
+      ui.draft.dataset.active = String(entry.wake > .03);
+      ui.draft.querySelector('meter').value = entry.wake;
       ui.delta.hidden = phase !== 'race' || (entry.deltaUntil ?? 0) < clock;
       if (!ui.delta.hidden) {
         ui.delta.dataset.tint = entry.fastest ? 'fastest' : entry.delta !== null && entry.delta > 0 ? 'slower' : 'faster';
-        ui.delta.textContent = entry.fastest ? `◆ 최고 랩 ${lapText(entry.timer.last)}` : entry.delta === null ?
-          `첫 랩 ${lapText(entry.timer.last)}` : `${entry.delta > 0 ? '+' : '−'}${Math.abs(entry.delta).toFixed(2)}초`;
+        ui.delta.children[1].textContent = entry.fastest ? '최고 랩 · ' + lapText(entry.timer.last) : entry.delta === null ?
+          '첫 랩 · ' + lapText(entry.timer.last) : (entry.delta > 0 ? '+' : '−') + Math.abs(entry.delta).toFixed(2) + '초';
+        ui.delta.children[2].textContent = ahead ? ahead.name + ' 님이 ' + aheadGap.toFixed(1) + '초 앞이에요' : '지금 선두예요';
       }
       ui.hold.hidden = !entry.both;
       ui.hold.value = entry.both / TUNE.resetHold;
@@ -572,7 +607,7 @@ export function createGame(ctx) {
       drawMap(entry.minimap, phase === 'qualifying' ? [entry] : entries, entry);
       const closing = secondsLeft(laps, raceTime, firstFinish);
       const gap = entry.finishedAt != null && firstFinish != null ? entry.finishedAt - firstFinish : null;
-      const notice = entry.finishPlace !== null ? `P${entry.player.slot} · ${entry.finishPlace}위${gap > 0 ? ` +${gap.toFixed(1)}초` : ' · 완주'}` :
+      const notice = entry.finishPlace !== null ? `${entry.name} · ${entry.finishPlace}위${gap > 0 ? ` +${gap.toFixed(1)}초` : ' · 완주'}` :
         (entry.impact?.until ?? 0) > clock ? entry.impact.kind === 'wall' ? '벽에 부딪혔어요!' : '접촉!' :
         (entry.recovery?.strength ?? 0) > 0 ? '코스로 돌아가요' :
         !ctx.demo && phase === 'race' && closing <= 20 ? `곧 결과를 보여줘요 · ${Math.ceil(closing)}초` :
@@ -589,7 +624,7 @@ export function createGame(ctx) {
     if (!width || !height || phase === 'garage') return;
     const go = phase === 'race' && raceTime < 1.2;
     const showFlag = Boolean(flag && clock - flag.at < 1.55);
-    const wide = hero || showFlag || phase === 'podium' || phase === 'finish';
+    const wide = hero || showFlag && humans.length === 1 || phase === 'podium' || phase === 'finish';
     root.classList.toggle('gp-wide', wide);
     flagBanner.hidden = !showFlag || clean;
     if (!flagBanner.hidden) flagBanner.querySelector('strong').textContent = flag.entry.name;
@@ -604,14 +639,17 @@ export function createGame(ctx) {
     for (const entry of entries) {
       const { look, car, controls } = entry;
       look.model.position.set(car.x, track.heightAt(entry.progress) + .018, car.z);
-      look.model.rotation.set(-Math.atan(carGrade(track, entry.index, car.heading)), car.heading, 0, 'YXZ');
+      const shakeAge = entry.impact ? clock - entry.impact.at : Infinity;
+      const impactYaw = entry.impact && shakeAge < .31 ?
+        entry.impact.yaw * Math.exp(-6 * shakeAge) * Math.cos(shakeAge * 24) : 0;
+      look.model.rotation.set(-Math.atan(carGrade(track, entry.index, car.heading)), car.heading + impactYaw, 0, 'YXZ');
       look.body.rotation.x = car.pitch;
       look.body.rotation.z = car.roll;
       for (const pivot of look.steering) pivot.rotation.y = -car.steer * .35;
-      for (const { wheel, radius } of look.wheels) wheel.rotation.x += car.speed * dt / radius;
-      const cooldown = clamp(((entry.impact?.lock ?? 0) + .1 - clock) * 5.5, 0, 1);
+      for (const { wheel, radius } of look.wheels) wheel.rotation.x += entry.impact?.lock > clock ? 0 : car.speed * dt / radius;
+      const cooldown = clamp(1 - shakeAge / .24, 0, 1);
       look.paint.emissive.copy(flash);
-      look.paint.emissiveIntensity = entry.impact?.kind === 'wall' ? cooldown : 0;
+      look.paint.emissiveIntensity = cooldown * 2.8;
       const ghost = (entry.ghostUntil ?? 0) > clock;
       if (look.paint.transparent !== ghost) {
         look.paint.transparent = ghost;
@@ -681,7 +719,9 @@ export function createGame(ctx) {
       entry.view += angle(car.heading - entry.view) * (1 - Math.exp(-5.5 * dt));
       const speed = clamp(car.speed / entry.machine.speed, 0, 1);
       const forming = phase === 'formation';
-      const distance = forming ? 7.9 : 6.65 + speed * 2.15;
+      const bend = Math.abs(angle(track.heading((entry.index + 7) % track.size) - track.heading(entry.index)));
+      const speedFeel = speedCamera(car.speed, car.steer, bend);
+      const distance = forming ? 7.9 : (6.65 + speed * 1.35) * (1 + speedFeel.pull);
       const offset = forming ? 4.1 : .18;
       const kerb = entry.surface === 'kerb' ? Math.sin(clock * 60 * Math.PI) * Math.min(.03, speed * .055) : 0;
       const shake = (entry.shake ?? 0) * Math.sin(clock * 83) + kerb;
@@ -694,12 +734,11 @@ export function createGame(ctx) {
       keepCameraInside(track, camera.position, entry.index);
       const ahead = forming ? 2.1 : 3.65 + speed * 2.0;
       camera.lookAt(car.x + Math.sin(car.heading) * ahead, elevation + .82 + grade * ahead, car.z + Math.cos(car.heading) * ahead);
-      const straight = (1 - clamp(Math.abs(car.steer) * 1.45, 0, 1)) * speed;
-      camera.fov = (forming ? 54 : 53) + speed * 15 + straight * 4 + entry.wake * 4;
+      camera.fov = forming ? 54 : 54 + speedFeel.fov;
       camera.aspect = w * width / (h * height);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
-      const motion = clamp((speed - .43) * 1.7 + entry.wake * .25, 0, 1);
+      const motion = forming ? 0 : speedFeel.rush;
       entry.motion.style.opacity = clean ? '0' : motion.toFixed(2);
       for (const other of entries) {
         const { model, near, far } = other.look;
@@ -740,7 +779,7 @@ export function createGame(ctx) {
       }
     }
     if (phase === 'race' || phase === 'qualifying') {
-      debt += dt * (flag && clock - flag.at < 1.45 ? .48 : 1);
+      debt += dt;
       while (debt >= TUNE.step) {
         simulate();
         debt -= TUNE.step;

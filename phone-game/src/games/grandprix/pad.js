@@ -165,6 +165,7 @@ export function createPad(ctx) {
         marker.style.setProperty('--player-color', driver.color);
         marker.innerHTML = '<b class="pixel-player"></b><strong></strong><span class="gp-driver-state"></span><span class="gp-driver-team"></span>';
         marker.children[0].textContent = `P${driver.slot}`;
+        marker.children[0].prepend(avatarIcon(driver.avatar));
         marker.children[1].textContent = driver.name === `P${driver.slot}` ? '드라이버' : driver.name;
         marker.children[2].textContent = driver.ready ? '✓ 확정' : driver.connected ? '고르는 중' : '연결 대기';
         marker.children[3].textContent = `${teamFor(driver.team).name}${driver.teammate ? ' · 팀원' : ''}`;
@@ -305,10 +306,10 @@ export function createPad(ctx) {
     if (celebrating) {
       finish.dataset.winner = String(finished && message.rank === 1);
       ui.medal.textContent = finished ? message.rank <= 3 ? ['🥇','🥈','🥉'][message.rank - 1] + '  포디엄' : '🏁  완주' :
-        '🏁  지금 순위';
+        '🏁  종료 시 순위';
       ui.place.textContent = `${message.rank}위`;
       ui['finish-gap'].textContent = finished ? message.gap > 0 ? `${lapText(message.finishTime)} · 선두와 +${message.gap.toFixed(2)}초` :
-        `우승 · ${lapText(message.finishTime)}` : '미완주 · 주행을 마쳤어요';
+        `우승 · ${lapText(message.finishTime)}` : message.total + '대 중 ' + message.rank + '위 · ' + message.progress;
       ui['finish-time'].textContent = message.best === null ? '' : `최고 랩 ${lapText(message.best)}`;
       const splits = message.raceLaps ?? [];
       const recap = ui['laps-recap'];

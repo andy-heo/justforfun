@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { createCarMaterials, createCarModel } from './model.js';
 
-export function createGarageView(root, initialTeam, initialSlot, initialColor) {
+export function createGarageView(root, initialTeam, initialSlot, initialColor, large = false) {
   let renderer;
   try { renderer = new WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power', preserveDrawingBuffer: true }); }
   catch { return null; }
@@ -59,13 +59,13 @@ export function createGarageView(root, initialTeam, initialSlot, initialColor) {
     look.setMachine(machine);
   };
   const draw = (pose = time) => {
-    const w = Math.min(660, root.clientWidth);
-    const h = Math.min(340, root.clientHeight);
+    const w = Math.min(large ? 1280 : 660, root.clientWidth);
+    const h = Math.min(large ? 850 : 340, root.clientHeight);
     if (!w || !h) return;
     if (renderer.domElement.width !== w || renderer.domElement.height !== h) renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    const radius = camera.aspect < 1.7 ? 10.5 : 9.1;
-    camera.position.set(Math.cos(pose) * radius, 4, Math.sin(pose) * radius);
+    const radius = large ? Math.max(9.35, 12.8 / camera.aspect) : camera.aspect < 1.7 ? 10.5 : 9.1;
+    camera.position.set(Math.cos(pose) * radius, large ? 3.9 : 4, Math.sin(pose) * radius);
     camera.lookAt(0, .46, 0);
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);

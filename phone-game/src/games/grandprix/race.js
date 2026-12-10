@@ -5,6 +5,22 @@ export const aiCount = (grid, players) => grid === 'none' ? 0 : grid === 'few' ?
 export const GRID_MODES = [
   { id: 'qualifying', name: '퀄리파잉' }, { id: 'random', name: '랜덤 순서' }, { id: 'together', name: '동시 출발' }
 ];
+export function lapCount(option, players) {
+  const number = Number(option);
+  return [1, 2, 3, 5].includes(number) ? number : players === 4 ? 3 : 2;
+}
+
+export function lapProgress(distance, samples, laps) {
+  return Math.floor(clamp(distance / samples, 0, laps) * 10) / 10;
+}
+
+export function timingGap(track, ahead, behind) {
+  if (!ahead || !behind) return null;
+  if (ahead.finishedAt !== null && behind.finishedAt !== null) return behind.finishedAt - ahead.finishedAt;
+  const speed = Math.max(12, (ahead.car.speed + behind.car.speed) / 2);
+  return Math.max(0, (ahead.timer.distance - behind.timer.distance) * track.spacing / speed);
+}
+
 export const gridModeFor = (id) => GRID_MODES.find((mode) => mode.id === id) ?? GRID_MODES[1];
 
 export const gridPosition = (track, order) => ({

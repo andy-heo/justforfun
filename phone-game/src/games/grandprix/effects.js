@@ -102,15 +102,15 @@ export function createTrackEffects(scene, track) {
     scuffs.instanceMatrix.needsUpdate = true;
   }
 
-  function emit(entry, kind, count, wallSide = 0) {
+  function emit(entry, kind, count, wallSide = 0, front = 0) {
     const { car } = entry;
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
     for (let i = 0; i < count; i++) {
       const p = pool[next++ % limit];
-      const side = wallSide ? -wallSide * 1.3 : (i % 2 ? 1 : -1) * (.81 + Math.random() * .4);
+      const side = front ? (Math.random() - .5) * 1.7 : wallSide ? -wallSide * 1.3 : (i % 2 ? 1 : -1) * (.81 + Math.random() * .4);
       p.kind = kind;
       p.life = p.max = kind === 0 ? .32 + Math.random() * .31 : .46 + Math.random() * .64;
-      const tail = kind === 0 && wallSide ? Math.random() * 3 : 1.6 + Math.random() * .35;
+      const tail = front ? -front * (2.1 + Math.random() * .3) : kind === 0 && wallSide ? Math.random() * 3 : 1.6 + Math.random() * .35;
       p.x = car.x - fx * tail + fz * side;
       p.z = car.z - fz * tail - fx * side;
       p.floor = track.heightAt(entry.progress) + .09;

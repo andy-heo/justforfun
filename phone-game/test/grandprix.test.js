@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import game from '../src/games/grandprix/game.js';
 import { garageRoster, garageView, updateMachineChoice } from '../src/games/grandprix/garage.js';
 import { angle, carGrade, createCar, gripAt, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from '../src/games/grandprix/physics.js';
-import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from '../src/games/grandprix/race.js';
+import { aiControls, aiCount, gridPosition, lapCount, lapProgress, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition, timingGap } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
-import { drafting, keepCameraInside, recover, secondsLeft } from '../src/games/grandprix/feedback.js';
+import { drafting, keepCameraInside, recover, secondsLeft, speedCamera } from '../src/games/grandprix/feedback.js';
 import { engineBlend } from '../src/games/grandprix/sound.js';
 
 test('garage broadcasts previews, permits duplicate machines, and locks confirmed choices', () => {
@@ -180,8 +180,8 @@ test('contact corrects overlap and redirects velocity', () => {
 test('run-off recovery waits, blends back to the road, and lets the driver brake', () => {
   const track = createTrack();
   const index = Math.floor(track.size * .22);
-  const car = createCar(track, index, 12.1);
-  const entry = { car, index, lateral: 12.1, machine: MACHINES[1] };
+  const car = createCar(track, index, 10.7);
+  const entry = { car, index, lateral: 10.7, machine: MACHINES[1] };
   const pedals = { steer: 0, gas: 0, brake: 0 };
   for (let i = 0; i < 230; i++) assert.equal(recover(track, entry, pedals, TUNE.step), pedals);
   for (let i = 0; i < 700; i++) {
@@ -219,6 +219,38 @@ test('a wall nudge stays inside the barrier, and launch protection separates wit
   assert.equal(hitCar(a, b, true), 0);
   const x = b.x - a.x, z = b.z - a.z;
   assert.ok(Math.abs(x * Math.cos(a.heading) - z * Math.sin(a.heading)) >= TUNE.bodyWidth * 2);
+});
+
+test('the default race length, fractional results, and pace estimates follow the field', () => {
+  assert.equal(lapCount('auto', 4), 3);
+  assert.equal(lapCount(undefined, 1), 2);
+  assert.equal(lapCount('1', 4), 1);
+  assert.equal(lapProgress(-4, 100, 3), 0);
+  assert.equal(lapProgress(199, 100, 3), 1.9);
+  assert.equal(lapProgress(305, 100, 3), 3);
+
+  const track = { spacing: 2 };
+  const driver = (distance, speed) => ({ timer: { distance }, car: { speed }, finishedAt: null });
+  const ahead = driver(100, 20), behind = driver(70, 40);
+  assert.equal(timingGap(track, ahead, behind), 2);
+  assert.equal(timingGap(track, null, behind), null);
+  ahead.finishedAt = 28;
+  behind.finishedAt = 35;
+  assert.equal(timingGap(track, ahead, behind), 7);
+});
+
+test('closing speed triggers a bounded hit response and speed cues build from 120 km/h', () => {
+  const track = createTrack();
+  const a = atSpeed(track, 25);
+  const b = { ...atSpeed(track, 20), x: a.x + track.tx[0] * 4, z: a.z + track.tz[0] * 4 };
+  const normal = { x: 0, z: 0 };
+  assert.ok(hitCar(a, b, false, normal) > 0);
+  assert.ok(Math.abs(normal.x ** 2 + normal.z ** 2 - 1) < 1e-6);
+  assert.ok(Math.abs((a.speed + b.speed) / 45 - .92) < 1e-6);
+
+  assert.equal(speedCamera(120 / 3.6, 0).rush, 0);
+  assert.deepEqual(speedCamera(150 / 3.6, 0), { rush: 1, fov: 8, pull: .2 });
+  assert.equal(speedCamera(150 / 3.6, 1).pull, 0);
 });
 
 test('the race deadline, draft, and engine mix stay bounded', () => {

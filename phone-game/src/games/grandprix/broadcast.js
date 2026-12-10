@@ -43,7 +43,7 @@ export function driverLabels(hud, focus, entries) {
   };
 }
 
-export function podiumView(world, order) {
+export function podiumView(world, drivers) {
   const scene = new Scene();
   scene.background = world.background;
   scene.environment = world.environment;
@@ -65,24 +65,41 @@ export function podiumView(world, order) {
     meshes.push(piece);
     return piece;
   };
-  const place = [[0,1.52,.05,'#edb748'],[-5.6,.95,.67,'#9aafcb'],[5.6,.62,.91,'#b07868']];
-  order.slice(0,3).forEach((entry, i) => {
-    const [x, y, z, color] = place[i];
-    box([5.19,y,6.75], '#202733', x, y / 2, z);
-    box([5.26,.145,6.83], color, x, y, z);
-    box([4.9,.075,.08], color, x, y * .74, z + 3.39);
+  drivers.forEach((entry, index) => {
+    const x = (index - (drivers.length - 1) / 2) * 5.75;
+    const y = Math.max(.66, 1.52 - index * .34);
+    const color = entry.player.color;
+    box([5.23,y,6.95], '#202733', x, y / 2, 0);
+    box([5.26,.145,7.02], color, x, y, 0);
+    box([4.9,.075,.08], color, x, y * .74, 3.52).material.emissive.set(color);
     const car = entry.look.near.clone(true);
     car.visible = true;
-    car.position.set(x, y + .11, z);
-    car.rotation.y = i === 0 ? -.36 : i === 1 ? .23 : -.64;
+    car.position.set(x, y + .11, 0);
+    car.rotation.y = -.31;
     stands.add(car);
-    const disk = new Mesh(new CylinderGeometry(.38,.38,.035,32).rotateX(Math.PI/2),
-      new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .22 }));
-    disk.position.set(x, y * .47, z + 3.4);
+    const disk = new Mesh(new CylinderGeometry(.29,.29,.035,24).rotateX(Math.PI/2),
+      new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .35 }));
+    disk.position.set(x, y * .44, 3.51);
     stands.add(disk);
     meshes.push(disk);
   });
   box([300,.24,300], '#273247', 0, -.19, 0, .05);
+  const span = Math.max(25, drivers.length * 7.2);
+  box([span,6.3,.35], '#172642', 0, 2.68, -8.65, .12);
+  for (let i = 0; i < 10; i++) {
+    const x = (i - 4.5) * span / 10;
+    box([span / 10 - .13,5.85,.17], i % 2 ? '#273452' : '#1b2743', x, 2.68, -8.38);
+  }
+  for (const y of [1.15, 4.8, 5.72]) {
+    const rail = box([span,.065,.04], '#91b9e8', 0, y, -8.27);
+    rail.material.emissive.set('#91b9e8').multiplyScalar(y > 5 ? .7 : .19);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (drivers.length * 2.85 + 1);
+    box([.18,8,.3], '#273044', x, 4, -4.8);
+    const lightBar = box([.11,5.9,.04], '#b9e6ff', x, 4.67, -4.63);
+    lightBar.material.emissive.set('#96cfff').multiplyScalar(2);
+  }
   scene.add(stands);
   const camera = new PerspectiveCamera(40, 1, .1, 165);
   return {
@@ -90,61 +107,83 @@ export function podiumView(world, order) {
     camera,
     update(dt, width, height) {
       camera.aspect = width / height;
-      camera.position.set(4.1 - Math.min(4.1, dt*.75), 7.1 - Math.min(1, dt*.19), 16.0);
-      camera.lookAt(0, 1.32, 0);
+      const distance = Math.max(12.4, (drivers.length * 9.1 + 3) / camera.aspect);
+      camera.position.set(Math.max(0, .82 - dt * .22), 4.9 + distance * .10, distance);
+      camera.lookAt(0, 1.55, 0);
       camera.updateProjectionMatrix();
     },
     dispose() { for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); } }
   };
 }
 
-export function finishBoard(order, circuit, laps, report, early) {
+export function finishBoard(order, drivers, circuit, laps, progressText, report, early) {
   const root = document.createElement('section');
   root.className = 'gp-finale';
-  const winner = order[0];
-  root.innerHTML = `<header><div><small>${circuit.name} · ${laps}바퀴</small><h1>${early ? '현재 순위' : '체커기'}</h1><b></b></div><button class="pixel-button" data-tone="primary" type="button">기록 보기</button></header>
-    <div class="gp-finale-cards"></div><details class="gp-classification pixel-panel"><summary>모든 순위와 랩 기록을 봐요</summary><ol></ol></details>`;
+  root.style.setProperty('--count', drivers.length);
+  const firstHuman = drivers[0];
+  const completed = firstHuman.finishedAt !== null;
+  root.style.setProperty('--winner', completed ? firstHuman.player.color : '#b9cdf1');
+  root.innerHTML = '<header><div><small></small><h1></h1><p></p></div>' +
+    '<button class="pixel-button" data-tone="primary" type="button">기록 보기</button></header>' +
+    '<div class="gp-finale-cards"></div><details class="gp-classification pixel-panel">' +
+    '<summary>전체 순위와 랩 기록</summary><div class="gp-classification-label" aria-hidden="true">' +
+    '<span>순위</span><span>드라이버</span><span>완주 시간 / 진행</span><span>최고 랩</span></div><ol></ol></details>';
+  root.querySelector('header small').textContent = circuit.name + ' · ' + laps + '바퀴 · ' +
+    (early || !completed ? '종료 시 순위' : '체커기');
+  const headline = root.querySelector('h1');
+  headline.append(avatarIcon(firstHuman.player.avatar), firstHuman.name +
+    (completed ? firstHuman.finishPlace === 1 ? ' 님이 우승했어요!' : ' 님이 방 1위예요!' : ' 님이 가장 앞섰어요'));
+  root.querySelector('header p').textContent = completed && order[0] !== firstHuman ?
+    '서킷 선두 · ' + order[0].name + '  ' + lapText(order[0].finishedAt) : '';
   root.querySelector('button').onclick = report;
-  const firstHuman = order.find((entry) => entry.player);
-  if (early) {
-    const { rank, pace } = standing(firstHuman, order);
-    root.querySelector('header b').textContent = `${firstHuman.name} · ${order.length}대 중 ${rank}위 · ${pace}`;
+
+  if (completed && !early) {
+    const confetti = document.createElement('div');
+    confetti.className = 'gp-confetti';
+    confetti.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 58; i++) {
+      const piece = document.createElement('i');
+      piece.style.cssText = '--x:' + (i * 31 % 99) + '%;--fall:' + (.95 + i * 13 % 29 / 10) + 's;--wait:' +
+        (-.28 + i * 7 % 10 / 34) + 's;--tilt:' + (i * 21 % 180) + 'deg';
+      confetti.append(piece);
+    }
+    root.append(confetti);
   }
+
   const fastest = order.filter((entry) => entry.timer.best !== null).sort((a,b) => a.timer.best - b.timer.best)[0];
-  order.slice(0,3).forEach((entry, i) => {
+  for (const entry of drivers) {
+    const { rank, gap } = standing(entry, order);
     const card = document.createElement('article');
     card.className = 'gp-finale-card';
-    card.style.setProperty('--driver', entry.player?.color ?? entry.team.accent);
-    card.dataset.rank = i + 1;
-    const title = document.createElement('strong');
-    if (entry.player) title.append(avatarIcon(entry.player.avatar));
-    title.append(entry.name);
-    const time = document.createElement('time');
-    const gap = entry.finishedAt != null && winner.finishedAt != null ? entry.finishedAt - winner.finishedAt : null;
-    time.textContent = gap === null ? '미완주' : i === 0 ? lapText(entry.finishedAt) : `+${gap.toFixed(2)}초`;
-    const lap = document.createElement('small');
-    lap.textContent = entry.timer.best === null ? entry.team.name : `최고 랩 ${lapText(entry.timer.best)}`;
-    if (fastest === entry) { lap.className = 'gp-fastest'; lap.textContent = `◆ ${lap.textContent}`; }
-    const rank = document.createElement('b');
-    rank.textContent = `${i + 1}`;
-    card.append(rank, title, time, lap);
+    card.style.setProperty('--driver', entry.player.color);
+    card.innerHTML = '<div><strong></strong><b></b></div><p><time></time><span></span></p><small></small>';
+    card.querySelector('strong').append(avatarIcon(entry.player.avatar), entry.name);
+    card.querySelector('b').textContent = rank + '위';
+    card.querySelector('time').textContent = gap === null ? progressText(entry) : lapText(entry.finishedAt);
+    card.querySelector('p span').textContent = gap === null ? order.length + '대 중 ' + rank + '위' :
+      gap === 0 ? '서킷 선두' : '선두 +' + gap.toFixed(2) + '초';
+    const best = card.querySelector('small');
+    best.textContent = entry.timer.best === null ? entry.team.name : '최고 랩 · ' + lapText(entry.timer.best);
+    if (fastest === entry) best.className = 'gp-fastest';
     root.querySelector('.gp-finale-cards').append(card);
-  });
+  }
+
   for (const [i, entry] of order.entries()) {
     const row = document.createElement('li');
     row.style.setProperty('--slot', entry.player?.color ?? entry.team.accent);
     row.innerHTML = '<b></b><span></span><small></small><time></time>';
     row.children[0].textContent = i + 1;
-    row.children[1].textContent = entry.name;
-    row.children[2].textContent = entry.finishPlace === null ? '미완주' : lapText(entry.finishedAt);
+    if (entry.player) row.children[1].append(avatarIcon(entry.player.avatar));
+    row.children[1].append(entry.name, entry.player ? '' : ' · AI');
+    row.children[2].textContent = entry.finishPlace === null ? progressText(entry) : lapText(entry.finishedAt);
     row.children[3].textContent = lapText(entry.timer.best);
     if (entry === fastest) row.children[3].className = 'gp-fastest';
     root.querySelector('ol').append(row);
     if (entry.raceLaps?.length) {
-      const laps = document.createElement('p');
-      laps.className = 'gp-lap-splits';
-      laps.textContent = entry.raceLaps.map((time, lap) => `${lap + 1}랩 ${lapText(time)}`).join('  ·  ');
-      row.append(laps);
+      const lapSplits = document.createElement('p');
+      lapSplits.className = 'gp-lap-splits';
+      lapSplits.textContent = entry.raceLaps.map((time, lap) => (lap + 1) + '랩 ' + lapText(time)).join('  ·  ');
+      row.append(lapSplits);
     }
   }
   return root;
@@ -155,6 +194,6 @@ export function standing(entry, entries) {
   const winner = order[0];
   const rank = order.indexOf(entry) + 1;
   const gap = entry.finishedAt != null && winner.finishedAt != null ? entry.finishedAt - winner.finishedAt : null;
-  const pace = entry.timer.best === null ? '유효 랩 없이 종료했어요' : `최고 랩 ${lapText(entry.timer.best)}`;
+  const pace = entry.timer.best === null ? '' : '최고 랩 ' + lapText(entry.timer.best);
   return { rank, gap, pace };
 }
