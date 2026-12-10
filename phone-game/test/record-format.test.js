@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreText, variantChoices } from '../src/platform/record-format.js';
+import { parTone, scoreStandingText, scoreText, variantChoices } from '../src/platform/record-format.js';
 
 test('score units distinguish laps, survival and points', () => {
   assert.equal(scoreText(125678, { unit: 'ms', better: 'lower' }), '2:05.68');
@@ -9,6 +9,24 @@ test('score units distinguish laps, survival and points', () => {
   assert.equal(scoreText(1234, { unit: 'pts', better: 'higher' }), '1,234점');
   assert.equal(scoreText(0, { unit: 'pts', better: 'higher' }), '0점');
   assert.equal(scoreText(null, { unit: 's', better: 'lower' }), '기록 없음');
+});
+
+test('par scores use signed whole strokes and a tone based on the displayed value', () => {
+  const par = { unit: 'par', better: 'lower' };
+  for (const [score, expected, tone] of [
+    [-2, '−2', 'under'],
+    [0, 'E', 'even'],
+    [12, '+12', 'over'],
+    [-1.86, '−2', 'under'],
+    [-0.1, 'E', 'even'],
+    [11.75, '+12', 'over'],
+    [null, '기록 없음', null]
+  ]) {
+    assert.equal(scoreText(score, par), expected);
+    assert.equal(parTone(score, par), tone);
+  }
+  assert.equal(scoreStandingText('3위', 12, par), '3위 · +12');
+  assert.equal(parTone(12, { unit: 'pts' }), null);
 });
 
 test('variant labels use the names of the options that partition records', () => {

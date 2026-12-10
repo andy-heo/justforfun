@@ -82,10 +82,14 @@ export default {
   controlHint: '폰을 위로 튕겨요.',    // optional one-line instruction for the lobby
   options: [],                         // [{ id, name, choices: [{ id, name }], default }] picked on the host
   calibration: [{ kind: 'hold', seconds: 1 }, { kind: 'flick', direction: 'up' }],
-  score: { label: '생존 시간', unit: 's', better: 'higher' },   // unit: 's' | 'ms' | 'pts'
+  score: { label: '생존 시간', unit: 's', better: 'higher' },   // unit: 's' | 'ms' | 'pts' | 'par'
   variant: (options) => 'default'      // leaderboard is kept per game + variant (≤ 40 chars)
 };
 ```
+
+For par-relative totals set `score.unit: 'par'` and `score.better: 'lower'`. Submit an integer
+total such as `-2`, `0`, or `12`. The shell displays it as `−2`, `E`, or `+12`. Use explicit
+`place` for round tiebreakers. The records board stores and compares the numeric score.
 
 `src/games/<id>/lobby.js` (optional) — `export function createLobby(ctx)` returns `{ dispose() }`:
 
@@ -133,7 +137,9 @@ export default {
   to the records board. `recap` is a short player-specific stat for the result card. A positive
   integer `place` determines the shell's round standing for a scored player. If omitted, the
   shell orders that player's result by score among the remaining places. Unrecorded attempts
-  can supply `place` for display.
+  can supply `place` or `recap` for a neutral partial result headline, even in solo play.
+  For example, with `place: 12` and `recap: '12대 중 12위 · 0.42 / 3 바퀴'`, the shell shows
+  that standing above the lap progress. Omit both when there is no partial result.
   Co-op games can call `ctx.finish(results, { team: { outcome, headline, score, grade } })`.
   `outcome` is `'clear'`, `'failed'` or `'stopped'`. Use plain text for `headline` (1–40
   characters) and `grade` (1–4 characters or `null`), and a finite `score` or `null`.

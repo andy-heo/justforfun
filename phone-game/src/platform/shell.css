@@ -44,6 +44,10 @@ button:active:not(:disabled):where(:not(.game-pad *, .game-stage *)),.action:act
 .player-chip { display:inline-flex; align-items:center; gap:7px; }
 .player-chip::before { content:''; width:8px; height:8px; flex:0 0 8px; background:var(--player-color); box-shadow:2px 2px var(--qa-shadow); }
 .actions { display:flex; flex-wrap:wrap; gap:10px; }
+:is(.score,.pad-score-value)[data-par-tone] { font-variant-numeric:tabular-nums; }
+:is(.score,.pad-score-value)[data-par-tone=under] { color:var(--qa-mint); }
+:is(.score,.pad-score-value)[data-par-tone=even] { color:var(--qa-ink); }
+:is(.score,.pad-score-value)[data-par-tone=over] { color:var(--qa-gold); }
 .rematch-request { margin:0; padding:8px 13px; color:var(--qa-gold); word-break:keep-all; }
 .rematch-countdown { width:min(100%,680px); justify-self:center; padding:clamp(22px,5vw,54px); display:grid; justify-items:center; gap:20px; text-align:center; }
 .build-recovery { position:fixed; z-index:100; inset:max(12px,env(safe-area-inset-top)) 12px auto; width:fit-content; max-width:calc(100% - 24px); margin-inline:auto; padding:14px 20px; border:2px solid var(--qa-gold); background:var(--qa-surface); color:var(--qa-ink); box-shadow:var(--qa-panel-shadow); font:700 1rem/1.3 var(--qa-font); }

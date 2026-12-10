@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comparePersonalBest, rankRoundResults, rankText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
+import { comparePersonalBest, partialResult, rankRoundResults, rankText, roomLeader, roomRoundText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
 import { personalBestScope } from '../worker/session.js';
 
 test('a lone ranked player has a result rather than a win', () => {
@@ -13,6 +13,21 @@ test('a lone ranked player has a result rather than a win', () => {
   assert.equal(rankText({ rank: 1, tied: true, competitive: true }), '공동 1위');
 });
 
+test('a solo early finish keeps the official standing and lap progress without declaring a winner', () => {
+  const players = [{ id: 1, slot: 1 }];
+  const rows = rankRoundResults(players, [
+    { playerId: 1, score: null, place: 12, recap: '12대 중 12위 · 0.42 / 3 바퀴' }
+  ], 'lower');
+  assert.deepEqual(partialResult(rows[0]), { headline: '12대 중 12위', recap: '0.42 / 3 바퀴' });
+  assert.deepEqual(roundWinners(rows), []);
+  assert.deepEqual(partialResult({ ...rows[0], recap: '12위 · 1 / 3 바퀴' }),
+    { headline: '12위', recap: '1 / 3 바퀴' });
+  assert.deepEqual(partialResult({ score: null, recap: '출발 전에 마쳤어요 · 연습 주행' }),
+    { headline: '출발 전에 마쳤어요', recap: '연습 주행' });
+  assert.equal(partialResult({ score: null, detail: '출발 전 종료' }), null);
+  assert.equal(partialResult({ ...rows[0], score: 0 }), null);
+});
+
 test('Bowling’s explicit placements break a score tie in the shared result', () => {
   const players = [{ id: 1 }, { id: 2 }, { id: 3 }];
   const results = rankRoundResults(players, [
@@ -23,6 +38,44 @@ test('Bowling’s explicit placements break a score tie in the shared result', (
   assert.deepEqual(results.map(({ playerId, rank }) => [playerId, rank]), [[2, 1], [1, 2], [3, 3]]);
   assert.deepEqual(roundWinners(results).map(({ playerId }) => playerId), [2]);
   assert.deepEqual(results.map(rankText), ['1위', '2위', '3위']);
+});
+
+test('Golf uses countback places without changing equal par scores', () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const results = rankRoundResults(players, [
+    { playerId: 1, score: -2, place: 2 },
+    { playerId: 2, score: -2, place: 1 },
+    { playerId: 3, score: 12, place: 3 }
+  ], 'lower');
+  assert.deepEqual(results.map(({ playerId, score, rank }) => [playerId, score, rank]),
+    [[2, -2, 1], [1, -2, 2], [3, 12, 3]]);
+  assert.deepEqual(roundWinners(results).map(({ playerId }) => playerId), [2]);
+  assert.deepEqual(results.map(rankText), ['1위', '2위', '3위']);
+});
+
+test('a partial Golf row follows scored rows and keeps an explicit place without a par total', () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const results = rankRoundResults(players, [
+    { playerId: 1, score: 12 },
+    { playerId: 2, score: null, place: 4 },
+    { playerId: 3, score: 0 },
+    { playerId: 4, score: -2 }
+  ], 'lower');
+  assert.deepEqual(results.map(({ playerId, score }) => [playerId, score]), [[4, -2], [3, 0], [1, 12], [2, null]]);
+  assert.equal(rankText(results.at(-1)), '4위');
+  assert.equal(results.at(-1).rank, null);
+});
+
+test('Golf room history displays par and chooses the best result by its numeric score', () => {
+  const golf = { id: 'golf', score: { unit: 'par', better: 'lower' } };
+  const base = { game: '솔바람 골프', gameId: golf.id, variant: 'pine-bay-3' };
+  const rounds = [
+    { ...base, holder: '구름', scoreValue: 12, score: '12' },
+    { ...base, holder: '노을', scoreValue: -2, score: '-2' }
+  ];
+  assert.equal(roomLeader(rounds, golf, base.variant), rounds[1]);
+  assert.equal(roomRoundText(rounds[0], golf.score), '구름 · +12');
+  assert.deepEqual(sharedRoomRounds(rounds, () => golf.score).map((row) => row.score), ['+12', '−2']);
 });
 
 test('results rank by score when places are omitted and keep partial finishes unranked', () => {

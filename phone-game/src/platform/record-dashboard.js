@@ -24,7 +24,7 @@ export function recordsDashboard(nav, dashboard, room, { remember, loginPath, ro
     else {
       const list = element('ol', 'room-round-list');
       for (const row of recent.slice(-4).reverse()) {
-        list.append(element('li', '', roomRoundText(row)));
+        list.append(element('li', '', roomRoundText(row, game.score)));
       }
       roomFirst.append(list);
     }

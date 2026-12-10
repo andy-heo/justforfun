@@ -3,6 +3,10 @@ const seconds = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 
 export function scoreText(score, { unit, better }) {
   if (!Number.isFinite(score)) return '기록 없음';
+  if (unit === 'par') {
+    const strokes = Math.round(score);
+    return strokes === 0 ? 'E' : (strokes < 0 ? '−' : '+') + whole.format(Math.abs(strokes));
+  }
   if (unit === 'ms' || (unit === 's' && better === 'lower')) {
     const centiseconds = Math.round(Math.abs(score) * (unit === 'ms' ? .1 : 100));
     const minutes = Math.floor(centiseconds / 6000);
@@ -11,6 +15,16 @@ export function scoreText(score, { unit, better }) {
   }
   if (unit === 's') return `${seconds.format(score)}초`;
   return `${whole.format(score)}${unit === 'pts' ? '점' : ''}`;
+}
+
+export function parTone(score, format) {
+  if (format.unit !== 'par' || !Number.isFinite(score)) return null;
+  const strokes = Math.round(score);
+  return strokes < 0 ? 'under' : strokes > 0 ? 'over' : 'even';
+}
+
+export function scoreStandingText(rank, score, format) {
+  return [rank, scoreText(score, format)].filter(Boolean).join(' · ');
 }
 
 export function variantChoices(game, defaults) {

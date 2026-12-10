@@ -31,8 +31,13 @@ The host and phone receive the unique room display name as `player.name` (also `
 and the character's `player.avatar` ID. Use the name in the HUD and the avatar alongside the
 slot colour. Use `recap` in a result row for a stat such as `최고 12콤보`, and `place` for a
 game-specific finish. The arcade honours explicit places in the round results and uses score
-order for the remaining places. A place with a null score is shown as a partial standing.
-Saved records use the score.
+order for the remaining places. With a null score, `place` and `recap` lead the host and phone
+with a neutral partial result, including in solo play. For example, `place: 12` and
+`recap: '12대 중 12위 · 0.42 / 3 바퀴'` show the standing above the lap progress.
+Saved records use the score. Use `score: { label: '파 대비', unit: 'par', better: 'lower' }`
+for par-relative totals. Pass integer scores, for example `-2`, `0` or `12` for `−2`, `E`
+and `+12`. For equal totals, pass `place` to express the game's round tiebreaker without
+adjusting the score sent to the records board.
 Use `avatarIcon(player.avatar)` from `../../platform/player-avatar.js` for the same character marker as the lobby.
 It reserves a 1.5em square. For a larger portrait pass a class as the second argument and set
 `--room-avatar-size` on that class.

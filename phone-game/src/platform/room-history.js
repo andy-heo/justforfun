@@ -1,3 +1,5 @@
+import { scoreText } from './record-format.js';
+
 const dateKey = () => new Date().toLocaleDateString('en-CA');
 
 function read(key, fallback) {
@@ -30,15 +32,23 @@ export function roomLeader(history, game, variant) {
   return leader;
 }
 
-export function sharedRoomRounds(history) {
-  return history.slice(-16).map(({ game, gameId, winner, holder, score, team }) =>
-    ({ game, gameId, winner, holder, score, ...(team ? { team } : {}) }));
+export function sharedRoomRounds(history, formatForGame) {
+  return history.slice(-16).map((round) => {
+    const { game, gameId, winner, holder, team } = round;
+    return { game, gameId, winner, holder, score: roomRoundScore(round, formatForGame?.(gameId)), ...(team ? { team } : {}) };
+  });
 }
 
-export function roomRoundText(round) {
-  if (round.team) return [round.team.headline, round.score, round.team.grade].filter(Boolean).join(' · ');
+export function roomRoundScore(round, format) {
+  const value = round.team ? round.team.score : round.scoreValue;
+  return format?.unit === 'par' && Number.isFinite(value) ? scoreText(value, format) : round.score;
+}
+
+export function roomRoundText(round, format) {
+  const score = roomRoundScore(round, format);
+  if (round.team) return [round.team.headline, score, round.team.grade].filter(Boolean).join(' · ');
   const name = round.winner || round.holder;
-  return name ? [name, round.score].filter(Boolean).join(' · ') : '연습 라운드';
+  return name ? [name, score].filter(Boolean).join(' · ') : '연습 라운드';
 }
 
 export function comparePersonalBest(game, variant, runKey, score, { tab, account = null } = {}) {
@@ -103,6 +113,17 @@ export function rankRoundResults(players, results, better) {
 export function rankText(row) {
   if (row?.competitive && row.rank) return `${row.tied ? '공동 ' : ''}${row.rank}위`;
   return row?.place ? `${row.place}위` : '';
+}
+
+export function partialResult(row) {
+  if (row?.score !== null) return null;
+  const recap = row.recap?.trim() || (row.place ? row.detail?.trim() : '');
+  if (!row.place && !recap) return null;
+  const [lead, ...rest] = (recap ?? '').split(' · ');
+  if (!row.place) return { headline: lead, recap: rest.join(' · ') };
+  const standing = /^(?:\d+(?:대|명|팀) 중 )?(\d+)위$/.exec(lead);
+  if (Number(standing?.[1]) === row.place) return { headline: lead, recap: rest.join(' · ') };
+  return { headline: rankText(row), recap: recap ?? '' };
 }
 
 export function roundWinners(rows) {

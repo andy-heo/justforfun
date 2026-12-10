@@ -15,9 +15,9 @@ import { activityCard, optionGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { linkBadge, linkWarning, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avatar.js';
 import { cleanNickname, playerName, roomDisplayNames } from '../platform/player-name.js';
-import { scoreText } from '../platform/record-format.js';
+import { parTone, scoreStandingText, scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { addRoomRound, rankText, readRoomChoices, roomHistory, roomLeader, roomRoundText, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
+import { addRoomRound, partialResult, rankText, readRoomChoices, roomHistory, roomLeader, roomRoundScore, roomRoundText, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
 import { addTeamVerdict, finishRound } from '../platform/team-result.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
@@ -124,6 +124,7 @@ playIdentity.setAttribute('aria-label', '이번 판 플레이어');
 document.body.append(demoBanner, playIdentity);
 
 const options = () => choices.get(game.id);
+const scoreFormat = (id) => games.find((entry) => entry.id === id)?.score;
 const connected = () => [...players.values()].filter((player) => player.connected).sort((a, b) => a.slot - b.slot);
 const markedPlayers = () => {
   const occupied = new Map(connected().map((player) => [player.slot, player]));
@@ -208,7 +209,7 @@ function snapshot(player) {
     roster: connected().map((entry) => inLobby ? lobbyPlayer(entry, participants.includes(entry)) : playerData(entry))
   };
   if (phase === 'home') scene.gamePicker = gamePicker;
-  if (phase === 'home' || phase === 'results') scene.roomRounds = sharedRoomRounds(history);
+  if (phase === 'home' || phase === 'results') scene.roomRounds = sharedRoomRounds(history, scoreFormat);
   if (phase === 'play' && !demo) scene.paused = endDialog.open;
   if (inLobby) Object.assign(scene, { activity: lobbyActivity, swap: player.swap, optionAuthors: optionAuthors.get(game.id) });
   if (phase === 'calibrate' && active) scene.step = player.step;
@@ -664,14 +665,17 @@ function historyCard() {
   if (!last) section.append(element('p', 'muted', '첫 게임을 하면 여기에 우리 방 기록이 쌓여요.'));
   else {
     const name = last.winner || last.holder;
-    const current = element('p', '', !last.team && name ? name + ' · ' + last.game + ' ' + last.score : last.game + ' · ' + roomRoundText(last));
+    const format = scoreFormat(last.gameId);
+    const current = element('p', '', !last.team && name
+      ? name + ' · ' + last.game + ' ' + roomRoundScore(last, format)
+      : last.game + ' · ' + roomRoundText(last, format));
     section.append(current);
     const streak = [...history].reverse().findIndex((entry) => !last.winnerKey || entry.winnerKey !== last.winnerKey);
     const wins = streak === -1 ? history.length : streak;
     if (wins > 1) section.append(element('strong', 'streak', last.winner + ' ' + wins + '연승!'));
     const more = element('ol', 'room-round-list');
     for (const entry of history.slice(-4, -1).reverse()) {
-      more.append(element('li', '', entry.game + ' · ' + roomRoundText(entry)));
+      more.append(element('li', '', entry.game + ' · ' + roomRoundText(entry, scoreFormat(entry.gameId))));
     }
     section.append(more);
   }
@@ -718,7 +722,10 @@ function renderHome() {
     media.append(coverImage(entry, 'card-cover'));
     const currentVariant = entry.variant?.(choices.get(entry.id)) ?? 'default';
     const leader = roomLeader(history, entry, currentVariant);
-    if (leader) media.append(element('span', 'card-room-leader', `오늘의 1위 · ${leader.winner || leader.holder}`));
+    if (leader) {
+      const record = entry.score.unit === 'par' ? roomRoundText(leader, entry.score) : leader.winner || leader.holder;
+      media.append(element('span', 'card-room-leader', `오늘의 1위 · ${record}`));
+    }
     const copy = element('div', 'card-copy');
     const tags = element('span', 'card-tags');
     for (const tag of tagsFor(entry)) tags.append(element('span', '', tag));
@@ -1458,6 +1465,7 @@ function renderResults() {
   const list = element('ol', 'result-list podium-list');
   const age = performance.now() - resultsShownAt;
   const winners = roundWinners(resultRows);
+  const par = game.score.unit === 'par';
   const revealEnd = winners.length ? (resultRows.length - 1) * podiumStepMs : 0;
   list.toggleAttribute('data-competitive', winners.length > 0);
   list.dataset.count = resultRows.length;
@@ -1471,54 +1479,69 @@ function renderResults() {
     if (row.competitive && row.rank) item.dataset.rank = String(row.rank);
     if (row.competitive && row.rank === 1) item.dataset.winner = '';
     const detail = element('div', 'muted podium-detail');
-    if (row.recap) {
-      const [highlight, ...rest] = row.recap.split(' · ');
+    const partial = !roundTeam ? partialResult(row) : null;
+    const recap = partial && row.place ? partial.recap : row.recap;
+    if (recap) {
+      const [highlight, ...rest] = recap.split(' · ');
       detail.append(element('strong', 'podium-recap', highlight));
       if (rest.length) detail.append(element('span', 'podium-recap-extra', rest.join(' · ')));
-    } else if (row.detail) detail.append(element('span', '', row.detail));
+    } else if (!partial && row.detail) detail.append(element('span', '', row.detail));
     let status;
     if (row.status === 'saved') status = 'Torch 기록을 저장했어요';
     else if (row.status === 'guest-saved') status = '비로그인 기록을 저장했어요';
     else if (row.status === 'pending' && !player.user) status = '폰에서 기록을 올릴 수 있어요';
     else if (posting && row.score !== null) status = '저장하는 중이에요…';
     if (status) detail.append(element('span', 'result-save', status));
-    const rank = rankText(row);
+    const rank = partial && row.place ? partial.headline : rankText(row);
+    const score = row.score !== null ? element('strong', 'score', scoreText(row.score, game.score)) : null;
+    const tone = parTone(row.score, game.score);
+    if (score && tone) score.dataset.parTone = tone;
+    const combineStanding = par && rank && score;
     const playerTitle = element('div', 'podium-player');
     playerTitle.append(avatarIcon(player.avatar), element('h2', '', player.name));
     if (rank) {
       const standing = element('strong', 'podium-rank', rank);
       if (row.score === null) standing.prepend(element('small', 'partial-label', '종료 시 순위'));
-      item.append(standing);
+      if (combineStanding) {
+        const combined = element('div', 'podium-par-standing');
+        combined.append(standing, element('span', '', ' · '), score);
+        item.append(combined);
+      } else item.append(standing);
     }
     item.append(playerTitle);
-    if (row.score !== null) item.append(element('strong', 'score', scoreText(row.score, game.score)));
-    else item.append(element('strong', 'result-unscored', '기록 없음'));
+    if (score && !combineStanding) item.append(score);
+    if (!score && !partial) item.append(element('strong', 'result-unscored', '기록 없음'));
     if (detail.textContent) item.append(detail);
     list.append(item);
   }
   const champion = winners[0] && players.get(winners[0].playerId);
   const solo = resultRows.length === 1 ? resultRows[0] : null;
-  const hasScore = resultRows.some(({ score }) => score !== null);
-  const partialRound = !roundTeam && !hasScore && resultRows.length > 1 && resultRows.every(({ place }) => place !== null);
+  const recorded = resultRows.find(({ score }) => score !== null);
+  const hasScore = Boolean(recorded);
+  const partialRow = !roundTeam && !hasScore ? resultRows.find((row) => partialResult(row)) : null;
+  const partial = partialResult(partialRow);
   let headline = hasScore ? '이번 기록을 확인해요' : '이번에는 기록이 없어요';
   if (roundTeam) headline = roundTeam.headline;
   else if (champion) headline = winners.length > 1 ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!';
-  else if (partialRound) {
-    const leaders = resultRows.filter(({ place }) => place === resultRows[0].place);
-    const names = leaders.map(({ playerId }) => players.get(playerId).name).join(' · ');
-    headline = names + (leaders.length > 1 ? ' 공동 선두로 마쳤어요' : ' 님이 선두로 마쳤어요');
-  }
-  const summary = partialRound ? `${game.title} · 중간 종료 · 저장된 기록 없음` : game.title;
+  else if (partial) {
+    headline = partial.headline;
+    if (resultRows.length > 1 && partialRow.place && resultRows.every(({ place }) => place !== null)) {
+      const leaders = resultRows.filter(({ place }) => place === partialRow.place);
+      const names = leaders.map(({ playerId }) => players.get(playerId).name).join(' · ');
+      headline = `${names} · ${partial.headline}`;
+    }
+  } else if (par && recorded) headline = scoreStandingText(rankText(recorded), recorded.score, game.score);
+  const summary = partialRow?.place ? `${game.title} · 중간 종료` : game.title;
   const hero = gameBanner(game, heading(headline, resultsUnavailable ? serverWaiting : summary));
   hero.classList.add('result-hero');
   if (roundTeam) addTeamVerdict(hero, roundTeam, game);
-  if (solo) {
+  if (partial?.recap) hero.querySelector('.game-banner-copy').append(element('p', 'finish-recap', partial.recap));
+  if (solo && !partial) {
     const copy = hero.querySelector('.game-banner-copy');
-    if (solo.place) {
+    if (solo.place && !par) {
       hero.dataset.partial = '';
       const place = element('strong', 'finish-place', rankText(solo));
-      if (solo.score === null) copy.prepend(element('span', 'finish-caption', '종료 시 순위'), place);
-      else copy.prepend(place);
+      copy.prepend(place);
     }
     const recap = solo.recap || solo.detail.replace(/^[1-9][0-9]?위\s*·\s*/, '');
     if (recap) copy.append(element('p', 'finish-recap', recap));

@@ -12,11 +12,11 @@ import { activityCard, optionGrid, playerMarker, roleGrid, rosterGrid, sameNames
 import { linkBadge, linkDetails, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
 import { cleanNickname, nicknameLimit, readNickname, saveNickname } from '../platform/player-name.js';
 import { avatarIcon, avatarLabel, avatars, randomName, validAvatar } from '../platform/player-avatar.js';
-import { scoreText } from '../platform/record-format.js';
+import { parTone, scoreStandingText, scoreText } from '../platform/record-format.js';
 import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
 import { guestRecordNotice, recordsButton, saveGuestRecord } from '../platform/records.js';
-import { comparePersonalBest, rankText } from '../platform/room-history.js';
+import { comparePersonalBest, partialResult, rankText } from '../platform/room-history.js';
 import { addTeamVerdict } from '../platform/team-result.js';
 import { buildReloading, watchBuild } from '../platform/build-recovery.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
@@ -902,18 +902,26 @@ function renderResults() {
   const canClaim = !roomMessage && (pending || guestSaved) && (!claimUntil || claimUntil > Date.now());
   const card = element('div', 'panel pad-score');
   const rank = rankText(row);
-  if (rank && row.score === null) card.append(element('span', '', '종료 시 순위'));
-  if (rank) card.append(element('strong', 'pad-score-rank', rank));
-  if (Number.isFinite(row?.score)) card.append(element('strong', 'pad-score-value', scoreText(row.score, entry.score)));
-  if (row?.recap || row?.detail) card.append(element('p', 'muted', row.recap || row.detail));
+  const tone = parTone(row?.score, entry.score);
+  const partial = !data.team ? partialResult(row) : null;
+  if (rank && !partial) card.append(element('strong', 'pad-score-rank', rank));
+  if (Number.isFinite(row?.score)) {
+    const value = element('strong', 'pad-score-value', scoreText(row.score, entry.score));
+    if (tone) value.dataset.parTone = tone;
+    card.append(value);
+  }
+  const recap = partial?.recap ?? (row?.recap || row?.detail);
+  if (recap) card.append(element('p', 'muted', recap));
   const previous = roomMessage && !bestAccount ? null : comparePersonalBest(
     entry, data.variant, data.roundKey ?? `${room}:${data.run}`, row?.score, { tab: link?.tabId, account: bestAccount }
   );
   if (previous?.improved && previous.previous !== null) {
-    const delta = scoreText(Math.abs(row.score - previous.previous), entry.score);
-    const change = entry.score.better === 'lower' ? `${delta} 단축` : `+${delta}`;
+    const difference = row.score - previous.previous;
+    const delta = scoreText(tone ? difference : Math.abs(difference), entry.score);
+    const change = tone ? (delta === 'E' ? '' : delta) : entry.score.better === 'lower' ? `${delta} 단축` : `+${delta}`;
+    const best = `이전 최고 ${scoreText(previous.previous, entry.score)}`;
     card.append(element('strong', 'personal-best', '새 기록!'),
-      element('p', 'muted', `이전 최고 ${scoreText(previous.previous, entry.score)} · ${change}`));
+      element('p', 'muted', [best, change].filter(Boolean).join(' · ')));
   } else if (previous?.previous !== null && previous) {
     card.append(element('p', 'muted', `내 최고 ${scoreText(previous.previous, entry.score)}`));
   }
@@ -946,9 +954,10 @@ function renderResults() {
   }, 'primary'));
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
   const won = row?.competitive && row.rank === 1;
+  const parStanding = tone ? scoreStandingText(rank, row.score, entry.score) : null;
   const line = data.team?.headline ?? (won ? (row.tied ? '공동 1위예요!' : '이겼어요!')
-    : row?.competitive && row.rank ? '다음 판도 함께해요'
-      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요');
+    : parStanding ?? partial?.headline ?? (row?.competitive && row.rank ? '다음 판도 함께해요'
+      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요'));
   const art = gameBanner(entry, title(line, entry.title));
   if (data.team) addTeamVerdict(art, data.team, entry);
   if (won) {
