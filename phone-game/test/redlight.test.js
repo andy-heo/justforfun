@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Motion, RunCadence, runner, stepRunner } from '../src/games/redlight/logic.js';
+import { compareRaceResults, Motion, RunCadence, runner, stepRunner } from '../src/games/redlight/logic.js';
 
 test('조용한 센서와 느린 자세 변경은 잡히지 않아요', () => {
   const motion = new Motion();
@@ -33,4 +33,11 @@ test('a catch in the first ten metres preserves the five-metre checkpoint', () =
   state.distance = 8;
   for (let i = 0; i < 24; i++) stepRunner(state, 1, 'red', 1 + i / 60, 1 / 60, false);
   assert.equal(state.distance, 5);
+});
+
+test('race placements share ties at the precision shown on result cards', () => {
+  assert.equal(compareRaceResults({ score: null, distance: 28.81, caught: 10 },
+    { score: null, distance: 28.82, caught: 10 }), 0);
+  assert.ok(compareRaceResults({ score: null, distance: 28.81, caught: 9 },
+    { score: null, distance: 28.82, caught: 10 }) < 0);
 });

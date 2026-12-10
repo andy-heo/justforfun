@@ -8,7 +8,10 @@ export function chips(parent, entries) {
     node.style.setProperty('--slot', p.color);
     const name = document.createElement('b');
     if (p.avatar) name.append(avatarIcon(p.avatar));
-    name.append(nameOf(p));
+    const text = document.createElement('span');
+    text.className = 'party-tag-name';
+    text.textContent = nameOf(p);
+    name.append(text);
     const value = document.createElement('span');
     node.append(name, value);
     parent.append(node);
@@ -54,4 +57,40 @@ export function raceStrip(parent, elements) {
   });
   parent.append(strip);
   return values => values.forEach((ratio, i) => dots[i].style.left = (5 + 90 * ratio) + '%');
+}
+
+export function anchorHeadChips(items, camera, include = () => true) {
+  camera.updateMatrixWorld();
+  const stage = items[0]?.node.parentElement;
+  if (!stage) return;
+  const width = stage.clientWidth;
+  const height = stage.clientHeight;
+  const anchors = [];
+  for (const item of items) {
+    const { actor, node } = item;
+    node.hidden = true;
+    if (!actor?.head || !actor.root.visible || !include(item)) continue;
+    point ??= actor.root.position.clone();
+    actor.head.getWorldPosition(point);
+    point.y += .29;
+    point.project(camera);
+    const x = (point.x + 1) * width / 2;
+    const y = (1 - point.y) * height / 2 - 35;
+    if (point.z < -1 || point.z > 1 || x < 25 || x > width - 25 || y < 72 || y > height) continue;
+    anchors.push({ item, x, y });
+  }
+  for (const { item, x, y } of anchors) {
+    let maxWidth = Math.min(176, 2 * x - 10, 2 * (width-x) - 10);
+    for (const other of anchors) {
+      if (other.item !== item && Math.abs(other.y-y) < 40) maxWidth = Math.min(maxWidth, Math.abs(other.x-x) - 6);
+    }
+    if (maxWidth < 28) continue;
+    const { node } = item;
+    node.classList.add('party-head-tag');
+    node.classList.toggle('party-head-tag-small', maxWidth < 103);
+    node.style.maxWidth = maxWidth + 'px';
+    node.style.left = x + 'px';
+    node.style.top = y + 'px';
+    node.hidden = false;
+  }
 }

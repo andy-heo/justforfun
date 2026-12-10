@@ -69,3 +69,15 @@ body:has(.party-hud) #play-tools{left:auto;right:18px;bottom:14px;transform:none
 body:has(.party-hud) #play-tools { z-index:5; }
 
 .log-stomp-ring{display:inline-block;width:1em;aspect-ratio:1;margin-right:.4em;vertical-align:middle;border-radius:50%;background:radial-gradient(circle,#25264a 49%,transparent 51%),conic-gradient(#f9d88c calc(var(--charge,1)*1turn),#646688 0)}
+
+.party-nameplate.party-head-tag{display:flex;align-items:center;gap:4px;padding:3px 5px}
+.party-nameplate.party-head-tag[hidden]{display:none}
+.party-head-tag b{display:flex;align-items:center;min-width:0;gap:3px}
+.party-head-tag .party-tag-name{min-width:0;overflow:hidden;text-overflow:ellipsis;color:inherit;margin:0}
+.party-head-tag b .room-avatar{margin:0}
+.party-head-tag.party-head-tag-small b .room-avatar{display:none}
+.party-head-tag>span{margin:0;flex:none}
+
+.party-nameplate b .party-tag-name{margin:0;color:inherit}
+.redlight-hud .party-head-tag{overflow:visible}
+.redlight-hud .party-head-tag::after{content:'';position:absolute;left:50%;top:100%;width:2px;height:28px;background:var(--slot);opacity:.86}

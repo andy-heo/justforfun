@@ -66,3 +66,11 @@ export function stepRunner(state, energy, phase, since, dt, eliminate) {
   }
   return false;
 }
+
+export function compareRaceResults(a, b) {
+  if (a.score !== null || b.score !== null) {
+    if (a.score === null || b.score === null) return a.score === null ? 1 : -1;
+    return Math.round(a.score * 100) - Math.round(b.score * 100);
+  }
+  return Math.round(b.distance * 10) - Math.round(a.distance * 10) || a.caught - b.caught;
+}

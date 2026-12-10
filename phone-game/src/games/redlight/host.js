@@ -4,9 +4,9 @@ import { createChant, words } from './chant.js';
 import { momentArt } from './art.js';
 import { dressYard } from './yard.js';
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, MeshPhongMaterial, Vector3 } from 'three';
-import { Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
+import { compareRaceResults, Motion, RunCadence, rules, runner, stepRunner } from './logic.js';
 import game from './game.js';
-import { chips, nameOf, projectChips, raceStrip } from './broadcast.js';
+import { anchorHeadChips, chips, nameOf, raceStrip } from './broadcast.js';
 import { playCue, signal } from './feedback.js';
 import '../../platform/pixel.css';
 import './style.css';
@@ -54,7 +54,7 @@ export function createGame(ctx) {
   const finishZ = -22;
   const entryZ = finishZ + rules.distance;
   const participants = human ? [...racers, { p: human, actor: tagger, height: 2.8 }] : [...racers, { p: { name: '술래', color: '#ffd183' }, actor: tagger, height: 2.8 }];
-  const labels = chips(hud, participants);
+  const labels = chips(hud, racers);
   const trackProgress = raceStrip(hud, participants.map(({ p }) => ({ color: p.color, name: nameOf(p) })));
   let chantHeld = false;
   let releaseAt = Infinity;
@@ -210,9 +210,7 @@ export function createGame(ctx) {
     cancelAnimationFrame(frame);
     ctx.finish(ctx.players.map(p => {
       const s = racers.find(r => r.p === p)?.state;
-      const order = [...racers].sort((a,b) => (a.state.score ?? Infinity) - (b.state.score ?? Infinity) ||
-        b.state.distance - a.state.distance || (a.arrivedAt ?? Infinity) - (b.arrivedAt ?? Infinity) || a.state.caught - b.state.caught);
-      const place = s ? 1 + order.findIndex(r => r.p === p) : undefined;
+      const place = s ? 1 + racers.filter(r => compareRaceResults(r.state, s) < 0).length : undefined;
       const recap = s ? s.score !== null ? s.score.toFixed(2) + '초 · 완주' : s.distance.toFixed(1) +
         ' m · 잡힘 ' + s.caught + '회' : '술래 점수 ' + tagScore + '점';
       return { playerId: p.id, score: s ? Math.round(s.distance * 10) +
@@ -320,7 +318,7 @@ export function createGame(ctx) {
         const z = stage ? finishZ + (place === 0 ? 3.3 : place === 3 ? 6.3 : 4.8) : falling ? r.catchZ : entryZ - state.distance;
         actor.root.position.set(x, -.431 + (stage ? [.4,.24,.12,0][place] ?? 0 : 0), z);
         r.shadow.position.x = x;
-        if (stage) labels[i].value.textContent = (place + 1) + '위';
+        if (stage) labels[i].value.textContent = (1 + racers.filter(other => compareRaceResults(other.state, state) < 0).length) + '위';
         actor.root.rotation.y = ending ? 0 : Math.PI;
         actor.pose(ending ? (r === (winner ?? distanceLeader) ? 'cheer' : 'sad') : falling ? 'fall' : state.speed > .06 ? 'run' : phase === 'red' ? 'balance' : 'freeze', t,
           falling ? Math.sin(Math.min(1, (t - r.catchAt) / .86) * Math.PI / 2) : phase === 'red' ? effort * Math.sin(t*14+i) : Math.min(1, state.speed / rules.maxSpeed));
@@ -380,10 +378,8 @@ export function createGame(ctx) {
       look.lerp(lookGoal, mix);
       world.camera.lookAt(look);
       shot = nextShot;
-      labels.at(-1).value.textContent = (chantHeld ? '♪ 노래 중' : phase === 'red' ? '● 보는 중' : '♪ 술래') +
-        (human ? ' · ' + tagScore + '점' : '');
-      projectChips(labels, world.camera, true, item => !(shot === 'caught' && item.actor === caught?.actor));
-      if (ending && winner) labels.at(-1).node.hidden = true;
+      anchorHeadChips(labels, world.camera, item => !(shot === 'caught' && item.actor === caught?.actor));
+      if (human && !ending && !counting) hint.textContent += ' · 술래 ' + nameOf(human) + ' ' + tagScore + '점';
       world.render(dt);
     }
     if (t - endingAt >= 2.15) return finish();
