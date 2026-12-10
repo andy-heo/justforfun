@@ -7,6 +7,7 @@ export const motion = {
 };
 
 export const combat = {
+  hitStopMs: 132,
   edge: 5.1, start: 1.1, roundLimit: 23, count: 2.6, replay: 2.1,
   charge: .76, slashCost: 24, powerCost: 54, regen: 24, guardRegen: 11,
   windup: .17, powerWindup: .48, recovery: .55, powerRecovery: .95,

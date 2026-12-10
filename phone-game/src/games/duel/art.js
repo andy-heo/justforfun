@@ -80,6 +80,9 @@ export function decorateResults(winner, mode) {
       portrait.alt = '';
       portrait.className = 'duel-result-portrait';
       card.append(portrait);
+      const heroPortrait = portrait.cloneNode();
+      heroPortrait.className = 'duel-hero-portrait';
+      hero.append(heroPortrait);
     }
     for (const item of list.children) {
       if (!item.querySelector('.podium-rank')) item.classList.add('duel-unranked');

@@ -6,7 +6,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { charged, kits } from './match.js';
 import { lineAngle } from './motion.js';
 import { flatImage, loadArt, segmentGeometry, sheetFor } from './art.js';
-import { flutter, makeField, makeWater } from './field.js';
+import { drawBoundaries, flutter, makeField, makeWater } from './field.js';
+import { combat } from './tuning.js';
 
 const V = (x, y, z) => new T.Vector3(x, y, z);
 const Y = V(0, 1, 0);
@@ -53,10 +54,24 @@ function robot(scene, art) {
   }
   const arms = [limb(.40, .38, false, -1), limb(.40, .38, false, 1)];
   const legs = [limb(.51, .51, true, -1), limb(.51, .51, true, 1)];
+  const crusher = new T.Group();
+  const swift = new T.Group();
+  const ward = new T.Group();
+  body.add(crusher, swift);
+  arms[0].extremity.add(ward);
+  for (const side of [-1, 1]) {
+    const shoulder = sprite(crusher, 2, .48, .49, side * .54, 1.65, .11, true);
+    shoulder.rotation.z = side * .49;
+    const fin = sprite(swift, 6, .17, .56, side * .36, 1.74, -.03, true);
+    fin.rotation.z = side * .33;
+  }
+  const shield = sprite(ward, 1, .61, .68, -.13, .045, .11, false);
+  shield.rotation.z = .17;
+  const styles = [null, crusher, swift, ward];
   const weapon = new T.Group();
   arms[1].extremity.add(weapon);
   sprite(weapon, 8, .238, 1.265, 0, .508, -.016, false, weaponArt);
-  part(weapon, new T.PlaneGeometry(.041, .57), energy, 0, .74, .002, false);
+  part(weapon, new T.PlaneGeometry(.102, .74), energy, 0, .74, .002, false);
 
   function paint(color) {
     armor.map = art[sheetFor(color)];
@@ -92,6 +107,7 @@ function robot(scene, art) {
   }
 
   function pose(fighter, time, wall, fall, dx, won, entrance, seated) {
+    styles.forEach((piece, index) => { if (piece) piece.visible = index === fighter.entry.kit; });
     const dir = -fighter.side;
     root.rotation.set(fall * .52, dir * .39, -dir * fall * 1.5);
     root.position.y = -fall * fall * 2.75;
@@ -228,7 +244,8 @@ export function arena(canvas, presentation) {
   rim.position.set(2, 4, -8);
   scene.add(sun, bounce, rim);
   const water = makeWater(scene, art.water);
-  const { flags, rails, deck } = makeField(scene, art);
+  const field = makeField(scene, art);
+  const { flags, deck } = field;
   const models = [robot(scene, art), robot(scene, art)];
   const contact = new T.ShaderMaterial({
     transparent: true, depthWrite: false,
@@ -319,7 +336,7 @@ export function arena(canvas, presentation) {
       effectKind = kind;
       impactSide = receiver.side;
       impactAngle = lineAngle(line);
-      holdPoseAt = effectAt + (kind === 'miss' ? 0 : 98);
+      holdPoseAt = effectAt + (kind === 'miss' ? 0 : combat.hitStopMs);
       froze = false;
       canvas.dataset.impact = kind;
       spark.material.map = kind === 'block' ? art.block : art.hit;
@@ -355,7 +372,7 @@ export function arena(canvas, presentation) {
       froze = frozen;
       if (!frozen) water.uniforms.time.value += phase === 'replay' ? dt * .44 : dt;
       flutter(flags, water.uniforms.time.value);
-      rails.forEach((rail, i) => { rail.position.x = (i ? 1 : -1) * (round.edge + .32); });
+      drawBoundaries(field, round, phase);
       const falling = phase === 'replay' && round.ringout;
       if (falling) replay = Math.min(.4, replay) * .4 + Math.max(0, replay - .4);
       const fallSide = falling ? -round.winner.side : 0;
@@ -363,8 +380,8 @@ export function arena(canvas, presentation) {
       const fit = Math.max(1, 1.62 / camera.aspect);
       const effect = effectAt === -Infinity ? Infinity : Math.max(0, now - Math.max(effectAt, holdPoseAt)) / 460;
       const recoil = now - holdPoseAt;
-      const kick = !frozen && recoil >= 0 && recoil < 160 && effectKind !== 'miss' ?
-        Math.cos(recoil / 26) * (1 - recoil / 160) * .16 : 0;
+      const kick = !frozen && phase !== 'calibration' && recoil >= 0 && recoil < 240 && effectKind !== 'miss' ?
+        Math.cos(recoil / 48) * (1 - recoil / 240) ** 1.28 * (effectKind === 'block' ? .27 : .34) : 0;
       const intro = phase === 'calibration' ? 1 - limit(entrance / 4) : 0;
       deck.position.y = -.026 + Math.sin(water.uniforms.time.value * 1.22) * .025;
       deck.rotation.z = round.tilt;

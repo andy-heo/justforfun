@@ -252,7 +252,7 @@ export function createGame(ctx) {
     message.dataset.impact = kind;
     audio.play(kind, attacker.entry.stats.hits + Math.floor(round.time));
     display.impact(kind, defender, attacker.attack?.line);
-    if (kind !== 'miss') holdUntil = performance.now() + 98;
+    if (kind !== 'miss') holdUntil = performance.now() + combat.hitStopMs;
     if (kind === 'power') slowUntil = holdUntil + 250;
     pulse(attacker.entry, kind === 'hit' ? 'landed' : kind);
     if (kind !== 'miss') pulse(defender.entry, kind === 'block' ? 'block' : 'hit');
@@ -410,12 +410,13 @@ export function createGame(ctx) {
         `${fighter.entry.stats.wins}승`;
       card.querySelector('progress').value = fighter.stamina;
       card.querySelector('em').textContent = `안전선 ${Math.max(0, round.edge - fighter.depth).toFixed(1)} m`;
+      card.dataset.kit = kits[fighter.entry.kit]?.name ?? kits[0].name;
       card.querySelector('small').textContent = line === null ? '○' : glyphs[line];
       const cue = cues[i];
       cue.hidden = phase !== 'fight';
       cue.style.setProperty('--player-color', fighter.entry.color);
       cue.dataset.action = attack !== null ? 'attack' : guard !== null ? 'guard' : 'open';
-      cue.querySelector('b').textContent = line === null ? '○' : glyphs[line];
+      cue.style.setProperty('--line-angle', `${-(line ?? 0) * 45}deg`);
       cue.querySelector('small').textContent = attack !== null ? '공격' : guard !== null ?
         (charged(fighter, round.time) ? '강타 준비' : '가드') : '열림';
     });

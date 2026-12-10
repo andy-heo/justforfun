@@ -28,7 +28,12 @@ export function makeField(scene, art) {
   const stripe = new T.PlaneGeometry(.77, 3.75);
   const beam = new T.BoxGeometry(11.55, .045, .061);
   const flags = [];
-  const rails = [];
+  const boundaries = [];
+  const safetyPaint = new T.MeshBasicMaterial({ color: '#fff5bd', toneMapped: false });
+  const dangerPaint = new T.MeshBasicMaterial({ color: '#e79543', transparent: true, opacity: .29, depthWrite: false });
+  const wavePaint = new T.MeshBasicMaterial({ map: art.ripple, color: '#81faff', blending: T.AdditiveBlending,
+    transparent: true, depthWrite: false, toneMapped: false });
+  const waves = [];
   const flagGeo = new T.PlaneGeometry(1.30, .82, 14, 1);
   const flagMaterial = painted(art.pennant);
   const buoyMaterial = painted(art.buoy);
@@ -37,7 +42,15 @@ export function makeField(scene, art) {
   for (const side of [-1, 1]) {
     const edge = mesh(deck, stripe, tread, side * 5.42, .023, 0);
     edge.rotation.x = -Math.PI / 2;
-    rails.push(edge);
+    const safety = mesh(deck, new T.PlaneGeometry(.15, 3.76), safetyPaint, 0, .043, 0);
+    safety.rotation.x = -Math.PI / 2;
+    const danger = mesh(deck, new T.PlaneGeometry(1, 3.76), dangerPaint, 0, .035, 0);
+    danger.rotation.x = -Math.PI / 2;
+    const wave = mesh(deck, new T.PlaneGeometry(1.25, 3.7), wavePaint, 0, .051, 0);
+    wave.rotation.x = -Math.PI / 2;
+    wave.renderOrder = 2;
+    boundaries.push({ side, safety, danger });
+    waves.push({ side, wave });
     mesh(deck, beam, brass, 0, -.17, side * 2.02);
     mesh(deck, new T.CylinderGeometry(.044, .094, 2.16, 10), hull, side * 5.65, 1.07, -1.87);
     const pennant = mesh(deck, flagGeo.clone(), flagMaterial, side * 5.0, 1.65, -1.80);
@@ -57,7 +70,25 @@ export function makeField(scene, art) {
     mesh(deck, new T.CylinderGeometry(.072, .072, .15, 8), glow, side * 5.68, .36, -1.59);
     mesh(deck, new T.ConeGeometry(.105, .09, 8), brass, side * 5.68, .46, -1.59);
   }
-  return { flags, rails, deck };
+  return { flags, boundaries, safetyPaint, waves, wavePaint, deck };
+}
+
+export function drawBoundaries(field, round, phase) {
+  const closing = round.current === 1 && round.time % 8 > 6.65;
+  field.safetyPaint.color.set(closing && Math.floor(round.time * 7) % 2 ? '#ff943e' : '#fff5bd');
+  for (const { side, safety, danger } of field.boundaries) {
+    safety.position.x = side * round.edge;
+    const width = Math.max(.05, 5.81 - round.edge);
+    danger.scale.x = width;
+    danger.position.x = side * (round.edge + width / 2);
+  }
+  const cycle = (round.time + 1) % 6;
+  const showWave = phase === 'fight' && round.current === 2 && cycle < 1.25 && round.time >= 5;
+  field.wavePaint.opacity = showWave ? Math.sin(Math.PI * cycle / 1.25) * .93 : 0;
+  for (const { side, wave } of field.waves) {
+    wave.visible = showWave;
+    wave.position.x = side * (.4 + round.edge * cycle / 1.25);
+  }
 }
 
 export function flutter(flags, time) {
