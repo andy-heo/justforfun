@@ -6,7 +6,8 @@ export const rules = {
 
 export function nextBeat(previous, index) {
   const base = Math.max(.76, 1.74 - previous * .014);
-  const pattern = index % 13;
+  const lap = Math.floor(index / 13);
+  const pattern = (index + lap * 3) % 13;
   const kind = pattern === 5 || pattern === 6 ? 'double' : pattern === 8 ? 'pause' : pattern === 11 ? 'fake' : 'normal';
   const interval = kind === 'double' ? base * .65 : kind === 'pause' ? base + .8 : kind === 'fake' ? base + .46 : base;
   return { at: previous + interval, interval, kind };

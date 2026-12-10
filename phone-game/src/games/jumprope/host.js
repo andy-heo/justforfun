@@ -1,14 +1,17 @@
+import './pad.css';
 import * as T from 'three';
 import { round } from '../logroll/round.js';
 import { judgeJump, nextBeat, ropeProgress, rules, scoreBeat } from './logic.js';
 import game from './game.js';
+import { chips, projectChips } from '../redlight/broadcast.js';
+import { signal } from '../redlight/feedback.js';
 
 const reasons = { early: '너무 일찍 뛰었어요', late: '조금 늦었어요', miss: '뛰지 않았어요' };
 const rhythms = { normal: '발밑에 줄이 오면 뛰어요', double: '두 번 빨리 돌아요!', pause: '줄이 잠깐 쉬어요', fake: '줄을 끝까지 봐요!' };
 
 export function createGame(ctx) {
   return round(ctx, game, { water: false, duration: rules.duration, setup(roundView) {
-    const { world, entries, tone, view, now } = roundView;
+    const { world, entries, tone, view, now, hud, cue } = roundView;
     const state = { streak: 0, best: 0 };
     let index = 0;
     let beat = nextBeat(.65, index);
@@ -16,7 +19,11 @@ export function createGame(ctx) {
     let assessed = false;
     let played = false;
     let finishedAt = Infinity;
-    let tripped = [];
+    const tags = chips(hud, entries.map(e => ({ ...e, height: 2.35 })));
+    let hearts = 3;
+    let milestone = -99;
+    let warning = -1;
+    const crowd = [];
     let tripAt = -100;
     const reset = () => {
       state.streak = state.best = index = 0;
@@ -24,10 +31,17 @@ export function createGame(ctx) {
       beat = nextBeat(prior, index);
       assessed = played = false;
       tripAt = -100;
-      tripped = [];
+      hearts = 3;
+      milestone = -99;
+      warning = -1;
       finishedAt = Infinity;
       for (const e of entries) {
         e.trips = 0;
+        e.clean = 0;
+        e.early = 0;
+        e.late = 0;
+        e.verdict = '';
+        e.checkedAt = -100;
         e.jumps = [];
         e.jump = -Infinity;
         e.trip = -Infinity;
@@ -59,12 +73,18 @@ export function createGame(ctx) {
       for (const x of [-7.3, 7.3]) {
         world.art.tree(x, .15, -8.75, 1.8, 1.28, 6);
       }
-      for (const e of entries) e.shadow = world.effects.shadow(0, -.246, 0, .92, .82);
+      for (const e of entries) {
+        e.actor.root.scale.setScalar(1.17);
+        e.shadow = world.effects.shadow(0, -.246, 0, 1.16, .95);
+        e.ring = new T.Mesh(new T.RingGeometry(.6,.73,24), new T.MeshBasicMaterial({ color:e.p.color, transparent:true, opacity:.42, depthWrite:false, side:T.DoubleSide }));
+        e.ring.rotation.x = -Math.PI/2;
+        scene.add(e.ring);
+      }
       for (let i = 0; i < 4; i++) {
         const spectator = person(['#c9905c', '#7a80af', '#728c55', '#ba716a'][i]);
         spectator.root.position.set(-5.25 + i * 3.5, .55 + (i % 2) * .25, -7.65 - (i % 2) * .7);
         spectator.root.scale.setScalar(.76);
-        spectator.pose(i % 2 ? 'cheer' : 'freeze', 2 + i);
+        crowd.push(spectator);
         world.effects.shadow(spectator.root.position.x, spectator.root.position.y - .12, spectator.root.position.z, .95, .84);
       }
       for (let i = 0; i < 23; i++) {
@@ -97,20 +117,22 @@ export function createGame(ctx) {
         turners.push(actor);
         world.effects.shadow(side * 5.4, -.245, 0, .85, .85);
       }
-      rope = new T.InstancedMesh(new T.CylinderGeometry(.051, .051, 1, 6),
-        new T.MeshStandardMaterial({ color: '#e8b149', emissive: '#e9b246', emissiveIntensity: .28 }), 36);
+      rope = new T.InstancedMesh(new T.CylinderGeometry(.099, .099, 1, 7),
+        new T.MeshStandardMaterial({ color: '#fff0d1', emissive: '#ad4b42', emissiveIntensity: .27 }), 36);
       world.art.surface(rope.material, 'fabric');
+      for (let i=0;i<rope.count;i++) rope.setColorAt(i,new T.Color(i % 4 < 2 ? '#d43e50' : '#fff5d5'));
       rope.instanceMatrix.setUsage(T.DynamicDrawUsage);
       rope.frustumCulled = false;
       rope.castShadow = true;
       scene.add(rope);
-      world.camera.position.set(4.4, 6.8, 14);
+      world.camera.position.set(2.2, 4.4, 12.9);
       world.camera.lookAt(0, 1.9, 0);
     }
 
     function jump(e, relative) {
       if (relative < 0 || relative - e.jump < rules.repeat || relative >= finishedAt) return;
       e.jump = relative;
+      if (!ctx.demo) { cue('input'); signal(e.p, 'input'); }
       e.jumps.push(relative);
       if (e.jumps.length > 16) e.jumps.shift();
     }
@@ -160,6 +182,7 @@ export function createGame(ctx) {
         }
       },
       tick(t, dt, count) {
+        if (!count && beat.at-t < .42 && warning !== index) { warning = index; cue('turn'); }
         if (!count && prior <= t && !played && t >= beat.at) { played = true; tone(530, .085); }
         if (!count && ctx.demo && !assessed && t >= beat.at - rules.lead) {
           for (const e of entries) {
@@ -171,21 +194,33 @@ export function createGame(ctx) {
         if (!count && !assessed && t >= beat.at + rules.decision) {
           const verdicts = entries.map(e => judgeJump(e.jumps, beat.at));
           assessed = true;
+          for (const [i,e] of entries.entries()) {
+            const verdict = verdicts[i];
+            e.verdict = verdict;
+            e.checkedAt = t;
+            if (verdict === 'clean') { e.clean++; signal(e.p, 'sync'); }
+            if (verdict === 'early') e.early++;
+            if (verdict === 'late') e.late++;
+          }
           if (scoreBeat(state, verdicts)) {
-            tone(740, .13);
+            cue('sync');
+            if (state.streak % 5 === 0) {
+              milestone = t;
+              cue('win');
+              world?.effects.burst(0, 2.4, -1, 'cheer', 35);
+            }
           } else {
-            tripped = [];
+            hearts--;
             for (const [i, e] of entries.entries()) {
               if (verdicts[i] === 'clean') continue;
               e.trips++;
               e.trip = t;
               e.reason = verdicts[i];
-              e.p.buzz?.(125);
-              tripped.push(e.p.name + ' · ' + reasons[e.reason]);
+              signal(e.p, 'hit');
             }
             tripAt = t;
-            tone(142, .28);
-            if (!ctx.demo && ctx.options.trip === 'end') finishedAt = t + 2.4;
+            cue('hit');
+            if (!ctx.demo && (ctx.options.trip === 'end' || ctx.options.trip === 'hearts' && hearts <= 0)) finishedAt = t + 2.4;
           }
           for (const e of entries) e.jumps = e.jumps.filter(at => at > beat.at + rules.late - rules.lead);
         }
@@ -194,18 +229,29 @@ export function createGame(ctx) {
           beat = nextBeat(prior, ++index);
           played = assessed = false;
         }
-        drawRope(t);
+        drawRope(t - tripAt < .085 ? tripAt : t);
+        if (world) {
+          const nudge = Math.max(0,.31-(t-tripAt));
+          world.camera.position.set(2.2+Math.sin(t*48)*nudge,4.4+nudge*.13,12.9);
+          world.camera.lookAt(0,1.75,0);
+          crowd.forEach((actor,i) => actor.pose(t-milestone < 1.6 ? 'cheer' : t-tripAt < .55 ? 'flail' : 'balance', t+i*.3,.23));
+        }
         for (const e of entries) {
           const delta = t - e.jump;
           const flight = (delta - .048) / (rules.airTime - .048);
           const y = flight >= 0 && flight < 1 ? .96 * Math.sin(Math.PI * flight) : 0;
           const stumbling = t - e.trip < .53;
           if (e.actor) {
-            e.actor.root.position.set((e.i - (entries.length - 1) / 2) * 1.43, -.24 + y, .03);
+            e.actor.root.position.set((e.i - (entries.length - 1) / 2) * 1.65, -.24 + y, .03);
             const mode = stumbling ? 'fall' : y > 0 ? 'jump' : delta >= 0 && delta < .048 ? 'brace' : delta >= rules.airTime && delta < rules.airTime + .14 ? 'land' : 'freeze';
             e.actor.pose(mode, t, stumbling ? .55 * Math.sin((t - e.trip) / .53 * Math.PI) : mode === 'jump' ? .42 + y * .56 : .83);
             const { x, z } = e.actor.root.position;
             e.shadow.position.set(x, -.247, z);
+            e.ring.position.set(x, -.239, z);
+            const verdict = t - e.checkedAt < .64;
+            e.ring.material.opacity = verdict ? .99 : Math.max(.26,1-(beat.at-t)*1.4);
+            e.ring.material.color.set(verdict ? (e.verdict === 'clean' ? '#6affbd' : '#ff5362') : e.p.color);
+            tags[e.i].value.textContent = verdict ? ({ clean:'✓', miss:'×', early:'←', late:'→' }[e.verdict]) : '';
             e.shadow.material.opacity = 1 - .65 * y;
             if ((delta >= rules.airTime && e.landed !== e.jump && Number.isFinite(e.jump)) || (stumbling && e.spilled !== e.trip)) {
               e.landed = e.jump;
@@ -215,8 +261,12 @@ export function createGame(ctx) {
           }
           e.label.textContent = '걸림 ' + e.trips + '회';
         }
-        const display = t - tripAt < 1.8;
-        view(state.streak + '회 연속 · 최고 ' + state.best + '회', display ? tripped.join(' / ') : rhythms[beat.kind]);
+        if (world) projectChips(tags, world.camera);
+        hud.classList.toggle('party-last-seconds', rules.duration - t <= 10);
+        const mark = { normal: '♪', double: '×2', pause: 'Ⅱ', fake: '?' }[beat.kind];
+        hud.dataset.phase = t-tripAt < .45 ? 'red' : 'go';
+        view(t-milestone < 1 ? '✦ ' + state.streak + '회! ✦' : state.streak + '회 · 최고 ' + state.best + '회',
+          (ctx.options.trip === 'hearts' ? '♥'.repeat(Math.max(0,hearts)) + ' · ' : '') + mark + ' ' + rhythms[beat.kind]);
         return t >= finishedAt;
       },
       podiumTitle: () => '함께 최고 ' + state.best + '회!',
@@ -231,9 +281,9 @@ export function createGame(ctx) {
           if (!state.best) e.actor.pose('sad', age);
         }
       },
-      result(e) { return { score: state.best, detail: '함께 ' + state.best + '회 · 걸림 ' + e.trips + '회' }; },
+      result(e) { return { score: state.best, detail: '팀 ' + state.best + '회 · 성공 ' + e.clean + ' · 일찍 ' + e.early + ' · 늦게 ' + e.late + ' · 걸림 ' + e.trips }; },
       status(e, t) {
-        return { streak: state.streak, progress: ropeProgress(t, beat),
+        return { verdict: t-e.checkedAt < .58 ? e.verdict : '', best: state.best, streak: state.streak, progress: ropeProgress(t, beat),
           beat: { ...beat, at: roundView.begin + beat.at }, cue: rhythms[beat.kind],
           reason: t - e.trip < 1.4 ? reasons[e.reason] : null, closed: finishedAt < Infinity };
       }

@@ -1,0 +1,9 @@
+.rope-control .rope-dial{width:clamp(90px,30vw,166px);aspect-ratio:1;border-radius:50%;background:conic-gradient(var(--slot) var(--sweep,0deg),#393f64 0);position:relative;margin:auto;display:grid;place-items:center}
+.rope-dial::before{content:'';position:absolute;inset:8px;border-radius:50%;background:#141d39}
+.rope-dial strong{z-index:1;font-size:clamp(24px,9vw,55px)}
+.rope-dial i{position:absolute;inset:1px;transform:rotate(var(--rope-angle,180deg));border-radius:50%}
+.rope-dial i::after{content:'';position:absolute;left:calc(50% - 6px);top:-3px;width:12px;height:12px;background:#fff0bf;border-radius:50%;box-shadow:0 0 12px #ffd79d}
+.rope-control>.pixel-button{min-height:26dvh}
+.jumprope-hud[data-phase=red]{box-shadow:inset 0 0 8vmin #cc2644a8}
+.party-last-seconds .party-clock{border-color:#ff9499;animation:party-pulse .7s alternate infinite}
+@keyframes party-pulse{to{background:#72293f}}
