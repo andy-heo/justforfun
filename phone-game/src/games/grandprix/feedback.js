@@ -1,4 +1,5 @@
 import { angle, clamp, gripAt, steeringLock } from './physics.js';
+import { lapText } from './race.js';
 import { TUNE } from './tuning.js';
 
 export const HAPTICS = {
@@ -8,12 +9,47 @@ export const HAPTICS = {
   finish: [34, 60, 65], miss: [80, 78, 24], dust: 17, pass: [8, 22, 8], assist: [13, 56, 24]
 };
 
+export function impactFlash(age) {
+  return TUNE.impactFlashOpacity * (1 - clamp(age / TUNE.impactFlashSeconds, 0, 1));
+}
+
+export function raceRadio(state, { clock, position, completed, laps, last, fastest, delta, gap }) {
+  if (state.candidate !== position) {
+    state.candidate = position;
+    state.since = clock;
+  }
+  const publish = (title, detail, tint = '', hold = 4.6) => {
+    state.call = { title, detail, tint, until: clock + hold };
+    state.lastAt = clock;
+    return state.call;
+  };
+  if (state.completed !== completed) {
+    state.completed = completed;
+    state.position ??= position;
+    const headline = laps - completed === 1 ? '마지막 랩이에요!' :
+      completed === 0 ? `${laps}바퀴를 달려요!` : '랩을 마쳤어요';
+    const lap = fastest ? '최고 랩' : completed === 1 ? '첫 랩' : `${completed}랩`;
+    const change = delta === null ? '' : ` · ${delta > 0 ? '+' : '−'}${Math.abs(delta).toFixed(2)}초`;
+    return publish(headline, completed === 0 ? gap : `${lap} ${lapText(last)}${change}`,
+      fastest ? 'fastest' : delta > 0 ? 'slower' : '', 5.3);
+  }
+  const since = clock - state.lastAt;
+  if (since >= 5.3 && position !== state.position && clock - state.since >= .7) {
+    const gained = position < state.position;
+    state.position = position;
+    return publish(gained ? `${position}위로 올라왔어요!` : `지금 ${position}위예요`, gap);
+  }
+  if (since >= 14 && gap) return publish(gap, '', '', 3.7);
+  return clock < state.call.until ? state.call : null;
+}
+
 export function recover(track, entry, intent, dt) {
   const state = entry.recovery ??= { off: 0, strength: 0 };
   const { car, index, lateral, machine } = entry;
   const off = Math.abs(lateral) > TUNE.roadHalf + TUNE.kerbWidth;
   if (off) state.off += dt;
   else if (state.strength === 0 || Math.abs(lateral) < TUNE.roadHalf - 1.6) state.off = 0;
+  if (state.off === 0) state.charged = false;
   const againstWall = Math.abs(lateral) >= TUNE.wallOffset - 2.6 && Math.abs(car.speed) < 8;
   const active = state.off >= (againstWall ? 1.35 : TUNE.assistDelay);
   state.strength = clamp(state.strength + dt * (active ? 3.4 : -2.6), 0, 1);
@@ -24,7 +60,7 @@ export function recover(track, entry, intent, dt) {
   const error = angle(car.heading - Math.atan2(x - car.x, z - car.z));
   const turn = steeringLock(gripAt(machine, car.speed), car.speed);
   const steer = clamp(error / Math.max(.09, turn * 2.4), -1, 1);
-  const target = Math.abs(error) > .42 ? 16 : 25;
+  const target = Math.abs(error) > .42 ? TUNE.assistCornerSpeed : TUNE.assistStraightSpeed;
   const gas = clamp((target - car.speed) / 5, 0, 1);
   const brake = clamp((car.speed - target - 2) / 10, 0, .56);
   return {
@@ -32,6 +68,14 @@ export function recover(track, entry, intent, dt) {
     gas: intent.gas * (1 - strength) + gas * strength,
     brake: brake * strength
   };
+}
+
+export function chargeTrackLimit(entry) {
+  const recovery = entry.recovery;
+  if (!recovery?.strength || recovery.charged || recovery.off === 0) return false;
+  recovery.charged = true;
+  entry.timer.penalize(TUNE.trackLimitSeconds);
+  return true;
 }
 
 export function speedCamera(speed, steering, bend = 0) {

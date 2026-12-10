@@ -1,7 +1,7 @@
 import { BUTTON } from '../../shared/protocol.js';
 import { paintRevs, revBar } from './display.js';
 import { clamp } from './physics.js';
-import { lapText } from './race.js';
+import { lapText, trackLimitText } from './race.js';
 import { garageView } from './garage.js';
 import { HAPTICS } from './feedback.js';
 import { avatarIcon } from '../../platform/player-avatar.js';
@@ -48,7 +48,7 @@ export function createPad(ctx) {
     </section>
     <section class="gp-phone-finish pixel-panel" aria-live="polite" hidden>
       <small data-ui="medal">체커기</small><strong data-ui="place"></strong>
-      <p data-ui="finish-gap"></p><p data-ui="finish-time"></p>
+      <p data-ui="finish-gap"></p><p data-ui="finish-time"></p><p class="gp-penalty" data-ui="penalty" hidden></p>
       <details data-ui="laps-recap" hidden><summary>랩 기록을 봐요</summary><ol></ol></details>
     </section>
     <p class="gp-phone-wait pixel-toast" role="status">출전 정보를 불러와요…</p>
@@ -258,13 +258,14 @@ export function createPad(ctx) {
 
   function showStatus() {
     if (!current) return;
-    const { phase, go, finished, mode, position, remaining, qualTime, recovery, stuck, hold, close } = current;
+    const { phase, go, finished, mode, position, remaining, qualTime, recovery, stuck, hold, close, penaltyNotice } = current;
     ui.reset.hidden = !hold;
     ui.reset.style.setProperty('--left', Math.min(1, hold ?? 0));
     const status = phase === 'qualifying' ? qualTime === null ? `퀄리파잉 · ${remaining}초 · 한 바퀴를 달려요` : '퀄리파잉 기록을 냈어요' :
       phase === 'formation' || phase === 'grid' ? `${mode} · ${mode === '동시 출발' ? '첫 줄' : `${position}번 그리드`}` :
       finished ? '완주했어요!' : phase === 'podium' ? '경기가 끝났어요' :
-      go ? '출발해요!' : recovery ? '코스로 돌아가요' : stuck ? '두 페달을 함께 누르면 차를 세워요' :
+      go ? '출발해요!' : penaltyNotice ? trackLimitText(penaltyNotice) :
+      recovery ? '코스로 돌아가요' : stuck ? '두 페달을 함께 누르면 차를 세워요' :
       close > 0 && close <= 20 ? `곧 결과를 보여줘요 · ${close}초` :
       fallback ? '페달을 누른 채 좌우로 밀어요' : '';
     if (ui.status.textContent !== status) ui.status.textContent = status;
@@ -311,6 +312,8 @@ export function createPad(ctx) {
       ui['finish-gap'].textContent = finished ? message.gap > 0 ? `${lapText(message.finishTime)} · 선두와 +${message.gap.toFixed(2)}초` :
         `우승 · ${lapText(message.finishTime)}` : message.total + '대 중 ' + message.rank + '위 · ' + message.progress;
       ui['finish-time'].textContent = message.best === null ? '' : `최고 랩 ${lapText(message.best)}`;
+      ui.penalty.hidden = !message.penalty;
+      ui.penalty.textContent = message.penalty ? trackLimitText(message.penalty) : '';
       const splits = message.raceLaps ?? [];
       const recap = ui['laps-recap'];
       recap.hidden = splits.length === 0;

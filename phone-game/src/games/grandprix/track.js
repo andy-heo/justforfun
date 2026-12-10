@@ -112,10 +112,12 @@ export class LapTimer {
   laps = 0;
   last = null;
   best = null;
+  penalty = 0;
   #size;
   #index;
   #progress;
   #started = null;
+  #lapPenalty = 0;
 
   constructor(size, startIndex) {
     this.#size = size;
@@ -132,7 +134,12 @@ export class LapTimer {
   }
 
   elapsed(now) {
-    return this.#started === null ? 0 : now - this.#started;
+    return this.#started === null ? 0 : now - this.#started + this.#lapPenalty;
+  }
+
+  penalize(seconds) {
+    this.penalty += seconds;
+    this.#lapPenalty += seconds;
   }
 
   // 방금 한 바퀴를 마쳤으면 그 기록을, 아니면 null을 돌려준다. 시간 단위는 now와 같다.
@@ -148,9 +155,10 @@ export class LapTimer {
     }
     if (this.#progress < this.#size) return null;
     this.#progress -= this.#size;
-    this.last = now - this.#started;
+    this.last = this.elapsed(now);
     this.best = this.best === null ? this.last : Math.min(this.best, this.last);
     this.#started = now;
+    this.#lapPenalty = 0;
     this.laps++;
     return this.last;
   }

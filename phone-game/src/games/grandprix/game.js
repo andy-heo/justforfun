@@ -13,7 +13,7 @@ export default {
   roles: TEAMS.map(({ id, name, livery }) => ({ id, name, limit: 2, roleHint: livery })),
   options: [
     { id: 'track', name: '서킷', choices: CIRCUITS.map(({ id, name, profile }) => ({ id, name: `${name} · ${profile}` })), default: 'glassline' },
-    { id: 'laps', name: '바퀴 수', choices: [{ id: 'auto', name: '자동 · 4명이면 3바퀴, 그 외 2바퀴' }, ...[1, 2, 3, 5].map((laps) => ({ id: String(laps), name: `${laps}바퀴` }))], default: 'auto' },
+    { id: 'laps', name: '바퀴 수', choices: [1, 2, 3, 5].map((laps) => ({ id: String(laps), name: `${laps}바퀴` })), default: '3' },
     { id: 'start', name: '출발 방식', choices: GRID_MODES, default: 'random' },
     { id: 'grid', name: 'AI 참가', choices: [{ id: 'none', name: '없어요' }, { id: 'few', name: '3대' }, { id: 'full', name: '12대까지 채워요' }], default: 'full' }
   ],
