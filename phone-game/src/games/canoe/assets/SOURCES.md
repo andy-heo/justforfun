@@ -38,3 +38,9 @@ The scene atlas was sliced into tiles. Relief maps are grayscale derivatives of 
 ## Shared illustrated characters and vegetation
 
 This game loads the character, expression, and tree sheets from Red Light. [Prompts and packaging details](../../redlight/assets/SOURCES.md)
+
+## Flotation vest
+
+`vest.webp` is a generated front/rear atlas, trimmed and keyed to alpha.
+
+> Two side-by-side isolated game sprite cutouts, front view and rear view respectively, of one ivory youth paddling flotation vest, only the vest with no wearer, arms, head or background objects. Friendly hand-painted animated feature-film texture with detailed fabric folds, warm shaded linework, wide padded collar and ribbed segmented flotation panels, broad dark contrast piping and two charcoal buckles. Identical dimensions in front and rear, orthographic straight on. Pure flat chroma green #00ff00 backdrop without shadows, no brand or words. Equal square cells, vest centered and fully visible inside each.

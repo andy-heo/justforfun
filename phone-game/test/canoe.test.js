@@ -8,7 +8,11 @@ test('홀수는 혼자 타고, 다른 친구가 반대쪽을 맞춰 저으면 �
   const b = boatState(0);
   assert.equal(stroke(b,-1,'a',1,true), false);
   assert.equal(stroke(b,1,'b',1.22,true), true);
-  assert.ok(b.velocity > 3.5);
+  const unpaired = boatState(0);
+  stroke(unpaired,-1,'a',1,true);
+  stroke(unpaired,-1,'b',1.22,true);
+  assert.ok(b.velocity > unpaired.velocity);
+  assert.equal(b.combos, 1);
   assert.equal(stroke(b,1,'b',1.5,true), false);
 });
 
