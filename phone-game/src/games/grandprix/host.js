@@ -1,4 +1,4 @@
-import { PerspectiveCamera } from 'three';
+import { Color, PerspectiveCamera } from 'three';
 import { BUTTON } from '../../shared/protocol.js';
 import { angle, carGrade, clamp, createCar, hitCar, hitWall, stepCar, surface, wheelProfile, wheelSteering } from './physics.js';
 import { aiControls, aiCount, gridModeFor, gridPosition, lapText, qualifyingOrder, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from './race.js';
@@ -11,8 +11,11 @@ import { createSky } from './materials.js';
 import { createRaceRenderer } from './render.js';
 import { createTrackEffects } from './effects.js';
 import { createSound } from './sound.js';
-import { garageRoster, silhouette, updateMachineChoice } from './garage.js';
-import cover from './cover.svg?url';
+import { garageRoster, recommendation, updateMachineChoice } from './garage.js';
+import { drafting, keepCameraInside, recover, secondsLeft } from './feedback.js';
+import { driverLabels, finishBoard, podiumView, standing } from './broadcast.js';
+import { createGarageView } from './garage-view.js';
+import { avatarIcon } from '../../platform/player-avatar.js';
 import '../../platform/pixel.css';
 import './style.css';
 
@@ -20,8 +23,11 @@ const idle = { steer: 0, gas: 0, brake: 0 };
 const AI_NAMES = ['누리', '여울', '마루', '단비', '은결', '산들', '하람', '가람', '하늬', '미리', '다솜'];
 
 export function createGame(ctx) {
-  const circuit = circuitFor(ctx.options.track);
+  const hero = ctx.presentation === 'hero';
+  const clean = Boolean(ctx.presentation);
+  const circuit = circuitFor(hero ? 'glassline' : ctx.options.track);
   const mode = gridModeFor(ctx.options.start);
+  const recommended = recommendation(circuit.kind);
   const laps = [1, 2, 3, 5].includes(Number(ctx.options.laps)) ? Number(ctx.options.laps) : 2;
   const track = createTrack(circuit.points);
   const qualifyLimit = Math.ceil(track.length / 32 + 16);
@@ -33,7 +39,7 @@ export function createGame(ctx) {
   const { renderer } = graphics;
   const sky = createSky(renderer, circuit, world.scene);
   const finish = createCarMaterials();
-  const effects = createTrackEffects(world.scene);
+  const effects = createTrackEffects(world.scene, track);
   renderer.domElement.setAttribute('aria-label', '포뮬러 그랑프리 주행 화면');
   const overlay = document.createElement('div');
   overlay.className = 'gp-views';
@@ -41,7 +47,13 @@ export function createGame(ctx) {
   modal.className = 'gp-overlay';
   root.append(renderer.domElement, overlay, modal);
   ctx.stage.append(root);
-  const sound = createSound(ctx.demo ? null : ctx.audio);
+  overlay.hidden = clean;
+  const sound = createSound(ctx.demo ? null : ctx.audio, circuit);
+  const broadcast = new PerspectiveCamera(49, 1, .16, 1150);
+  const flash = new Color('#e9f2ff');
+  let finishView;
+  let flag;
+  let wasPaused = false;
   let width = 0, height = 0;
   const resize = () => {
     width = root.clientWidth;
@@ -65,18 +77,27 @@ export function createGame(ctx) {
   const humans = ctx.players.map((player, i) => enter(player, i));
   const bots = aiCount(ctx.demo ? 'full' : ctx.options.grid, humans.length);
   for (let i = 0; i < bots; i++) enter(null, humans.length + i);
+  let orderForLabels = entries;
+  if (hero) {
+    place(humans[0], Math.round(track.size * .097), .9);
+    for (let i = 1; i < entries.length; i++) {
+      const index = Math.round(track.size * .097) + (i % 2 ? 4 : -3) * Math.ceil(i / 2);
+      place(entries[i], index, i % 2 ? -3.8 : 3.7);
+    }
+  }
 
   function enter(player, grid) {
     const team = teamFor(player?.role ?? TEAMS[(grid * 5 + 2) % TEAMS.length].id);
     const machine = player ? machineFor() : MACHINES[(grid * 2 + 1) % MACHINES.length];
     const { index, lateral } = gridPosition(track, grid);
     const car = createCar(track, index, lateral);
-    const look = createCarModel(team, player?.slot ?? grid + 10, finish);
+    const look = createCarModel(team, player?.slot ?? grid + 10, finish, player?.color, machine.id);
     world.scene.add(look.model);
     const entry = {
       player, grid, team, machine, car, look, index, progress: index, lateral, gridLateral: lateral,
       name: player?.name ?? AI_NAMES[grid - ctx.players.length], controls: { ...idle },
-      timer: new LapTimer(track.size, index), qualTime: null, finishPlace: null, ready: false, scorable: !!player,
+      timer: new LapTimer(track.size, index), qualTime: null, finishPlace: null, finishedAt: null, ready: false, scorable: !!player,
+      raceLaps: [], cooldowns: {}, wake: 0,
       lastInput: 0, both: 0, surface: 'road', nextBuzz: 0, view: car.heading,
       pace: .86 + (grid % 5) * .023, line: ((grid % 5) - 2) * .73
     };
@@ -110,14 +131,21 @@ export function createGame(ctx) {
       <div class="gp-course pixel-panel"><span>${circuit.name}</span><canvas width="144" height="98" aria-label="서킷 지도"></canvas></div>
       <div class="gp-speed pixel-panel">${revBar}<div><strong data-ui="speed">0</strong><small> km/h</small><b class="pixel-badge" data-ui="gear">1</b></div></div>
       <div class="gp-notice pixel-toast" role="status" data-ui="notice" hidden></div>
+      <section class="gp-qual-status pixel-panel" data-ui="qual" hidden><strong></strong><small></small></section>
+      <output class="gp-lap-delta pixel-badge" data-ui="delta" hidden></output>
+      <progress class="gp-hold" data-ui="hold" max="1" value="0" aria-label="차를 세우는 중이에요" hidden></progress>
+      <div class="gp-motion" aria-hidden="true"></div>
     `;
     entry.ui = Object.fromEntries([...hud.querySelectorAll('[data-ui]')].map((node) => [node.dataset.ui, node]));
     entry.ui.name.textContent = entry.player.name;
     entry.ui.slot.textContent = `P${entry.player.slot}`;
+    if (!ctx.demo) hud.querySelector('.gp-ident').insertBefore(avatarIcon(entry.player.avatar), entry.ui.name);
     entry.ui.name.hidden = entry.player.name === entry.ui.slot.textContent;
     entry.ui.team.textContent = entry.team.name;
     entry.minimap = hud.querySelector('canvas');
     entry.revBar = hud.querySelector('.gp-revs');
+    entry.motion = hud.querySelector('.gp-motion');
+    entry.labels = clean ? () => {} : driverLabels(hud, entry, entries);
     overlay.append(hud);
   }
 
@@ -125,6 +153,11 @@ export function createGame(ctx) {
   signals.className = 'gp-signals pixel-panel';
   signals.innerHTML = '<div>' + '<i></i>'.repeat(5) + '</div><strong></strong>';
   overlay.append(signals);
+  const flagBanner = document.createElement('div');
+  flagBanner.className = 'gp-flag';
+  flagBanner.hidden = true;
+  flagBanner.innerHTML = '<small>체커기</small><strong></strong><span>결승선을 통과했어요</span>';
+  overlay.append(flagBanner);
   const startBoard = document.createElement('section');
   startBoard.className = 'gp-start-board pixel-panel';
   startBoard.hidden = true;
@@ -140,21 +173,30 @@ export function createGame(ctx) {
   const garageRows = new Map();
   let garageTime;
   let garageWaiting;
+  let garageViewer;
+  let featured = humans[0];
   let lastRoster = '';
   if (phase === 'garage') {
     modal.innerHTML = `<section class="gp-garage pixel-panel">
-      <div class="gp-hero"><img src="${cover}" alt=""><div><small class="pixel-badge">${circuit.profile} · ${laps}바퀴 · ${mode.name}</small><h1>${circuit.name}</h1><p>폰에서 머신을 고르고 준비해요.</p></div></div>
-      <div class="gp-garage-list"><h2>출전 준비 <span class="pixel-badge"></span></h2><p class="gp-garage-waiting pixel-toast" role="status"></p></div>
+      <div class="gp-hero"><div class="gp-garage-model" aria-label="피트의 머신"></div><div class="gp-garage-heading">
+        <small class="pixel-badge">${circuit.profile} · ${laps}바퀴 · ${mode.name}</small>
+        <h1>${circuit.name}</h1><p>${recommended.hint}</p><strong class="gp-featured-name"></strong>
+      </div></div>
+      <div class="gp-garage-list"><h2>출전 준비 <span class="gp-timer"><time></time></span></h2><p class="gp-garage-waiting" role="status"></p></div>
     </section>`;
-    garageTime = modal.querySelector('h2 span');
+    garageTime = modal.querySelector('.gp-timer');
+    garageViewer = createGarageView(modal.querySelector('.gp-garage-model'), featured.team, featured.player.slot, featured.player.color);
     garageWaiting = modal.querySelector('.gp-garage-waiting');
     for (const entry of humans) {
-      const row = document.createElement('div');
+      const row = document.createElement('button');
+      row.type = 'button';
       row.className = 'gp-garage-row pixel-panel';
+      row.onclick = () => { featured = entry; updateFeatured(); };
       row.style.setProperty('--slot', entry.player.color);
-      row.innerHTML = `<span class="gp-livery">${silhouette(entry.team)}</span>
+      row.innerHTML = `<span class="gp-livery"></span>
         <div><strong class="pixel-player"></strong><small></small></div>
         <div class="gp-garage-pick"><b></b><span class="pixel-badge"></span></div>`;
+      row.querySelector('.gp-livery').append(avatarIcon(entry.player.avatar));
       row.querySelector('small').textContent = entry.team.name;
       modal.querySelector('.gp-garage-list').append(row);
       garageRows.set(entry.player.slot, row);
@@ -162,6 +204,12 @@ export function createGame(ctx) {
   } else {
     modal.hidden = true;
     prepareGrid();
+  }
+
+  function updateFeatured() {
+    garageViewer?.set(featured.team, featured.player.slot, featured.player.color, featured.machine.id);
+    modal.querySelector('.gp-featured-name').textContent = `${featured.name} · ${featured.machine.name}`;
+    for (const [slot,row] of garageRows) row.setAttribute('aria-pressed', String(slot === featured.player.slot));
   }
 
   function prepareGrid() {
@@ -200,11 +248,11 @@ export function createGame(ctx) {
     return { steer, gas: Number(Boolean(buttons & BUTTON.B)), brake: Number(Boolean(buttons & BUTTON.A)) };
   }
 
-  function buzz(entry, duration) {
-    if (!ctx.demo && entry.player && clock >= entry.nextBuzz) {
-      entry.player.buzz(duration);
-      entry.nextBuzz = clock + .24;
-    }
+  function feedback(entry, cue, strength = 1) {
+    if (ctx.demo || !entry.player || clock < (entry.cooldowns[cue] ?? 0)) return;
+    entry.cooldowns[cue] = clock + (cue === 'shift' ? .33 : .23);
+    entry.player.send({ type: 'feedback', cue });
+    if (entry === humans[0]) sound.cue(cue, strength);
   }
 
   function simulate() {
@@ -213,68 +261,103 @@ export function createGame(ctx) {
     const qualifying = phase === 'qualifying';
     const finishers = [];
     for (const entry of entries) {
-      entry.controls = input(entry);
-      const { car, controls } = entry;
-      entry.both = controls.gas && controls.brake ? entry.both + dt : 0;
+      const { car } = entry;
+      const action = input(entry);
+      if (!ctx.demo && entry.player && entry.finishPlace === null) {
+        for (const cue of ['gas','brake']) {
+          if (action[cue] && !entry.intent?.[cue]) {
+            if (entry === humans[0]) sound.cue(cue === 'gas' ? 'throttle' : cue);
+          }
+        }
+      }
+      entry.intent = action;
+      entry.both = action.gas && action.brake ? entry.both + dt : 0;
       const resetKey = entry === humans[0] && keys.delete('KeyR');
       if (entry.both >= TUNE.resetHold || resetKey) {
         const reset = createCar(track, entry.index);
-        if (entry.finishPlace === null) {
-          const [px, pz] = track.point(entry.index, entry.lateral);
-          const along = (car.x - px) * track.tx[entry.index] + (car.z - pz) * track.tz[entry.index];
-          reset.x += along * track.tx[entry.index];
-          reset.z += along * track.tz[entry.index];
-        }
+        const [x,z] = track.point(entry.index, entry.lateral);
+        const along = (car.x - x) * track.tx[entry.index] + (car.z - z) * track.tz[entry.index];
+        reset.x += along * track.tx[entry.index];
+        reset.z += along * track.tz[entry.index];
         entry.car = reset;
+        entry.surface = 'road';
+        entry.lateral = 0;
+        entry.recovery = null;
+        feedback(entry,'reset');
         entry.both = 0;
-        buzz(entry, 66);
         continue;
       }
-      stepCar(car, controls, entry.machine, entry.surface, dt, carGrade(track, entry.index, car.heading));
-      const here = track.locate(car.x, car.z, entry.index);
+      if (entry.impact?.lock > clock) continue;
+      const previousRecovery = entry.recovery?.strength ?? 0;
+      const shouldRecover = !ctx.demo && entry.player && entry.finishPlace === null && entry.player.input.alive;
+      entry.controls = shouldRecover ? recover(track, entry, action, dt) : action;
+      if (shouldRecover && previousRecovery === 0 && entry.recovery.strength > 0) feedback(entry, 'assist');
+      entry.wake = qualifying ? 0 : drafting(track, entry, entries);
+      stepCar(car, entry.controls, entry.machine, entry.surface, dt, carGrade(track, entry.index, car.heading), entry.wake);
+      let here = track.locate(car.x, car.z, entry.index);
       const impact = hitWall(car, track, here, dt);
       if (impact > 2.5) {
-        buzz(entry, Math.min(120, 34 + impact * 4));
-        if (!qualifying && impact > 6 && clock >= (entry.nextSpark ?? 0)) {
-          effects.emit(entry, 0, 8);
-          entry.nextSpark = clock + .12;
-          entry.shake = Math.min(.24, impact * .008);
+        if (impact > 4 && clock >= (entry.impact?.until ?? 0) - .38) {
+          entry.impact = { kind: 'wall', lock: clock + TUNE.wallFreeze, until: clock + .86 };
+          entry.shake = Math.min(.44, .15 + impact * .015);
+          effects.emit(entry, 0, 28, Math.sign(here.lateral));
+          effects.skid(entry);
         }
-        if (entry === humans[0] && impact > 8 && clock >= (entry.nextClank ?? 0)) {
-          sound.tone(110, .14, 'triangle');
-          entry.nextClank = clock + .35;
-        }
+        feedback(entry, 'wall', Math.min(1.25, impact * .061));
+        here = track.locate(car.x, car.z, here.index);
       }
       const ground = surface(here.lateral);
-      if (ground === 'kerb' && entry.surface !== ground && car.speed > 8) buzz(entry, 24);
+      if (ground !== entry.surface && car.speed > 8) {
+        if (ground === 'kerb') feedback(entry, 'kerb');
+        if (ground === 'runoff' || ground === 'grass') feedback(entry, 'dust');
+      }
       entry.surface = ground;
       entry.index = here.index;
       entry.progress = here.progress;
       entry.lateral = here.lateral;
       if (entry.finishPlace !== null || (qualifying && entry.qualTime !== null)) continue;
+      const best = entry.timer.best;
       const lap = entry.timer.update(here.progress, raceTime);
       if (lap === null) continue;
-      if (entry === humans[0]) sound.tone(590, .1, 'triangle');
       if (qualifying) {
         entry.qualTime = lap;
+        feedback(entry, 'qualify');
         continue;
       }
+      entry.raceLaps.push(lap);
+      entry.delta = best === null ? null : lap - best;
+      entry.deltaUntil = clock + 5.3;
+      entry.fastest = !entries.some((other) => other !== entry && other.timer.best !== null && other.timer.best < lap);
+      feedback(entry, 'lap');
       if (!ctx.demo && entry.timer.laps >= laps) finishers.push(entry);
     }
     if (qualifying) return;
-    for (const entry of raceOrder(finishers)) entry.finishPlace = ++finishCount;
-    if (finishers.length) firstFinish ??= raceTime;
-    for (let i = 0; i < entries.length; i++) {
-      if (entries[i].finishPlace !== null) continue;
+    for (const entry of raceOrder(finishers)) {
+      entry.finishPlace = ++finishCount;
+      entry.finishedAt = raceTime;
+      if (firstFinish === null) {
+        firstFinish = raceTime;
+        flag = { entry, at: clock };
+        effects.celebrate(entry);
+        if (entry !== humans[0]) sound.cue('win');
+      }
+      feedback(entry, entry.finishPlace === 1 ? 'win' : 'finish');
+    }
+    const gentle = raceTime < TUNE.ghostSeconds;
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < entries.length; i++) {
       for (let j = i + 1; j < entries.length; j++) {
-        if (entries[j].finishPlace !== null) continue;
-        const impact = hitCar(entries[i].car, entries[j].car);
-        if (impact > 2.5) {
-          buzz(entries[i], 40 + impact * 3);
-          buzz(entries[j], 40 + impact * 3);
-          if (impact > 5) {
-            effects.emit(entries[i], 0, 4);
-            entries[i].shake = Math.min(.14, impact * .01);
+        const a = entries[i], b = entries[j];
+        if (gentle && (a.car.x - b.car.x) ** 2 + (a.car.z - b.car.z) ** 2 < 3.4 ** 2) {
+          a.ghostUntil = b.ghostUntil = Math.min(clock + .16, clock + TUNE.ghostSeconds - raceTime);
+        }
+        const impact = hitCar(a.car, b.car, gentle);
+        if (impact > 1.35 && pass === 0) {
+          for (const entry of [a,b]) {
+            if (clock < (entry.impact?.until ?? 0)) continue;
+            entry.impact = { kind: 'contact', until: clock + .53, lock: clock };
+            entry.shake = Math.min(.19, impact * .016);
+            effects.emit(entry, 0, 8);
+            feedback(entry, 'contact', impact * .12);
           }
         }
       }
@@ -300,6 +383,9 @@ export function createGame(ctx) {
     entry.surface = 'road';
     entry.both = 0;
     entry.lastInput = 0;
+    entry.recovery = null;
+    entry.impact = null;
+    entry.ghostUntil = 0;
   }
 
   function formGrid() {
@@ -314,11 +400,14 @@ export function createGame(ctx) {
   }
 
   function startSession() {
+    garageViewer?.dispose();
+    garageViewer = null;
     modal.hidden = true;
     prepareGrid();
     if (mode.id === 'qualifying') {
       for (const entry of entries) place(entry, track.size - 4, 0);
       transition('qualifying');
+      sound.cue('go', .7);
     } else formGrid();
   }
 
@@ -330,7 +419,7 @@ export function createGame(ctx) {
 
   function writeStartBoard(order) {
     const qualifying = phase === 'qualifying';
-    startBoard.hidden = ctx.demo || !(qualifying || phase === 'formation');
+    startBoard.hidden = clean || ctx.demo || qualifying || phase !== 'formation';
     if (startBoard.hidden) return;
     startBoard.querySelector('header strong').textContent = qualifying ? '퀄리파잉 · 잠정 순위' : `${mode.name} · 출발 그리드`;
     startBoard.querySelector('header time').textContent = qualifying ? `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초` : '';
@@ -350,47 +439,44 @@ export function createGame(ctx) {
   function report() {
     if (ending || ctx.demo) return;
     ending = true;
-    const inRace = phase === 'race' || phase === 'podium';
+    const inRace = phase === 'race' || phase === 'podium' || phase === 'finish';
     const order = preRaceOrder();
-    ctx.finish(order.filter(({ player }) => player).map((entry) => ({
-      playerId: entry.player.id,
-      score: inRace ? scoreFor(entry) : null,
-      detail: !inRace ? '본선 출발 전에 마쳤어요' :
-        entry.finishPlace === null ? `${order.indexOf(entry) + 1}위 · ${entry.timer.laps}바퀴를 달렸어요` : `${entry.finishPlace}위로 완주했어요`
-    })));
+    ctx.finish(order.filter(({ player }) => player).map((entry) => {
+      const { rank, gap, pace } = standing(entry, entries);
+      const finish = gap === null ? '' : ` · ${gap > 0 ? '+' + gap.toFixed(2) + '초' : lapText(entry.finishedAt)}`;
+      return {
+        playerId: entry.player.id,
+        score: inRace ? scoreFor(entry) : null,
+        place: inRace ? rank : undefined,
+        recap: !inRace ? '본선 출발 전에 마쳤어요' : `${entries.length}대 중 ${rank}위 · ${pace}${finish}`,
+        detail: !inRace ? '출발 전 종료' : gap === null ? '미완주' : gap > 0 ? `+${gap.toFixed(2)}초 · ${lapText(entry.finishedAt)}` : `우승 · ${lapText(entry.finishedAt)}`
+      };
+    }));
   }
 
-  function podium() {
+  function podium(early = false) {
     transition('podium');
     const order = raceOrder(entries);
-    modal.innerHTML = `<section class="gp-classification pixel-panel"><header><div><small class="pixel-badge">${circuit.name} · ${laps}바퀴</small><h1>경기 결과</h1></div><button class="pixel-button" data-tone="primary" type="button">기록 보기</button></header>
-      <div class="gp-classification-label"><span>순위</span><span>드라이버</span><span>주행</span><span>최고 랩</span></div><ol></ol></section>`;
-    const list = modal.querySelector('ol');
-    order.forEach((entry, i) => {
-      const item = document.createElement('li');
-      item.style.setProperty('--slot', entry.player?.color ?? entry.team.color);
-      item.innerHTML = '<b></b><span></span><small></small><time></time>';
-      item.children[1].classList.toggle('pixel-player', Boolean(entry.player));
-      item.children[0].textContent = i + 1;
-      const slot = entry.player ? `P${entry.player.slot}` : '';
-      const name = slot && slot !== entry.name ? `${slot} · ${entry.name}` : entry.name;
-      item.children[1].textContent = `${name} · ${entry.team.name}`;
-      item.children[2].textContent = entry.finishPlace === null ? `${entry.timer.laps}랩` : '완주';
-      item.children[3].textContent = lapText(entry.timer.best);
-      list.append(item);
-    });
-    modal.querySelector('button').onclick = report;
+    finishView = podiumView(world.scene, order);
+    modal.replaceChildren(finishBoard(order, circuit, laps, report, early));
+    modal.classList.add('gp-podium-overlay');
     modal.hidden = false;
+    for (const entry of humans) if (!entry.finishPlace) feedback(entry, 'miss');
   }
 
   function sync(entry, order) {
     if (ctx.demo) return;
     const data = telemetry(entry.car, entry.machine);
+    const { rank, gap } = standing(entry, entries);
     entry.player.send({
       type: 'race', phase, ...data, total: entries.length, mode: mode.name,
       position: order.indexOf(entry) + 1, lap: phase === 'qualifying' ? 1 : Math.min(laps, entry.timer.laps + 1),
       laps: phase === 'qualifying' ? 1 : laps,
       best: entry.timer.best, finished: entry.finishPlace !== null, qualTime: entry.qualTime,
+      gap, rank, finishTime: entry.finishedAt, raceLaps: entry.raceLaps,
+      recovery: (entry.recovery?.strength ?? 0) > 0,
+      stuck: (entry.recovery?.off ?? 0) > 3 || (entry.impact?.until ?? 0) > clock,
+      hold: entry.both / TUNE.resetHold, close: phase === 'race' ? Math.ceil(secondsLeft(laps, raceTime, firstFinish)) : null,
       time: entry.timer.running ? entry.timer.elapsed(raceTime) : null,
       remaining: Math.max(0, Math.ceil(qualifyLimit - raceTime)),
       lamps: phase === 'grid' ? countdownLamps : 0, go: phase === 'race' && raceTime < 1.2
@@ -399,17 +485,19 @@ export function createGame(ctx) {
 
   function syncGarage(recipient) {
     const roster = garageRoster(humans);
-    const message = { type: 'garage', roster, mode: mode.name };
+    const remaining = Math.max(0, Math.ceil(TUNE.garageTime - phaseTime));
+    const message = { type: 'garage', roster, mode: mode.name, recommended, remaining, limit: TUNE.garageTime };
     if (recipient) {
       recipient.player.send(message);
       return;
     }
-    const snapshot = JSON.stringify(roster);
+    const snapshot = JSON.stringify(message);
     if (snapshot === lastRoster) return;
     lastRoster = snapshot;
     for (const entry of humans) entry.player.send(message);
     const waiting = roster.filter(({ ready }) => !ready);
     garageWaiting.textContent = waiting.length ? `${waiting.map(({ name }) => name).join(', ')} 님의 선택을 기다려요` : '모두 준비됐어요';
+    updateFeatured();
     for (const driver of roster) {
       const row = garageRows.get(driver.slot);
       row.classList.toggle('ready', driver.ready);
@@ -425,18 +513,27 @@ export function createGame(ctx) {
     if (!entry) return;
     if (phase === 'garage') {
       if (updateMachineChoice(entry, event)) {
+        featured = entry;
+        if (entry === humans[0]) sound.cue('garage');
+        entry.look.setMachine(entry.machine.id);
         syncGarage();
         if (humans.every((human) => human.ready)) startSession();
       } else if (event?.type === 'hello') syncGarage(entry);
     }
     if (phase !== 'garage' && event?.type === 'hello') sync(entry, preRaceOrder());
   });
-  const stop = ctx.onEnd(report);
+  const stop = ctx.onEnd(() => {
+    if (phase === 'race' || phase === 'finish') podium(true);
+    else report();
+  });
 
   function updateHud() {
     const order = preRaceOrder();
+    orderForLabels = order;
     if (phase === 'garage') {
-      garageTime.textContent = `${Math.max(0, Math.ceil(TUNE.garageTime - phaseTime))}초`;
+      const left = Math.max(0, TUNE.garageTime - phaseTime);
+      garageTime.style.setProperty('--left', left / TUNE.garageTime);
+      garageTime.querySelector('time').textContent = Math.ceil(left);
       syncGarage();
       return;
     }
@@ -451,20 +548,51 @@ export function createGame(ctx) {
       ui.best.textContent = lapText(timer.best);
       ui.gear.textContent = data.gear;
       ui.speed.textContent = data.speed;
+      if (phase === 'race' || phase === 'qualifying') {
+        if (entry.lastGear && entry.lastGear !== data.gear) feedback(entry, 'shift');
+        if (phase === 'race' && entry.previousPosition && entry.previousPosition !== order.indexOf(entry) + 1 &&
+          entry.car.speed > 24 && raceTime > 3) feedback(entry, 'pass', .7);
+      }
+      entry.lastGear = data.gear;
+      entry.previousPosition = order.indexOf(entry) + 1;
+      ui.qual.hidden = phase !== 'qualifying';
+      if (!ui.qual.hidden) {
+        ui.qual.children[0].textContent = phaseTime < 3 ? '퀄리파잉! 지금 한 바퀴를 달려요' : `퀄리파잉 · ${entry.previousPosition}위`;
+        ui.qual.children[1].textContent = `${Math.max(0, Math.ceil(qualifyLimit - raceTime))}초 · 목표 ${lapText(order[0]?.qualTime ?? null)}`;
+      }
+      ui.delta.hidden = phase !== 'race' || (entry.deltaUntil ?? 0) < clock;
+      if (!ui.delta.hidden) {
+        ui.delta.dataset.tint = entry.fastest ? 'fastest' : entry.delta !== null && entry.delta > 0 ? 'slower' : 'faster';
+        ui.delta.textContent = entry.fastest ? `◆ 최고 랩 ${lapText(entry.timer.last)}` : entry.delta === null ?
+          `첫 랩 ${lapText(entry.timer.last)}` : `${entry.delta > 0 ? '+' : '−'}${Math.abs(entry.delta).toFixed(2)}초`;
+      }
+      ui.hold.hidden = !entry.both;
+      ui.hold.value = entry.both / TUNE.resetHold;
       paintRevs(entry.revBar, data.revs);
       drawMap(entry.minimap, phase === 'qualifying' ? [entry] : entries, entry);
-      const notice = entry.finishPlace !== null ? `${entry.finishPlace}위로 완주했어요` :
+      const closing = secondsLeft(laps, raceTime, firstFinish);
+      const gap = entry.finishedAt != null && firstFinish != null ? entry.finishedAt - firstFinish : null;
+      const notice = entry.finishPlace !== null ? `P${entry.player.slot} · ${entry.finishPlace}위${gap > 0 ? ` +${gap.toFixed(1)}초` : ' · 완주'}` :
+        (entry.impact?.until ?? 0) > clock ? entry.impact.kind === 'wall' ? '벽에 부딪혔어요!' : '접촉!' :
+        (entry.recovery?.strength ?? 0) > 0 ? '코스로 돌아가요' :
+        !ctx.demo && phase === 'race' && closing <= 20 ? `곧 결과를 보여줘요 · ${Math.ceil(closing)}초` :
         !ctx.demo && !entry.player.input.alive && phase === 'race' ? '폰 연결을 기다려요' : '';
       if (ui.notice.textContent !== notice) ui.notice.textContent = notice;
       ui.notice.dataset.tone = entry.finishPlace === null ? 'warning' : '';
       ui.notice.hidden = !notice;
       sync(entry, order);
     });
-    sound.engine(humans[0], phase === 'race' || phase === 'grid' || phase === 'qualifying');
+    sound.engine(humans[0], ['race','grid','qualifying','finish'].includes(phase));
   }
 
   function draw(dt) {
+    if (!width || !height || phase === 'garage') return;
     const go = phase === 'race' && raceTime < 1.2;
+    const showFlag = Boolean(flag && clock - flag.at < 1.55);
+    const wide = hero || showFlag || phase === 'podium' || phase === 'finish';
+    root.classList.toggle('gp-wide', wide);
+    flagBanner.hidden = !showFlag || clean;
+    if (!flagBanner.hidden) flagBanner.querySelector('strong').textContent = flag.entry.name;
     signals.hidden = phase !== 'grid' && !go;
     signals.classList.toggle('go', go);
     signals.querySelector('strong').textContent = go ? '출발해요!' : `${mode.name} · 출발을 준비해요`;
@@ -481,43 +609,106 @@ export function createGame(ctx) {
       look.body.rotation.z = car.roll;
       for (const pivot of look.steering) pivot.rotation.y = -car.steer * .35;
       for (const { wheel, radius } of look.wheels) wheel.rotation.x += car.speed * dt / radius;
-      look.brakeLamp.material.color.set(controls.brake ? '#ff3b4c' : '#671a32');
-      if (phase === 'race' && clock >= (entry.nextDust ?? 0) && car.speed > 17 &&
-        (entry.surface === 'grass' || Math.abs(car.slip) > 3.8)) {
-        effects.emit(entry, entry.surface === 'grass' ? 1 : 2, 2);
-        entry.nextDust = clock + .085;
+      const cooldown = clamp(((entry.impact?.lock ?? 0) + .1 - clock) * 5.5, 0, 1);
+      look.paint.emissive.copy(flash);
+      look.paint.emissiveIntensity = entry.impact?.kind === 'wall' ? cooldown : 0;
+      const ghost = (entry.ghostUntil ?? 0) > clock;
+      if (look.paint.transparent !== ghost) {
+        look.paint.transparent = ghost;
+        look.paint.opacity = ghost ? .63 : 1;
+        look.paint.needsUpdate = true;
+      }
+      look.glow.visible = controls.brake > .18;
+      look.brakeLamp.material.color.set(look.glow.visible ? '#ff3856' : '#671a32')
+        .multiplyScalar(look.glow.visible ? 3.4 : .85);
+      const driving = phase === 'race' || phase === 'qualifying';
+      if (!driving || car.speed < 9 || clock < (entry.nextDust ?? 0)) continue;
+      entry.nextDust = clock + (entry.player ? .051 : .105);
+      const loose = entry.surface === 'grass' || entry.surface === 'runoff';
+      const slide = Math.abs(car.slip) > 2.55 || controls.brake > .54 && car.speed > 21;
+      if (loose) {
+        effects.emit(entry, 1, entry.player ? 5 : 3);
+        if (entry.surface === 'grass') effects.emit(entry, 3, 3);
+      } else if (slide || entry.surface === 'kerb') {
+        effects.emit(entry, 2, entry.player ? 4 : 2);
+        if (slide) effects.skid(entry);
+      } else if (car.speed > 39 && controls.gas > .85 && entry.player && !graphics.simplerScenery) effects.emit(entry, 4, 1);
+      if (entry.surface === 'kerb' && car.speed > 29 && clock > (entry.bottomed ?? 0)) {
+        entry.bottomed = clock + .23;
+        effects.emit(entry, 0, 4);
+        feedback(entry,'kerb');
       }
     }
-    if (!width || !height) return;
+
     effects.update(dt);
+    world.moveLandmarks?.(clock);
+    effects.size(graphics.renderer.domElement.height / (wide ? 1 : rows));
     world.setDetail(graphics.simplerScenery);
-    graphics.begin(humans, phase === 'qualifying');
-    for (const entry of humans) {
+    if (phase === 'podium') {
+      finishView.update(phaseTime, width, height);
+      graphics.begin(humans, false, true);
+      graphics.tile(finishView.scene, finishView.camera, { x:0,y:0,w:1,h:1 });
+      graphics.end();
+      return;
+    }
+    graphics.begin(humans, phase === 'qualifying', wide);
+    if (wide) {
+      const entry = hero ? humans[0] : flag?.entry ?? humans[0];
+      const angle = entry.car.heading;
+      const wx = Math.sin(angle), wz = Math.cos(angle);
+      const y = entry.look.model.position.y;
+      const drift = hero ? 0 : Math.min(3.2, (clock - (flag?.at ?? clock)) * 1.7);
+      const forward = hero ? 7.55 : -7.5 + drift;
+      const side = hero ? -5.45 : 7.8;
+      broadcast.position.set(entry.car.x + wx * forward + wz * side, y + (hero ? 1.77 : 4.62),
+        entry.car.z + wz * forward - wx * side);
+      keepCameraInside(track, broadcast.position, entry.index);
+      broadcast.lookAt(entry.car.x + wx * (hero ? -.75 : 3.8), y + .55, entry.car.z + wz * (hero ? -.75 : 3.8));
+      broadcast.fov = hero ? 42 : 52;
+      broadcast.aspect = width / height;
+      broadcast.updateProjectionMatrix();
+      for (const other of entries) {
+        other.look.model.visible = true;
+        other.look.near.visible = broadcast.position.distanceToSquared(other.look.model.position) < 47 ** 2;
+        other.look.far.visible = !other.look.near.visible;
+      }
+      graphics.tile(world.scene, broadcast, { x:0,y:0,w:1,h:1 });
+      graphics.end();
+      return;
+    }
+    for (const [view, entry] of humans.entries()) {
       const { camera, car, look, box: { x, y, w, h } } = entry;
-      entry.view += angle(car.heading - entry.view) * (1 - Math.exp(-5.3 * dt));
+      entry.view += angle(car.heading - entry.view) * (1 - Math.exp(-5.5 * dt));
       const speed = clamp(car.speed / entry.machine.speed, 0, 1);
       const forming = phase === 'formation';
-      const distance = forming ? 6.7 : 7.2 + speed * 1.5;
-      const offset = forming ? 4.25 : .17;
-      const shake = (entry.shake ?? 0) * Math.sin(clock * 78);
+      const distance = forming ? 7.9 : 6.65 + speed * 2.15;
+      const offset = forming ? 4.1 : .18;
+      const kerb = entry.surface === 'kerb' ? Math.sin(clock * 60 * Math.PI) * Math.min(.03, speed * .055) : 0;
+      const shake = (entry.shake ?? 0) * Math.sin(clock * 83) + kerb;
       const elevation = look.model.position.y;
       const grade = carGrade(track, entry.index, car.heading);
-      entry.shake = (entry.shake ?? 0) * Math.exp(-10 * dt);
+      entry.shake = (entry.shake ?? 0) * Math.exp(-8.3 * dt);
       camera.position.set(car.x - Math.sin(entry.view) * distance + Math.cos(entry.view) * (offset + shake),
-        elevation - grade * distance + (forming ? 4.9 : 3.52) + speed * .42 + shake * .37,
+        elevation - grade * distance + (forming ? 3.3 : 2.8) + speed * .52 + shake * .38,
         car.z - Math.cos(entry.view) * distance - Math.sin(entry.view) * (offset + shake));
-      const ahead = forming ? 2.5 : 4;
-      camera.lookAt(car.x + Math.sin(car.heading) * ahead, elevation + .88 + grade * ahead, car.z + Math.cos(car.heading) * ahead);
-      camera.fov = 58 + speed * 12;
+      keepCameraInside(track, camera.position, entry.index);
+      const ahead = forming ? 2.1 : 3.65 + speed * 2.0;
+      camera.lookAt(car.x + Math.sin(car.heading) * ahead, elevation + .82 + grade * ahead, car.z + Math.cos(car.heading) * ahead);
+      const straight = (1 - clamp(Math.abs(car.steer) * 1.45, 0, 1)) * speed;
+      camera.fov = (forming ? 54 : 53) + speed * 15 + straight * 4 + entry.wake * 4;
       camera.aspect = w * width / (h * height);
       camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      const motion = clamp((speed - .43) * 1.7 + entry.wake * .25, 0, 1);
+      entry.motion.style.opacity = clean ? '0' : motion.toFixed(2);
       for (const other of entries) {
         const { model, near, far } = other.look;
         model.visible = phase !== 'qualifying' || other === entry;
-        near.visible = camera.position.distanceToSquared(model.position) < 36 ** 2;
+        near.visible = camera.position.distanceToSquared(model.position) < 43 ** 2;
         far.visible = !near.visible;
       }
-      graphics.tile(world.scene, camera, { x, y, w, h });
+      entry.labels(camera, phase === 'race' || forming, orderForLabels, track.spacing);
+      graphics.tile(world.scene, camera, { x, y, w, h }, motion, view, clock);
     }
     graphics.end();
   }
@@ -529,21 +720,27 @@ export function createGame(ctx) {
     const elapsed = now - last;
     const dt = clamp((now - last) / 1000, 0, .25);
     last = now;
+    if (ctx.paused) {
+      if (!wasPaused) sound.engine(humans[0], false);
+      wasPaused = true;
+      return;
+    }
+    if (wasPaused) { wasPaused = false; lastUpdate = -1; }
     clock += dt;
     phaseTime += dt;
     if (phase === 'garage' && phaseTime >= TUNE.garageTime) startSession();
     if (phase === 'formation' && phaseTime >= 4.5) transition('grid');
     if (phase === 'grid') {
       const lights = Math.min(5, Math.floor(phaseTime / .69));
-      if (lights > countdownLamps) sound.tone(330, .13);
+      if (lights > countdownLamps) sound.cue('light');
       countdownLamps = lights;
       if (phaseTime >= TUNE.countdown) {
-        sound.tone(720, .24);
+        sound.cue('go');
         transition('race');
       }
     }
     if (phase === 'race' || phase === 'qualifying') {
-      debt += dt;
+      debt += dt * (flag && clock - flag.at < 1.45 ? .48 : 1);
       while (debt >= TUNE.step) {
         simulate();
         debt -= TUNE.step;
@@ -553,8 +750,12 @@ export function createGame(ctx) {
           debt = 0;
           formGrid();
         }
-      } else if (!ctx.demo && raceComplete(humans, raceTime, firstFinish, laps)) podium();
+      } else if (!ctx.demo && raceComplete(humans, raceTime, firstFinish, laps)) {
+        if (flag && clock - flag.at < 1.55) transition('finish');
+        else podium();
+      }
     }
+    if (phase === 'finish' && clock - flag.at > 1.8) podium();
     if (phase === 'podium' && phaseTime >= TUNE.podiumTime) {
       report();
       return;
@@ -575,6 +776,8 @@ export function createGame(ctx) {
       observer.disconnect();
       renderer.setAnimationLoop(null);
       sound.dispose();
+      finishView?.dispose();
+      garageViewer?.dispose();
       world.setDetail(false);
       world.disposeVariants();
       const resources = new Set();

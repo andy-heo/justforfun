@@ -10,12 +10,12 @@ import { venueMap } from './venue-art.js';
 
 const SIGN_ART = ['veloforge', 'kitewave', 'orbital'];
 
-export function fenceMaterial() {
+export function fenceMaterial(kind) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const brush = canvas.getContext('2d');
-  brush.strokeStyle = '#8e9da9';
-  brush.lineWidth = 1.7;
+  brush.strokeStyle = kind === 'street' ? '#627185' : '#56636b';
+  brush.lineWidth = 1.05;
   for (const slope of [-1, 1]) {
     brush.beginPath();
     for (let i = -128; i <= 256; i += 16) {
@@ -24,8 +24,8 @@ export function fenceMaterial() {
     }
     brush.stroke();
   }
-  brush.fillStyle = '#a3b0bc';
-  brush.fillRect(0, 38, 128, 3);
+  brush.fillStyle = '#76838b';
+  brush.fillRect(0, 38, 128, 2);
   brush.fillRect(0, 75, 128, 2);
   const map = new CanvasTexture(canvas);
   map.colorSpace = SRGBColorSpace;
@@ -75,7 +75,8 @@ export function buildVenue(scene, track, circuit, start) {
   glass.map = venueMap('glass', 2);
   const dark = structure('#303643');
   const paint = structure(circuit.wall, .43, .3);
-  const signs = SIGN_ART.map(signMaterial);
+  const sponsors = SIGN_ART.map(signMaterial);
+  const signs = sponsors.map((_, i) => sponsors[(i + circuit.seed) % sponsors.length]);
   const indexAt = (fraction) => Math.floor(fraction * track.size);
   const next = seededRandom(circuit.seed * 47);
   const transform = new Matrix4();

@@ -1,7 +1,8 @@
 import {
-  BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, CylinderGeometry,
+  AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, CylinderGeometry,
   Float32BufferAttribute, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, NoColorSpace,
-  MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TubeGeometry, Vector2, Vector3
+  MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, Sprite, SpriteMaterial,
+  SRGBColorSpace, TubeGeometry, Vector2, Vector3
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seededRandom } from './materials.js';
@@ -144,9 +145,18 @@ export function createCarMaterials() {
       brush.fillRect(random() * 64, random() * 128, .85, 1);
     }
   });
+  const tailGlow = texture([32,32], (brush) => {
+    const fade = brush.createRadialGradient(16,16,0,16,16,16);
+    fade.addColorStop(0,'#ffdfd9ed');
+    fade.addColorStop(.24,'#ff56719e');
+    fade.addColorStop(1,'#ff193e00');
+    brush.fillStyle = fade;
+    brush.fillRect(0,0,32,32);
+  });
   paintRoughness.colorSpace = NoColorSpace;
   return {
     paintRoughness,
+    tailGlow: new SpriteMaterial({ map:tailGlow, blending:AdditiveBlending, depthWrite:false, opacity:.85 }),
     carbon: new MeshStandardMaterial({ color: '#353a43', map: carbonMap, roughness: .45, metalness: .28 }),
     rubber: new MeshStandardMaterial({ color: '#24272c', map: rubberMap, roughness: .72 }),
     sidewall: new MeshStandardMaterial({ map: sidewall, roughness: .67 }),
@@ -177,7 +187,7 @@ function liveryPlate(team, number) {
   return badge;
 }
 
-export function createCarModel(team, number, finish) {
+export function createCarModel(team, number, finish, slotColor = team.accent, machine = 'wing') {
   const model = new Group();
   const near = new Group();
   const far = new Group();
@@ -185,6 +195,7 @@ export function createCarModel(team, number, finish) {
   const paint = new MeshPhysicalMaterial({ color: team.color, roughness: .29, roughnessMap: finish.paintRoughness,
     metalness: .37, clearcoat: .86, clearcoatRoughness: .19 });
   const accent = new MeshStandardMaterial({ color: team.accent, roughness: .33, metalness: .27 });
+  const identity = new MeshStandardMaterial({ color: slotColor, roughness: .29, metalness: .17 });
   const { carbon, rubber, metal, sidewall } = finish;
   const painted = [shell([
     [-2.17, .34, .25, .58], [-1.66, .41, .26, .82], [-1.04, .6, .23, 1.24], [-.68, .58, .23, 1.12],
@@ -209,7 +220,10 @@ export function createCarModel(team, number, finish) {
     tube([[-.14,.66,.91],[-.14,.75,.92],[-.14,.86,.92]], .010)
   ];
   for (const x of [-.62,-.38,-.16,.16,.38,.62]) dark.push(block(.032,.24,.66,x,.25,-2.17,-.19));
+  const tags = [ellipsoid(0,.963,-.54,.177,.178,.171)];
   for (const side of [-1, 1]) {
+    tags.push(block(.082,.26,.57,side * 1.32,.245,2.32,-.10),
+      block(.083,.43,.28,side * 1.147,1.17,-2.56,-.12));
     painted.push(shell([[-1.66,.12,.24,.38],[-1.2,.33,.22,.55],[-.38,.39,.23,.69],[.19,.32,.23,.70],[.46,.16,.28,.51]], side * .61));
     trim.push(block(.07,.26,.61,side*1.31,.245,2.32,-.10),
       block(.07,.52,.73,side*1.13,1.16,-2.27,-.16),
@@ -225,13 +239,15 @@ export function createCarModel(team, number, finish) {
         tube([[side*.28,.49,z+.29],[side*.76,.48,z+.13],[side*1.16,.42,z]], .029));
     }
   }
-  for (const [parts, material] of [[painted, paint], [trim, accent], [dark, carbon]]) {
+  const aeroSet = new Mesh(wing(2.18, .21, .037, 1.48, -2.16, -.123), accent);
+  body.add(aeroSet);
+  for (const [parts, material] of [[painted, paint], [trim, accent], [dark, carbon], [tags, identity]]) {
     const piece = new Mesh(batch(parts), material);
     piece.castShadow = true;
     body.add(piece);
   }
   const rearMark = liveryPlate(team, number);
-  body.add(new Mesh(ellipsoid(0,.963,-.54,.165,.171,.165), accent), rearMark);
+  body.add(rearMark);
   const sidePlate = new PlaneGeometry(.84, .14);
   for (const side of [-1, 1]) {
     const sideMark = new Mesh(sidePlate, rearMark.material);
@@ -256,7 +272,11 @@ export function createCarModel(team, number, finish) {
   body.add(noseBadge);
   const brakeLamp = new Mesh(new BoxGeometry(.22,.12,.045), new MeshBasicMaterial({ color: '#671a32' }));
   brakeLamp.position.set(0,.38,-2.51);
-  body.add(brakeLamp);
+  const glow = new Sprite(finish.tailGlow);
+  glow.position.set(0,.38,-2.56);
+  glow.scale.set(.85,.58,1);
+  glow.visible = false;
+  body.add(brakeLamp, glow);
 
   const wheels = [];
   const steering = [];
@@ -306,5 +326,10 @@ export function createCarModel(team, number, finish) {
   far.visible = false;
   near.add(body);
   model.add(near, far, shadow);
-  return { model, body, wheels, steering, brakeLamp, near, far };
+  function setMachine(id) {
+    aeroSet.position.y = id === 'spark' ? -.14 : 0;
+    aeroSet.visible = id !== 'arrow';
+  }
+  setMachine(machine);
+  return { model, body, wheels, steering, brakeLamp, glow, near, far, paint, setMachine };
 }

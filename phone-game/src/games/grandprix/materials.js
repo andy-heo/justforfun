@@ -1,6 +1,7 @@
 import {
   DataTexture, EquirectangularReflectionMapping, LinearMipmapLinearFilter,
-  MeshStandardMaterial, PMREMGenerator, RepeatWrapping, RGBAFormat, SRGBColorSpace, TextureLoader, UnsignedByteType, Vector2, Vector3
+  MeshPhysicalMaterial, MeshStandardMaterial, PMREMGenerator, RepeatWrapping, RGBAFormat,
+  SRGBColorSpace, TextureLoader, UnsignedByteType, Vector2, Vector3
 } from 'three';
 import asphaltColor from './assets/asphalt-color.jpg?url';
 import asphaltNormal from './assets/asphalt-normal.jpg?url';
@@ -69,10 +70,10 @@ export function roadMaterials(groundImage) {
     ground.map = venueMap(groundImage);
   }
   return {
-    asphalt: new MeshStandardMaterial({
+    asphalt: new MeshPhysicalMaterial({
       vertexColors: true, map: asphaltMap(asphaltColor, SRGBColorSpace),
       normalMap: asphaltMap(asphaltNormal), normalScale: new Vector2(.76, .76),
-      roughnessMap: asphaltMap(asphaltRoughness), roughness: .94
+      roughnessMap: asphaltMap(asphaltRoughness), roughness: 1, specularIntensity: .16, envMapIntensity: .17
     }),
     concrete: new MeshStandardMaterial({ vertexColors: true, ...concrete }),
     turf: new MeshStandardMaterial(ground)

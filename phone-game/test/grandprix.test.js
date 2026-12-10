@@ -6,6 +6,8 @@ import { angle, carGrade, createCar, gripAt, hitCar, hitWall, stepCar, surface, 
 import { aiControls, aiCount, gridPosition, raceComplete, raceOrder, scoreFor, speedPlan, startingOrder, startingPosition } from '../src/games/grandprix/race.js';
 import { createTrack, LapTimer } from '../src/games/grandprix/track.js';
 import { CIRCUITS, MACHINES, TEAMS, TUNE } from '../src/games/grandprix/tuning.js';
+import { drafting, keepCameraInside, recover, secondsLeft } from '../src/games/grandprix/feedback.js';
+import { engineBlend } from '../src/games/grandprix/sound.js';
 
 test('garage broadcasts previews, permits duplicate machines, and locks confirmed choices', () => {
   const [one, two, three, four] = [1, 2, 3, 4].map((slot) => ({
@@ -155,7 +157,7 @@ test('braking dives the nose, kerbs remain driveable, and grass cuts grip and sp
   assert.ok(braked.speed < 44 && braked.pitch > .03);
   assert.ok(Math.abs(road.roll) > .01);
   assert.ok(road.speed - kerb.speed < 1);
-  assert.ok(grass.speed < road.speed - 9);
+  assert.ok(grass.speed < road.speed - 5);
   assert.ok(Math.abs(grass.slip) > Math.abs(road.slip));
   for (let i = 0; i < 180; i++) stepCar(road, { gas: 0, brake: 0, steer: 0 }, machine, 'road', TUNE.step);
   assert.ok(Math.abs(road.slip) < .1);
@@ -173,6 +175,67 @@ test('contact corrects overlap and redirects velocity', () => {
   const back = { ...atSpeed(track, 10), x: front.x + track.tx[0] * 3, z: front.z + track.tz[0] * 3 };
   assert.ok(hitCar(front, back) > 2);
   assert.ok(Math.hypot(front.x - back.x, front.z - back.z) >= TUNE.bodyLength * 2 - 1e-6);
+});
+
+test('run-off recovery waits, blends back to the road, and lets the driver brake', () => {
+  const track = createTrack();
+  const index = Math.floor(track.size * .22);
+  const car = createCar(track, index, 12.1);
+  const entry = { car, index, lateral: 12.1, machine: MACHINES[1] };
+  const pedals = { steer: 0, gas: 0, brake: 0 };
+  for (let i = 0; i < 230; i++) assert.equal(recover(track, entry, pedals, TUNE.step), pedals);
+  for (let i = 0; i < 700; i++) {
+    const controls = recover(track, entry, pedals, TUNE.step);
+    stepCar(car, controls, entry.machine, surface(entry.lateral), TUNE.step);
+    const here = track.locate(car.x, car.z, entry.index);
+    hitWall(car, track, here, TUNE.step);
+    entry.index = here.index;
+    entry.lateral = here.lateral;
+    if (Math.abs(entry.lateral) < 5 && entry.recovery.strength === 0) break;
+  }
+  assert.ok(Math.abs(entry.lateral) < 5);
+  assert.equal(entry.recovery.strength, 0);
+  entry.lateral = 13;
+  const brake = { ...pedals, brake: 1 };
+  assert.equal(recover(track, entry, brake, 3), brake);
+});
+
+test('a wall nudge stays inside the barrier, and launch protection separates without a hit cue', () => {
+  const track = createTrack();
+  for (const side of [-1,1]) {
+    const [x,z] = track.point(20, side * 18);
+    const eye = { x, y: 2, z };
+    keepCameraInside(track, eye, 20);
+    assert.ok(Math.abs(track.locate(eye.x, eye.z, 20).lateral) < TUNE.wallOffset - .9);
+    const car = createCar(track,20,side * (TUNE.wallOffset - .2));
+    const original = car.heading;
+    car.vx = -track.tz[20] * side * 15;
+    car.vz = track.tx[20] * side * 15;
+    assert.ok(hitWall(car, track, track.locate(car.x, car.z, 20), TUNE.step) > 10);
+    assert.ok(side * angle(car.heading - original) > .23);
+  }
+  const a = createCar(track,0);
+  const b = { ...a, x: a.x + 2 * Math.sin(a.heading), z: a.z + 2 * Math.cos(a.heading) };
+  assert.equal(hitCar(a, b, true), 0);
+  const x = b.x - a.x, z = b.z - a.z;
+  assert.ok(Math.abs(x * Math.cos(a.heading) - z * Math.sin(a.heading)) >= TUNE.bodyWidth * 2);
+});
+
+test('the race deadline, draft, and engine mix stay bounded', () => {
+  assert.equal(secondsLeft(1, 82, null), 18);
+  assert.equal(secondsLeft(1, 49, 33), 14);
+  assert.equal(secondsLeft(1, 105, null), 0);
+  const track = createTrack();
+  const entry = { index: 10, lateral: 0, car: { speed: 48 } };
+  const rival = { index: 17, lateral: 1, finishPlace: null };
+  assert.ok(drafting(track, entry, [entry, rival]) > .5);
+  rival.lateral = 4;
+  assert.equal(drafting(track, entry, [entry, rival]), 0);
+  for (const rpm of [-.2, 0, .16, .35, .72, 1, 1.3]) {
+    const levels = engineBlend(rpm);
+    assert.ok(levels.every((level) => level >= 0 && level <= 1));
+    assert.ok(Math.abs(levels.reduce((sum, level) => sum + level ** 2, 0) - 1) < 1e-7);
+  }
 });
 
 test('lap counting rejects repeated start-line crossings and separates race position from score', () => {

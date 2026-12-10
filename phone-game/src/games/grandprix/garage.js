@@ -16,6 +16,12 @@ export function garageRoster(humans) {
   })).sort((a, b) => a.slot - b.slot);
 }
 
+export function recommendation(kind) {
+  if (kind === 'dunes' || kind === 'canyon') return { id: 'arrow', hint: '직선이 길어요. 최고 속도가 높은 애로 A7이 유리해요.' };
+  if (kind === 'street' || kind === 'port') return { id: 'spark', hint: '느린 코너가 이어져요. 가속이 빠른 스파크 S2가 유리해요.' };
+  return { id: 'wing', hint: '굽은 구간이 많아요. 코너에서 안정적인 윙 W4를 타 보세요.' };
+}
+
 export function garageView(roster, slot, selected) {
   const own = roster.find((driver) => driver.slot === slot);
   const others = roster.filter((driver) => driver.slot !== slot);
@@ -30,15 +36,4 @@ export function garageView(roster, slot, selected) {
     waiting: waiting.map(({ name }) => name).join(', '),
     machineName: machineFor(selected).name
   };
-}
-
-export function silhouette(team) {
-  return `<svg viewBox="0 0 90 128" aria-hidden="true">
-    <path fill="#111723" d="M7 19h19v24H7zm57 0h19v24H64zM5 88h22v29H5zm58 0h22v29H63z"/>
-    <path fill="#344355" d="M21 29h48v5H21zm-1 16 22-12 28 12v3L42 38 20 48zm3 51h44v8H23z"/>
-    <path fill="${team.color}" stroke="${team.accent}" stroke-width="1.5" d="M42 9h6l7 34 12 14v24l-9 10-6 25H38l-6-25-9-10V57l12-14zM8 9l37 4 37-4v9l-37 2-37-2zm13 104h48v8H21z"/>
-    <path fill="${team.accent}" d="M43 14h4v29h-4zm-15 45 9-8v25l-9 4zm25-8 9 8v21l-9-4z"/>
-    <path fill="#151e2a" stroke="${team.accent}" stroke-width="2" d="M45 46c10 0 10 11 8 20l-2 12H39l-2-12c-2-9-2-20 8-20z"/>
-    <circle cx="45" cy="65" r="5" fill="${team.accent}"/>
-  </svg>`;
 }

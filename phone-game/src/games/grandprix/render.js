@@ -1,6 +1,6 @@
 import {
   AgXToneMapping, HalfFloatType, Mesh, OrthographicCamera, PCFShadowMap, PlaneGeometry, Scene,
-  ShaderMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget
+  ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget
 } from 'three';
 import { sunDirection } from './materials.js';
 
@@ -21,6 +21,8 @@ const fragmentShader = `
   uniform vec2 texel;
   uniform int views;
   uniform bool bloom;
+  uniform vec4 motion;
+  uniform float clock;
   varying vec2 vUv;
   vec3 extract(vec2 uv, vec2 lower, vec2 upper) {
     vec3 color = texture2D(colorTex, clamp(uv, lower, upper)).rgb;
@@ -28,6 +30,8 @@ const fragmentShader = `
   }
   void main() {
     vec2 lower = vec2(0.0), upper = vec2(1.0);
+    int tile = 0;
+    bool right = vUv.x >= .5, bottom = vUv.y < .5;
     if (views == 2 || views == 4 || (views == 3 && vUv.y < .5)) {
       lower.x = vUv.x < 0.5 ? 0.0 : 0.5 + texel.x;
       upper.x = vUv.x < 0.5 ? 0.5 - texel.x : 1.0;
@@ -36,7 +40,23 @@ const fragmentShader = `
       lower.y = vUv.y < 0.5 ? 0.0 : 0.5 + texel.y;
       upper.y = vUv.y < 0.5 ? 0.5 - texel.y : 1.0;
     }
-    vec3 color = texture2D(colorTex, vUv).rgb;
+    if (views == 2) tile = right ? 1 : 0;
+    if (views == 3 && bottom) tile = right ? 2 : 1;
+    if (views == 4) tile = (bottom ? 2 : 0) + (right ? 1 : 0);
+    vec2 centre = mix(lower,upper,vec2(.5,.53));
+    vec2 pos = (vUv - lower) / (upper - lower);
+    float motionAmount = motion[tile];
+    float road = (1.0 - smoothstep(.08,.50,pos.y)) * smoothstep(.23,.49,abs(pos.x-.5)) * motionAmount;
+    vec2 uv = vUv;
+    float heat = sin(pos.y*144.0 + clock*14.0) * sin(pos.x*41.0+clock*8.7);
+    uv.x += .00125 * heat * motionAmount * exp(-28.0*dot(pos-vec2(.5,.32),pos-vec2(.5,.32)));
+    vec3 color = texture2D(colorTex, clamp(uv,lower,upper)).rgb;
+    if (road > .01) {
+      vec2 travel = (vUv - centre) * (.04 * road);
+      color = mix(color,
+        .56 * texture2D(colorTex, clamp(uv - travel,lower,upper)).rgb +
+        .44 * texture2D(colorTex, clamp(uv - travel*1.9,lower,upper)).rgb, road*.66);
+    }
     if (bloom) {
       vec2 spread = texel * 5.0;
       vec3 glow = extract(vUv + vec2(spread.x, 0.0), lower, upper) +
@@ -80,7 +100,8 @@ export function createRaceRenderer(count, sun) {
   const quadCamera = new OrthographicCamera();
   const quad = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({
     vertexShader, fragmentShader, depthTest: false, depthWrite: false,
-    uniforms: { colorTex: { value: null }, texel: { value: new Vector2() }, views: { value: count }, bloom: { value: false } }
+    uniforms: { colorTex: { value: null }, texel: { value: new Vector2() }, views: { value: count },
+      bloom: { value: false }, motion: { value: new Vector4() }, clock: { value: 0 } }
   }));
   quad.frustumCulled = false;
   quadScene.add(quad);
@@ -103,21 +124,15 @@ export function createRaceRenderer(count, sun) {
     if (tier.shadow) sun.shadow.mapSize.setScalar(tier.shadow);
     lastShadow = -Infinity;
     const bloom = tier.bloom && hdr;
-    const fallbackAA = level >= 2;
     if (target && quad.material.uniforms.bloom.value !== bloom) {
       target.dispose();
       target = null;
     }
-    if (bloom || fallbackAA) {
-      target ??= new WebGLRenderTarget(renderW, renderH, bloom ? { type: HalfFloatType, samples: 2 } : {});
-      target.setSize(renderW, renderH);
-      quad.material.uniforms.colorTex.value = target.texture;
-      quad.material.uniforms.texel.value.set(1 / renderW, 1 / renderH);
-      quad.material.uniforms.bloom.value = bloom;
-    } else if (target) {
-      target.dispose();
-      target = null;
-    }
+    target ??= new WebGLRenderTarget(renderW, renderH, bloom ? { type: HalfFloatType, samples: 2 } : {});
+    target.setSize(renderW, renderH);
+    quad.material.uniforms.colorTex.value = target.texture;
+    quad.material.uniforms.texel.value.set(1 / renderW, 1 / renderH);
+    quad.material.uniforms.bloom.value = bloom;
   }
 
   function observe(elapsed, cpuMs) {
@@ -130,7 +145,7 @@ export function createRaceRenderer(count, sun) {
     const work = cpu / frames;
     renderer.domElement.dataset.frameMs = frame.toFixed(2);
     renderer.domElement.dataset.cpuMs = work.toFixed(2);
-    if ((frame > 18.7 || work > 13.5) && level < tiers.length - 1) {
+    if ((frame > 17.5 || work > 13.5) && level < tiers.length - 1) {
       level++;
       quiet = 0;
       resize();
@@ -145,7 +160,9 @@ export function createRaceRenderer(count, sun) {
     sum = cpu = frames = 0;
   }
 
-  function begin(humans, qualifying) {
+  function begin(humans, qualifying, wide = false) {
+    quad.material.uniforms.views.value = wide ? 1 : count;
+    quad.material.uniforms.motion.value.set(0,0,0,0);
     if (renderer.shadowMap.enabled) {
       const { car, look } = humans[0];
       const isolated = qualifying && humans.length > 1;
@@ -166,7 +183,9 @@ export function createRaceRenderer(count, sun) {
     renderer.setScissorTest(true);
   }
 
-  function tile(scene, camera, { x, y, w, h }) {
+  function tile(scene, camera, { x, y, w, h }, motion = 0, view = 0, clock = 0) {
+    quad.material.uniforms.motion.value.setComponent(view, motion);
+    quad.material.uniforms.clock.value = clock;
     const left = Math.round(x * renderW);
     const bottom = Math.round((1 - y - h) * renderH);
     const tileW = Math.round((x + w) * renderW) - left;

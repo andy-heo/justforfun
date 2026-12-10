@@ -1,9 +1,11 @@
 import { createMinimap } from './display.js';
 import { createTrack } from './track.js';
-import { circuitFor } from './tuning.js';
+import { circuitFor, TEAMS } from './tuning.js';
 import { venueImage } from './venue-art.js';
 import '../../platform/pixel.css';
 import './style.css';
+
+const liveries = import.meta.glob('./assets/liveries/*.webp', { eager:true, query:'?url', import:'default' });
 
 export function createLobby(ctx) {
   const preview = document.createElement('section');
@@ -17,7 +19,24 @@ export function createLobby(ctx) {
   const note = document.createElement('p');
   desc.append(name, stats, note);
   preview.append(map, desc);
-  ctx.root.append(preview);
+  const teamGrid = document.createElement('div');
+  teamGrid.className = 'gp-team-gallery';
+  teamGrid.setAttribute('aria-label', '팀별 머신');
+  for (const team of TEAMS) {
+    const tile = document.createElement('figure');
+    tile.style.setProperty('--team-line', team.accent);
+    const image = document.createElement('img');
+    image.src = liveries[`./assets/liveries/${team.id}.webp`];
+    image.alt = '';
+    image.loading = 'lazy';
+    image.width = 448;
+    image.height = 240;
+    const label = document.createElement('figcaption');
+    label.textContent = team.name;
+    tile.append(image, label);
+    teamGrid.append(tile);
+  }
+  ctx.root.append(preview,teamGrid);
   function update({ track: id }) {
     const circuit = circuitFor(id);
     const track = createTrack(circuit.points);
@@ -33,5 +52,5 @@ export function createLobby(ctx) {
   const unsubscribe = ctx.onOptions((options, changed) => {
     if (changed === 'track') update(options);
   });
-  return { dispose() { unsubscribe(); preview.remove(); } };
+  return { dispose() { unsubscribe(); preview.remove(); teamGrid.remove(); } };
 }

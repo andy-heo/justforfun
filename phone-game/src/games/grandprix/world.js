@@ -13,7 +13,6 @@ import {
   Fog,
   Group,
   HemisphereLight,
-  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -31,7 +30,7 @@ import {
 import { ROAD_HALF, WALL_OFFSET } from './track.js';
 import { startingPosition } from './race.js';
 import { TUNE } from './tuning.js';
-import { roadMaterials, seededRandom, sunDirection, surfaceMaps } from './materials.js';
+import { roadMaterials, seededRandom, sunDirection } from './materials.js';
 import { buildVenue, fenceMaterial } from './venue.js';
 import { buildLandmarks } from './landmarks.js';
 import { venueMap } from './venue-art.js';
@@ -115,7 +114,7 @@ export function createWorld(track, circuit, mode, humans) {
   sun.shadow.normalBias = .07;
   sun.shadow.radius = 2.5;
   scene.add(sun, sun.target);
-  const groundImage = desert ? 'sand' : mountain ? 'alpine' : circuit.kind === 'park' ? null : 'concrete';
+  const groundImage = desert ? 'sand' : mountain ? 'alpine' : circuit.kind === 'park' ? 'grass' : 'concrete';
   const { asphalt: road, concrete: flat, turf } = roadMaterials(groundImage);
   const fieldX = mountain ? maxX - minX + 460 : coast ? maxX - minX + 180 : 2800;
   const fieldZ = mountain ? maxZ - minZ + 460 : coast ? maxZ - minZ + 130 : 2800;
@@ -123,12 +122,22 @@ export function createWorld(track, circuit, mode, humans) {
   const centreZ = (minZ + maxZ) / 2;
   const fieldCentre = coast ? centreZ + 29 : centreZ;
   for (const map of [turf.map, turf.normalMap, turf.roughnessMap]) map.repeat.set(fieldX / 10, fieldZ / 10);
-  turf.color.set(circuit.ground).lerp(new Color('#fff'), groundImage ? .28 : 0);
-  const landscape = new PlaneGeometry(fieldX, fieldZ, mountain ? 110 : 1, mountain ? 110 : 1)
+  turf.color.set(circuit.ground).lerp(new Color('#fff'), circuit.kind === 'park' ? .67 : .28);
+  const park = circuit.kind === 'park';
+  const landscape = new PlaneGeometry(fieldX, fieldZ, mountain ? 110 : park ? 80 : 1, mountain ? 110 : park ? 80 : 1)
     .rotateX(-Math.PI / 2).translate(centreX, -.10, fieldCentre);
-  if (mountain) {
+  if (mountain || park) {
     const vertices = landscape.attributes.position;
-    for (let i = 0; i < vertices.count; i++) vertices.setY(i, terrainHeight(track, vertices.getX(i), vertices.getZ(i)));
+    const shades = new Float32Array(vertices.count * 3);
+    const shade = new Color();
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i), z = vertices.getZ(i);
+      if (mountain) vertices.setY(i, terrainHeight(track, x, z));
+      const light = .78 + .095 * Math.sin(x * .095 + z * .035) + .10 * Math.sin(z*.038 - x*.026);
+      shade.setRGB(light * .96, light, light * .91).toArray(shades, i * 3);
+    }
+    landscape.setAttribute('color', new BufferAttribute(shades, 3));
+    turf.vertexColors = true;
     landscape.computeVertexNormals();
   }
   const ground = new Mesh(landscape, turf);
@@ -160,7 +169,7 @@ export function createWorld(track, circuit, mode, humans) {
   // 벽: 차가 넘어가지 못하는 경계
   const wall = flat.clone();
   wall.side = DoubleSide;
-  const fence = fenceMaterial();
+  const fence = fenceMaterial(circuit.kind);
   const wallLight = new Color('#e9edf2');
   const wallDark = new Color(circuit.wall);
   const mountainVerge = new Color(circuit.ground);
@@ -173,7 +182,7 @@ export function createWorld(track, circuit, mode, humans) {
     }
     add(strip(track, { lateral: side * WALL_OFFSET, y: 0 }, { lateral: side * WALL_OFFSET, y: 1.1 }, (i) => (i >> 3) % 4 ? wallDark : wallLight), wall);
     add(strip(track, { lateral: side * WALL_OFFSET, y: 1.1 }, { lateral: side * WALL_OFFSET, y: 1.25 }, () => wallLight), wall);
-    add(strip(track, { lateral: side * (WALL_OFFSET + .18), y: 1.24 }, { lateral: side * (WALL_OFFSET + .18), y: 3.4 }, () => wallLight, true), fence, false);
+    add(strip(track, { lateral: side * (WALL_OFFSET + .18), y: 1.24 }, { lateral: side * (WALL_OFFSET + .18), y: coast ? 2.5 : park ? 2.6 : 3.4 }, () => wallLight, true), fence, false);
   }
   if (circuit.tunnel) {
     const [entry, exit] = circuit.tunnel.map((f) => Math.floor(f * track.size));
@@ -235,7 +244,7 @@ export function createWorld(track, circuit, mode, humans) {
   }
   scene.add(marking);
   buildVenue(scene, track, circuit, start);
-  buildLandmarks(scene, track, circuit, bounds);
+  const moveLandmarks = buildLandmarks(scene, track, circuit, bounds);
 
   // 나무: 트랙에서 충분히 떨어진 자리에만 심는다.
   const next = seededRandom(circuit.seed);
@@ -249,30 +258,40 @@ export function createWorld(track, circuit, mode, humans) {
     if (coast && (x < minX - 80 || x > maxX + 80 || z < minZ - 24 || z > maxZ + 84)) continue;
     spots.push([x, z, .85 + next() * 1.12, mountain ? terrainHeight(track, x, z) : 0]);
   }
-  const trunkForm = new CylinderGeometry(.26, .45, 3.2, 7);
-  const bark = new MeshStandardMaterial({ color: '#6b4a32', roughness: .92 });
-  const canopy = mountain ? new CylinderGeometry(.04, 1, 2, 8) : new IcosahedronGeometry(1, 1);
-  const leaf = plantCount ? new MeshStandardMaterial({ color: circuit.foliage, roughness: .89,
-    ...surfaceMaps(circuit.seed, 198, .44, 195) }) : null;
+  const trunkForm = new CylinderGeometry(.16, .39, 4.4, 7);
+  const bark = new MeshStandardMaterial({ color: '#625044', roughness: .93 });
+  const canopy = new PlaneGeometry(1, 1);
   const still = new Quaternion();
-  // 분할 화면마다 화면 밖 숲을 한 번에 빼도록 가까운 나무끼리 묶어요.
+  const turn = new Quaternion();
+  const vertical = new Vector3(0,1,0);
+  // 서로 교차하는 잔가지 카드를 묶어서 먼 숲도 적은 비용으로 그려요.
+  const kinds = mountain ? ['fir','fir'] : park ? ['oak','beech'] : ['scrub','oak'];
+  const leaf = plantCount ? kinds.map((kind) => new MeshStandardMaterial({
+    map: venueMap(kind), alphaTest: .65, side: DoubleSide, roughness: .94, color: '#adae9c', envMapIntensity: .44
+  })) : [];
   const groves = new Map();
   for (const spot of spots) {
     const key = `${Math.floor(spot[0] / 125)},${Math.floor(spot[1] / 125)}`;
     if (!groves.has(key)) groves.set(key, []);
     groves.get(key).push(spot);
   }
+  let groveIndex = 0;
   for (const grove of groves.values()) {
     const trunks = new InstancedMesh(trunkForm, bark, grove.length);
-    const leaves = new InstancedMesh(canopy, leaf, grove.length * 2);
+    const leaves = new InstancedMesh(canopy, leaf[groveIndex++ % leaf.length], grove.length * 3);
     grove.forEach(([x, z, scale, groundY], index) => {
-      const size = new Vector3(scale, scale, scale);
-      trunks.setMatrixAt(index, matrix.compose(new Vector3(x, groundY + 1.2 * scale, z), still, size));
-      leaves.setMatrixAt(index * 2, matrix.compose(new Vector3(x, groundY + (desert ? 3.2 : 4.9) * scale, z), still,
-        new Vector3(2.8 * scale, (desert ? 1.65 : 3.1) * scale, 2.4 * scale)));
-      leaves.setMatrixAt(index * 2 + 1, matrix.compose(new Vector3(x + (mountain ? 0 : scale), groundY + (desert ? 3.5 : 6.45) * scale, z + (mountain ? 0 : scale)), still,
-        new Vector3(1.55 * scale, (desert ? 1.2 : 2.05) * scale, 1.5 * scale)));
-      for (let i = 0; i < 2; i++) leaves.setColorAt(index * 2 + i, new Color().setHSL(.14 + next() * .16, .13, .58 + next() * .30));
+      const wide = desert ? 3.45 : mountain ? 6.8 : 7.8;
+      const tall = desert ? 3.35 : mountain ? 10.4 : 6.8;
+      const centre = desert ? 2.38 : mountain ? 5.61 : 5.12;
+      trunks.setMatrixAt(index, matrix.compose(new Vector3(x, groundY + 1.8 * scale, z), still, new Vector3(scale,scale,scale)));
+      const yaw = next() * Math.PI;
+      const tint = new Color().setHSL(.14 + next() * .15, .12, .61 + next() * .31);
+      for (let card = 0; card < 3; card++) {
+        turn.setFromAxisAngle(vertical, yaw + card * Math.PI / 3);
+        leaves.setMatrixAt(index * 3 + card, matrix.compose(new Vector3(x, groundY + centre * scale, z), turn,
+          new Vector3(wide * scale, tall * scale, 1)));
+        leaves.setColorAt(index * 3 + card, tint);
+      }
     });
     scene.add(trunks, leaves);
   }
@@ -331,14 +350,14 @@ export function createWorld(track, circuit, mode, humans) {
     if (!material?.isMeshStandardMaterial || material.emissiveIntensity > 1) return;
     if (!variants.has(material)) {
       variants.set(material, new MeshLambertMaterial({
-        color: material.color, map: material.map, side: material.side, vertexColors: material.vertexColors
+        color: material.color, map: material.map, side: material.side, vertexColors: material.vertexColors, alphaTest: material.alphaTest
       }));
     }
     scenery.push([item, material, variants.get(material)]);
   });
   let simple = false;
   return {
-    scene, lights, sun,
+    scene, lights, sun, moveLandmarks,
     setDetail(reduced) {
       if (simple === reduced) return;
       simple = reduced;

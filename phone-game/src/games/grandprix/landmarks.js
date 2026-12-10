@@ -1,6 +1,7 @@
 import {
-  AdditiveBlending, BoxGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, InstancedMesh, Matrix4,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace
+  AdditiveBlending, BoxGeometry, CanvasTexture, CatmullRomCurve3, Color, CylinderGeometry, DoubleSide, Group,
+  InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping,
+  SRGBColorSpace, TubeGeometry, Vector3
 } from 'three';
 import { seededRandom } from './materials.js';
 import { WALL_OFFSET } from './track.js';
@@ -155,7 +156,7 @@ function coastLandmarks(scene, track, circuit, bounds, random) {
       canvas.rotation.y = i % 2 ? .23 : -.19;
       scene.add(canvas);
     }
-    const x = 65, z = shoreline - 35;
+    const x = 132, z = shoreline - 24;
     pier.box(concrete, [25, 1, 18], x, -.37, z);
     for (let i = 0; i < 7; i++) {
       const width = 5 - .31 * i;
@@ -241,11 +242,101 @@ function parkLandmarks(scene, track) {
   parks.flush();
 }
 
+function trackGroup(scene, track, fraction, offset = 0) {
+  const index = Math.floor(track.size * fraction);
+  const [x,z] = track.point(index, offset);
+  const group = new Group();
+  group.position.set(x, track.heights[index], z);
+  group.rotation.y = track.heading(index);
+  scene.add(group);
+  return group;
+}
+
+function metro(scene, track) {
+  const station = trackGroup(scene, track, .144);
+  const pieces = sceneryBatch(station);
+  const train = new Group();
+  const cars = sceneryBatch(train);
+  const concrete = material('#64708c', { map: venueMap('concrete', 2) });
+  const steel = material('#237aa0', { metalness:.75, roughness:.34 });
+  const ceiling = stripLight('#8ae0ff');
+  const stripes = stripLight('#ff79a7');
+  pieces.box(concrete, [113,.79,5.7], 0, 9.25, 0);
+  for (const side of [-1, 1]) {
+    pieces.box(ceiling, [110,.075,.11], 0, 8.91, side * 2.21);
+    pieces.box(steel, [111,.21,.23], 0, 9.70, side * 1.34);
+    for (const length of [16.8,35.2,53.4]) pieces.box(concrete, [1.6,9.14,2.1], side * length, 4.58, 0);
+  }
+  const glass = material('#486a96', { map:venueMap('glass',2), emissive:'#688acd', emissiveIntensity:.285 });
+  const trainBody = material('#99b7c9', { metalness:.56, roughness:.37 });
+  for (let section = 0; section < 3; section++) {
+    const x = 9.05 * section;
+    cars.box(trainBody,[8.7,2.65,3.12], x,11.25,0);
+    cars.box(glass,[8.3,1.03,3.2], x,11.79,0);
+    cars.box(stripes,[8.5,.11,3.23], x,11.00,0);
+    cars.box(steel,[5.6,.25,2.15], x,12.68,0);
+  }
+  pieces.flush();
+  cars.flush();
+  station.add(train);
+  const billboard = new Mesh(new PlaneGeometry(12,4.9),
+    new MeshStandardMaterial({ map:venueMap('orbital'), emissive:'#aa71c9', emissiveIntensity:.45 }));
+  billboard.position.set(11.2, 13.6, -2.86);
+  billboard.rotation.y = Math.PI;
+  station.add(billboard);
+  return (time) => { train.position.x = (time * 5.3 + 41) % 151 - 80; };
+}
+
+function cliffArch(scene,track) {
+  const bridge = trackGroup(scene,track,.181);
+  const crown = [[-22,-1,0],[-18,8,-1],[-11,15,1],[0,17.5,1.8],[10,16,1],[18,8,-1.3],[22,-1,0]];
+  const geology = new CatmullRomCurve3(crown.map((p) => new Vector3(...p)));
+  const geometry = new TubeGeometry(geology, 46, 3.6, 11, false);
+  const vertices = geometry.attributes.position;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
+    vertices.setXYZ(i,x+Math.sin(y*1.4)*.31,y+Math.sin(x*1.7+z)*.44,z+Math.cos(x*2.1-y)*.42);
+  }
+  geometry.computeVertexNormals();
+  bridge.add(new Mesh(geometry,material('#dcc4a7',{ map:venueMap('sandstone',4,1) })));
+  const barrier = sceneryBatch(bridge);
+  const rubber = material('#2b2527',{ map:venueMap('concrete',.75) });
+  for (const side of [-1,1]) for (let i = 0; i < 18; i++) {
+    for (let j = 0; j < 3; j++) barrier.cylinder(rubber,[1.01,.31,1.01],side * (WALL_OFFSET + .7), j*.31+.15,i*.79-7.3);
+  }
+  barrier.flush();
+}
+
+function desertFlags(scene, track) {
+  const billows = [];
+  for (const part of [.101,.23,.68,.91]) {
+    const camp = trackGroup(scene,track,part,WALL_OFFSET+3.8);
+    const poles = sceneryBatch(camp);
+    const steel = material('#9e6053', { roughness:.52, metalness:.36 });
+    for (let i = 0; i < 4; i++) {
+      const z = (i - 1.5) * 4.5;
+      const flag = new Mesh(new PlaneGeometry(2.8,1.34),
+        new MeshStandardMaterial({ map:venueMap(i % 2 ? 'veloforge' : 'orbital'), side:DoubleSide, roughness:.82 }));
+      flag.position.set(-1.36,5.28,z);
+      camp.add(flag);
+      billows.push(flag);
+      poles.cylinder(steel,[.13,6.1,.13],0,3.05,z);
+    }
+    poles.flush();
+  }
+  return (time) => { for (const [index, flag] of billows.entries()) flag.rotation.y = .15 + .38 * Math.sin(time * 2.2 + index); };
+}
+
 export function buildLandmarks(scene, track, circuit, bounds) {
   const random = seededRandom(circuit.seed * 263);
-  if (circuit.kind === 'street') cityBlocks(scene, track, random);
+  if (circuit.kind === 'street') {
+    cityBlocks(scene, track, random);
+    return metro(scene, track);
+  }
   if (circuit.kind === 'marina' || circuit.kind === 'port') coastLandmarks(scene, track, circuit, bounds, random);
   if (circuit.kind === 'park') parkLandmarks(scene, track);
+  if (circuit.kind === 'canyon') cliffArch(scene, track);
+  if (circuit.kind === 'dunes') return desertFlags(scene, track);
   if (circuit.kind === 'mountain') {
     const huts = sceneryBatch(scene);
     const stone = material('#a1a49b', { map: venueMap('alpine') });

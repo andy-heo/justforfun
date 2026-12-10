@@ -41,7 +41,7 @@ export const gripAt = (machine, speed) => machine.grip + machine.aero * speed **
 export const steeringLock = (grip, speed) => Math.min(TUNE.maxLock,
   Math.atan(TUNE.wheelbase * grip * TUNE.gripOverdrive / Math.max(1, speed ** 2)));
 
-export function stepCar(car, controls, machine, ground, dt, grade = 0) {
+export function stepCar(car, controls, machine, ground, dt, grade = 0, wake = 0) {
   car.steer += clamp(controls.steer - car.steer, -TUNE.steerRate * dt, TUNE.steerRate * dt);
   const fx = Math.sin(car.heading);
   const fz = Math.cos(car.heading);
@@ -50,7 +50,7 @@ export function stepCar(car, controls, machine, ground, dt, grade = 0) {
   const roadGrip = gripAt(machine, forward);
   const surfaceGrip = { road: 1, kerb: TUNE.kerbGrip, runoff: TUNE.runoffGrip, grass: TUNE.grassGrip }[ground];
   const drag = { grass: TUNE.grassDrag, runoff: TUNE.runoffDrag }[ground] ?? 0;
-  const engine = controls.gas * machine.engine * Math.max(0, 1 - (forward / machine.speed) ** 2);
+  const engine = controls.gas * machine.engine * Math.max(0, 1 - (forward / (machine.speed * (1 + .065 * wake))) ** 2);
   const braking = controls.brake * (TUNE.brake + TUNE.brakeAero * forward ** 2) * surfaceGrip;
   const before = forward;
 
@@ -104,6 +104,7 @@ export function hitWall(car, track, here, dt) {
   const heading = track.heading(here.index);
   const delta = angle(heading - car.heading);
   car.heading += angle(delta + (Math.abs(delta) > Math.PI / 2 ? Math.PI : 0)) * 4 * dt;
+  if (into > 4) car.heading += sign * clamp(into * .032, Math.PI / 12, Math.PI / 6);
   return into;
 }
 
@@ -111,7 +112,7 @@ function halfExtent(fx, fz, nx, nz) {
   return Math.abs(fx * nx + fz * nz) * TUNE.bodyLength + Math.abs(-fz * nx + fx * nz) * TUNE.bodyWidth;
 }
 
-export function hitCar(a, b) {
+export function hitCar(a, b, gentle = false) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   if (dx ** 2 + dz ** 2 >= 4 * (TUNE.bodyLength ** 2 + TUNE.bodyWidth ** 2)) return 0;
@@ -131,15 +132,19 @@ export function hitCar(a, b) {
       nz = z * sign;
     }
   }
-  const push = depth / 2;
+  const push = (depth + .012) / 2;
   a.x -= nx * push;
   a.z -= nz * push;
   b.x += nx * push;
   b.z += nz * push;
-  const closing = Math.max(0, (a.vx - b.vx) * nx + (a.vz - b.vz) * nz) * .57;
-  a.vx -= nx * closing;
-  a.vz -= nz * closing;
-  b.vx += nx * closing;
-  b.vz += nz * closing;
-  return closing;
+  const closing = Math.max(0, (a.vx - b.vx) * nx + (a.vz - b.vz) * nz);
+  const pushSpeed = closing * (gentle ? .50 : .61);
+  const keep = gentle || closing < .7 ? 1 : 1 - clamp(closing * .014, .05, .15);
+  a.vx = (a.vx - nx * pushSpeed) * keep;
+  a.vz = (a.vz - nz * pushSpeed) * keep;
+  b.vx = (b.vx + nx * pushSpeed) * keep;
+  b.vz = (b.vz + nz * pushSpeed) * keep;
+  a.speed = a.vx * ax + a.vz * az;
+  b.speed = b.vx * bx + b.vz * bz;
+  return gentle ? 0 : closing;
 }
