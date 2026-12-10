@@ -1,7 +1,7 @@
 import { games } from './catalog.js';
 import { boardPicker, getBoard, guestRecordNotice, listBoards, recordHeading, renderBoard } from './records.js';
 import { button, element } from './ui.js';
-import { roomHistory, roomRoundText } from './room-history.js';
+import { countedRoomRoundText, groupRoomRounds, roomHistory } from './room-history.js';
 
 export function recordsDashboard(nav, dashboard, room, { remember, loginPath, roomRounds } = {}) {
   let version = 0;
@@ -19,12 +19,13 @@ export function recordsDashboard(nav, dashboard, room, { remember, loginPath, ro
     body.setAttribute('aria-live', 'polite');
     const roomFirst = element('section', 'room-rounds record-room-first');
     roomFirst.append(element('h2', '', '오늘 우리 방'));
-    const recent = (roomRounds?.() ?? roomHistory(room)).filter((row) => row.gameId === game.id || row.game === game.title);
+    const recent = groupRoomRounds(roomRounds?.() ?? roomHistory(room), (id) => id === game.id ? game.score : undefined)
+      .filter(({ round }) => round.gameId === game.id || round.game === game.title);
     if (!recent.length) roomFirst.append(element('p', 'muted', '이 방에서 플레이하면 여기에 결과가 나와요.'));
     else {
       const list = element('ol', 'room-round-list');
-      for (const row of recent.slice(-4).reverse()) {
-        list.append(element('li', '', roomRoundText(row, game.score)));
+      for (const group of recent.slice(-4).reverse()) {
+        list.append(element('li', '', countedRoomRoundText(group)));
       }
       roomFirst.append(list);
     }

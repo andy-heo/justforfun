@@ -17,6 +17,26 @@ export const validAvatar = (id) => Object.hasOwn(sprites, id);
 export const avatarLabel = (id) => sprites[id]?.[0] ?? sprites.fox[0];
 export const randomName = (id) => sprites[id]?.[1] ?? sprites.fox[1];
 
+export function assignRoomAvatars(players) {
+  const occupied = new Set();
+  const automatic = [];
+  for (const player of players) {
+    if (validAvatar(player.avatarChoice)) occupied.add(player.avatarChoice);
+    else automatic.push(player);
+  }
+
+  const unassigned = [];
+  for (const player of automatic) {
+    if (validAvatar(player.defaultAvatar) && !occupied.has(player.defaultAvatar)) occupied.add(player.defaultAvatar);
+    else unassigned.push(player);
+  }
+  for (const player of unassigned) {
+    const preferred = avatarForSlot(player.slot);
+    player.defaultAvatar = occupied.has(preferred) ? avatars.find((id) => !occupied.has(id)) : preferred;
+    occupied.add(player.defaultAvatar);
+  }
+}
+
 export function avatarIcon(id, className = '') {
   const icon = element('span', ['room-avatar', className].filter(Boolean).join(' '));
   icon.setAttribute('aria-hidden', 'true');

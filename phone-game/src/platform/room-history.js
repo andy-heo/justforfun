@@ -33,10 +33,10 @@ export function roomLeader(history, game, variant) {
 }
 
 export function sharedRoomRounds(history, formatForGame) {
-  return history.slice(-16).map((round) => {
+  return groupRoomRounds(history, formatForGame).slice(-16).map(({ round, count }) => {
     const { game, gameId, winner, holder, team, winnerHeadline } = round;
     return { game, gameId, winner, holder, score: roomRoundScore(round, formatForGame?.(gameId)),
-      ...(team ? { team } : {}), ...(winnerHeadline ? { winnerHeadline } : {}) };
+      ...(team ? { team } : {}), ...(winnerHeadline ? { winnerHeadline } : {}), ...(count > 1 ? { count } : {}) };
   });
 }
 
@@ -50,6 +50,23 @@ export function roomRoundText(round, format) {
   if (round.team) return [round.team.headline, score, round.team.grade].filter(Boolean).join(' · ');
   const name = round.winnerHeadline || round.winner || round.holder;
   return name ? [name, score].filter(Boolean).join(' · ') : '연습 라운드';
+}
+
+export function groupRoomRounds(history, formatForGame) {
+  const groups = [];
+  for (const round of history) {
+    const text = roomRoundText(round, formatForGame?.(round.gameId));
+    const count = round.count ?? 1;
+    const previous = groups.at(-1);
+    if (previous?.text === text && previous.round.game === round.game && previous.round.gameId === round.gameId) {
+      previous.count += count;
+    } else groups.push({ round, text, count });
+  }
+  return groups;
+}
+
+export function countedRoomRoundText({ text, count }) {
+  return count > 1 ? `${text} ×${count}` : text;
 }
 
 export function comparePersonalBest(game, variant, runKey, score, { tab, account = null } = {}) {
@@ -114,6 +131,11 @@ export function rankRoundResults(players, results, better) {
 export function rankText(row) {
   if (row?.competitive && row.rank) return `${row.tied ? '공동 ' : ''}${row.rank}위`;
   return row?.place ? `${row.place}위` : '';
+}
+
+export function soloScoredResult(row, format) {
+  if (!Number.isFinite(row?.score)) return null;
+  return { headline: scoreText(row.score, format), rank: row.place === 1 ? '' : rankText(row) };
 }
 
 export function partialResult(row) {

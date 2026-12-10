@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comparePersonalBest, partialResult, rankRoundResults, rankText, roomLeader, roomRoundText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
+import { comparePersonalBest, countedRoomRoundText, groupRoomRounds, partialResult, rankRoundResults, rankText, roomLeader, roomRoundText, roundWinners, sharedRoomRounds, soloScoredResult } from '../src/platform/room-history.js';
 import { personalBestScope } from '../worker/session.js';
 
 test('a lone ranked player has a result rather than a win', () => {
@@ -26,6 +26,23 @@ test('a solo early finish keeps the official standing and lap progress without d
     { headline: '출발 전에 마쳤어요', recap: '연습 주행' });
   assert.equal(partialResult({ score: null, detail: '출발 전 종료' }), null);
   assert.equal(partialResult({ ...rows[0], score: 0 }), null);
+});
+
+test('solo records lead with a formatted score and keep a meaningful finish among AI opponents', () => {
+  assert.deepEqual(soloScoredResult({ score: 113, place: 1 }, { unit: 'pts' }), { headline: '113점', rank: '' });
+  assert.deepEqual(soloScoredResult({ score: 0, place: 1 }, { unit: 'par' }), { headline: 'E', rank: '' });
+  assert.deepEqual(soloScoredResult({ score: 60750, place: 12 }, { unit: 'ms' }), { headline: '1:00.75', rank: '12위' });
+  assert.equal(soloScoredResult({ score: null, place: 12 }, { unit: 'ms' }), null);
+});
+
+test('room history counts only adjacent identical displayed lines and preserves counts for phones', () => {
+  const breach = { game: '타워 브리치', gameId: 'breach', team: { headline: '작전 실패' }, score: '0점' };
+  const bowling = { game: '미드나이트 볼링', gameId: 'bowling', holder: '하늘', score: '113점' };
+  const history = [...Array(19).fill(breach), bowling, breach, { ...breach, score: '750점' }];
+  const expected = ['작전 실패 · 0점 ×19', '하늘 · 113점', '작전 실패 · 0점', '작전 실패 · 750점'];
+  assert.deepEqual(groupRoomRounds(history).map(countedRoomRoundText), expected);
+  assert.deepEqual(groupRoomRounds(sharedRoomRounds(history)).map(countedRoomRoundText), expected);
+  assert.equal(history.length, 22);
 });
 
 test('Bowling’s explicit placements break a score tie in the shared result', () => {

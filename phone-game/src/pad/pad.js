@@ -16,7 +16,7 @@ import { parTone, scoreStandingText, scoreText } from '../platform/record-format
 import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
 import { guestRecordNotice, recordsButton, saveGuestRecord } from '../platform/records.js';
-import { comparePersonalBest, partialResult, rankText } from '../platform/room-history.js';
+import { comparePersonalBest, partialResult, rankText, soloScoredResult } from '../platform/room-history.js';
 import { addTeamVerdict } from '../platform/team-result.js';
 import { buildReloading, watchBuild } from '../platform/build-recovery.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
@@ -492,7 +492,7 @@ function avatarPicker(selected, onPick) {
 }
 
 function profile() {
-  let selection = avatars[Math.floor(Math.random() * avatars.length)];
+  let selection = null;
   const form = element('form', 'panel profile-card');
   const label = element('label', 'entry-label', '내 이름');
   const name = element('input', 'guest-score-name');
@@ -500,17 +500,17 @@ function profile() {
   name.maxLength = 24;
   name.placeholder = '별명을 지어요';
   label.append(name);
-  const dice = button('랜덤 이름', () => { name.value = randomName(selection); });
+  const dice = button('랜덤 이름', () => { name.value = randomName(selection ?? avatars[Math.floor(Math.random() * avatars.length)]); });
   const next = element('button', 'primary', '입장하기');
   next.type = 'submit';
   form.onsubmit = (event) => {
     event.preventDefault();
     rename(cleanNickname(name.value));
-    chooseAvatar(selection);
+    if (selection) chooseAvatar(selection);
     connect();
   };
   form.append(label, avatarPicker(selection, (id) => { selection = id; }), dice, next);
-  view('profile', title('이름과 캐릭터', '이번 파티에서 어떤 모습으로 놀까요?'), form);
+  view('profile', title('이름과 캐릭터', '고르지 않으면 방에서 비어 있는 캐릭터로 시작해요.'), form);
 }
 
 function renderHome() {
@@ -901,7 +901,8 @@ function renderResults() {
   const expiresAt = row?.expiresAt ?? update?.expiresAt;
   const canClaim = !roomMessage && (pending || guestSaved) && (!claimUntil || claimUntil > Date.now());
   const card = element('div', 'panel pad-score');
-  const rank = rankText(row);
+  const soloScore = data.solo && !data.team ? soloScoredResult(row, entry.score) : null;
+  const rank = soloScore?.rank ?? rankText(row);
   const tone = parTone(row?.score, entry.score);
   const partial = !data.team ? partialResult(row) : null;
   if (rank && !partial) card.append(element('strong', 'pad-score-rank', rank));
@@ -939,9 +940,9 @@ function renderResults() {
     if (canClaim) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
-        const { game, variant, run, roundKey, result, unavailable, team, winnerHeadline } = data;
+        const { game, variant, run, roundKey, result, unavailable, team, winnerHeadline, solo } = data;
         try {
-          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, team, winnerHeadline, at: Date.now() }));
+          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, team, winnerHeadline, solo, at: Date.now() }));
         } catch {}
       };
       card.append(login);
@@ -958,6 +959,7 @@ function renderResults() {
   let line = Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요';
   if (data.team) line = data.team.headline;
   else if (won) line = data.winnerHeadline ?? (row.tied ? '공동 1위예요!' : '이겼어요!');
+  else if (soloScore) line = soloScore.headline;
   else if (parStanding || partial) line = parStanding ?? partial.headline;
   else if (row?.competitive && row.rank) line = data.winnerHeadline ? rank : '다음 판도 함께해요';
   const art = gameBanner(entry, title(line, entry.title));

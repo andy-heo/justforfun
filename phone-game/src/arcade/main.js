@@ -13,11 +13,11 @@ import { controlHint, coverImage, gameBanner, gameBlurb, holdLabels, presentedRo
 import { guide, poseIllustration, updateGuide } from '../platform/guide.js';
 import { activityCard, optionGrid, rosterGrid } from '../platform/lobby-ui.js';
 import { linkBadge, linkWarning, renderLinkBadge, showLinkNotice } from '../platform/link-ui.js';
-import { avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avatar.js';
+import { assignRoomAvatars, avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avatar.js';
 import { cleanNickname, playerName, roomDisplayNames } from '../platform/player-name.js';
 import { parTone, scoreStandingText, scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { addRoomRound, partialResult, rankText, readRoomChoices, roomHistory, roomLeader, roomRoundScore, roomRoundText, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
+import { addRoomRound, countedRoomRoundText, groupRoomRounds, partialResult, rankText, readRoomChoices, roomHistory, roomLeader, roomRoundText, roundWinners, saveRoomChoices, sharedRoomRounds, soloScoredResult } from '../platform/room-history.js';
 import { addTeamVerdict, finishRound } from '../platform/team-result.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
@@ -165,7 +165,7 @@ function makeRoomPlayer(tab, wireId, saved = {}) {
     get color() { return playerColors[this.slot - 1]; },
     get name() { return displayNames.get(this.id) ?? playerName(this.nickname, this.user, this.slot); },
     get displayName() { return this.name; },
-    get avatar() { return this.avatarChoice ?? avatarForSlot(this.slot); },
+    get avatar() { return this.avatarChoice ?? this.defaultAvatar ?? avatarForSlot(this.slot); },
     get link() { return qualities.get(this)?.value ?? measuring; },
     input: new PadInput(),
     send: (message) => player.connected && link.send(player.wireId, { t: 'event', event: message, run }),
@@ -223,6 +223,7 @@ function snapshot(player) {
   }
   if (phase === 'results') {
     scene.result = resultRows.find((row) => row.playerId === player.id) ?? null;
+    scene.solo = resultRows.length === 1;
     if (roundTeam) scene.team = roundTeam;
     if (roundWinnerHeadline) scene.winnerHeadline = roundWinnerHeadline;
     scene.roundKey = roundKey;
@@ -412,8 +413,11 @@ function refreshPlayers() {
   if (!list.length) strip.append(element('span', 'muted', '폰을 연결해 주세요'));
 }
 
-function refresh() {
-  displayNames = roomDisplayNames(new Set([...markedPlayers(), ...racers.filter(({ id }) => id > 0)]));
+function refresh(arriving) {
+  const visible = new Set([...markedPlayers(), ...racers.filter(({ id }) => id > 0)]);
+  if (arriving && visible.delete(arriving)) visible.add(arriving);
+  assignRoomAvatars(visible);
+  displayNames = roomDisplayNames(visible);
   refreshPlayers();
   if (phase === 'lobby') renderLobby();
   if (phase === 'calibrate') renderCalibration();
@@ -491,9 +495,9 @@ const link = new HostLink(room, {
       if (!player) return;
       updateEpoch(player, event.epoch);
       if (typeof event.nickname === 'string') player.nickname = cleanNickname(event.nickname);
-      if (validAvatar(event.avatar)) player.avatarChoice = event.avatar;
+      if (event.avatar === null || validAvatar(event.avatar)) player.avatarChoice = event.avatar;
       if (phase === 'lobby') fillRoles();
-      refresh();
+      refresh(wasConnected ? undefined : player);
       broadcast();
       if (!wasConnected) shellCue(audio, 'join');
       maybeStart();
@@ -666,18 +670,15 @@ function historyCard() {
   const last = history.at(-1);
   if (!last) section.append(element('p', 'muted', '첫 게임을 하면 여기에 우리 방 기록이 쌓여요.'));
   else {
-    const name = last.winner || last.holder;
-    const format = scoreFormat(last.gameId);
-    const current = element('p', '', !last.team && !last.winnerHeadline && name
-      ? name + ' · ' + last.game + ' ' + roomRoundScore(last, format)
-      : last.game + ' · ' + roomRoundText(last, format));
-    section.append(current);
+    const recent = groupRoomRounds(history, scoreFormat).slice(-4).reverse();
+    const line = (group) => group.round.game + ' · ' + countedRoomRoundText(group);
+    section.append(element('p', '', line(recent[0])));
     const streak = [...history].reverse().findIndex((entry) => !last.winnerKey || entry.winnerKey !== last.winnerKey);
     const wins = streak === -1 ? history.length : streak;
     if (wins > 1) section.append(element('strong', 'streak', last.winner + ' ' + wins + '연승!'));
     const more = element('ol', 'room-round-list');
-    for (const entry of history.slice(-4, -1).reverse()) {
-      more.append(element('li', '', entry.game + ' · ' + roomRoundText(entry, scoreFormat(entry.gameId))));
+    for (const group of recent.slice(1)) {
+      more.append(element('li', '', line(group)));
     }
     section.append(more);
   }
@@ -1368,8 +1369,8 @@ function captureHostState() {
     game: game.id, phase, demo, run, roundKey, resultRows, roundTeam, roundWinnerHeadline, resultsUnavailable, roundAccent,
     racers: racers.map(({ id }) => id),
     players: [...new Set([...markedPlayers(), ...racers])].filter(({ id }) => id > 0)
-      .map(({ id, tab, slot, nickname, avatarChoice, role, calibration, ready, epoch }) =>
-        ({ id, tab, slot, nickname, avatarChoice, role, calibration, ready, epoch }))
+      .map(({ id, tab, slot, nickname, avatarChoice, defaultAvatar, role, calibration, ready, epoch }) =>
+        ({ id, tab, slot, nickname, avatarChoice, defaultAvatar, role, calibration, ready, epoch }))
   };
 }
 
@@ -1469,6 +1470,8 @@ function renderResults() {
   const list = element('ol', 'result-list podium-list');
   const age = performance.now() - resultsShownAt;
   const winners = roundWinners(resultRows);
+  const solo = resultRows.length === 1 ? resultRows[0] : null;
+  const soloScore = !roundTeam ? soloScoredResult(solo, game.score) : null;
   const par = game.score.unit === 'par';
   const revealEnd = winners.length ? (resultRows.length - 1) * podiumStepMs : 0;
   list.toggleAttribute('data-competitive', winners.length > 0);
@@ -1496,7 +1499,7 @@ function renderResults() {
     else if (row.status === 'pending' && !player.user) status = '폰에서 기록을 올릴 수 있어요';
     else if (posting && row.score !== null) status = '저장하는 중이에요…';
     if (status) detail.append(element('span', 'result-save', status));
-    const rank = partial && row.place ? partial.headline : rankText(row);
+    const rank = soloScore?.rank ?? (partial && row.place ? partial.headline : rankText(row));
     const score = row.score !== null ? element('strong', 'score', scoreText(row.score, game.score)) : null;
     const tone = parTone(row.score, game.score);
     if (score && tone) score.dataset.parTone = tone;
@@ -1519,7 +1522,6 @@ function renderResults() {
     list.append(item);
   }
   const champion = winners[0] && players.get(winners[0].playerId);
-  const solo = resultRows.length === 1 ? resultRows[0] : null;
   const recorded = resultRows.find(({ score }) => score !== null);
   const hasScore = Boolean(recorded);
   const partialRow = !roundTeam && !hasScore ? resultRows.find((row) => partialResult(row)) : null;
@@ -1534,7 +1536,8 @@ function renderResults() {
       const names = leaders.map(({ playerId }) => players.get(playerId).name).join(' · ');
       headline = `${names} · ${partial.headline}`;
     }
-  } else if (par && recorded) headline = scoreStandingText(rankText(recorded), recorded.score, game.score);
+  } else if (soloScore) headline = soloScore.headline;
+  else if (par && recorded) headline = scoreStandingText(rankText(recorded), recorded.score, game.score);
   const summary = partialRow?.place ? `${game.title} · 중간 종료` : game.title;
   const hero = gameBanner(game, heading(headline, resultsUnavailable ? serverWaiting : summary));
   hero.classList.add('result-hero');
@@ -1542,11 +1545,6 @@ function renderResults() {
   if (partial?.recap) hero.querySelector('.game-banner-copy').append(element('p', 'finish-recap', partial.recap));
   if (solo && !partial) {
     const copy = hero.querySelector('.game-banner-copy');
-    if (solo.place && !par) {
-      hero.dataset.partial = '';
-      const place = element('strong', 'finish-place', rankText(solo));
-      copy.prepend(place);
-    }
     const recap = solo.recap || solo.detail.replace(/^[1-9][0-9]?위\s*·\s*/, '');
     if (recap) copy.append(element('p', 'finish-recap', recap));
   }
