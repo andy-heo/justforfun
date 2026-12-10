@@ -2,7 +2,6 @@ import { newBall, stepLane, HEAD, STEP } from './lane.js';
 import { partialScore, scoresheet } from './scoring.js';
 
 export const POCKET = .060;
-export const SWEET_POWER = (8.05 - 5) / (9.2 - 5);
 export const reactions = ['👏', '🔥', '💎', '🙈'];
 export const vibration = { grab: 12, release: 24, roll: [12,45,12], impact: 48, gutter: [75,45,18], miss: [25,55,25], pins: 36,
   spare: [35,35,65], strike: [42,45,42,45,110], turkey: [45,40,45,40,45,40,145], winner: [95,55,170], loss: [24,55,45] };

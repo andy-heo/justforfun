@@ -176,23 +176,27 @@ export function createLaneView(container, bumpers, neon = false) {
     box(copper, x, -.014, -.67, .030, .040, 1.05);
   }
 
-  const returnBody = new T.CapsuleGeometry(.22, .68, 6, 18);
-  returnBody.rotateX(Math.PI / 2);
-  mesh(returnBody, black, .84, .22, -.94);
-  const returnPlinth = new RoundedBoxGeometry(.50, .22, .70, 2, .055);
-  mesh(returnPlinth, rail, .84, .07, -.95);
-  mesh(new RoundedBoxGeometry(.40,.23,.12,3,.046), rail, .84,.19,-1.45);
-  box(copper, .84,.115,-1.46,.31,.028,.14);
-  box(cyan, .84, .355, -.61, .31, .021, .037);
-  const medallion = mesh(pick, crest, .84, .446, -.87);
-  medallion.rotation.x = -Math.PI / 2;
-  medallion.scale.set(.14, .14, 1);
-
+  const bench = new RoundedBoxGeometry(.45,.12,1.24,3,.047);
+  mesh(bench,rail,.85,.055,-.52);
+  const runner = new T.CylinderGeometry(.024,.024,1.27,12);
+  for (const side of [-1,1]) {
+    const beam=mesh(runner,copper,.85+side*.15,.238,-.53);
+    beam.rotation.x=Math.PI/2+.13;
+    box(rail,.85+side*.15,.12,-.96,.035,.24,.045);
+    box(rail,.85+side*.15,.17,-.13,.035,.32,.045);
+    const trim=box(side>0?magenta:cyan,.85+side*.18,.155,-.54,.013,.025,1.13);
+    trim.rotation.x=.12;
+  }
+  mesh(new RoundedBoxGeometry(.40,.28,.21,3,.064),rail,.85,.22,.11);
+  box(cyan,.85,.298,.003,.29,.018,.014);
   const sphere = new T.SphereGeometry(RADIUS, 32, 24);
-  mesh(sphere, material(art.resin, 0xaa74bf, .22, .24), .84, .42, -1.19);
+  for (const [i,color] of [0xe371c4,0x93d4ff,0xffc185].entries()) {
+    mesh(sphere,material(art.resin,color,.22,.24),.85,.36+i*.025,-.84+i*.28);
+  }
   // 기름을 바른 레인에 천장 조명의 길고 흐린 반사광을 더해요.
   const glints = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    uniforms: {oilSide:{value:0}},
     vertexShader: `
       varying vec2 lightUV;
       void main() {
@@ -201,6 +205,7 @@ export function createLaneView(container, bumpers, neon = false) {
       }`,
     fragmentShader: `
       varying vec2 lightUV;
+      uniform float oilSide;
       void main() {
         vec2 uv = lightUV;
         float band = smoothstep(.53, .93, .5 + .5 * cos((uv.y + .03) * 53.0));
@@ -208,7 +213,7 @@ export function createLaneView(container, bumpers, neon = false) {
         float cyan = exp(-pow((uv.x - .22) * 8.4, 2.0));
         float pink = exp(-pow((uv.x - .82) * 9.2, 2.0));
         vec3 tint = cyan * vec3(.08, .58, .92) + pink * vec3(.88, .13, .42);
-        gl_FragColor = vec4(tint, ends * (.035 + band * .28));
+        gl_FragColor = vec4(tint, ends * (.035 + band * .28) + .065 * exp(-pow((uv.x-.5-oilSide)*5.,2.)));
         #include <colorspace_fragment>
       }`
   });
@@ -291,12 +296,14 @@ export function createLaneView(container, bumpers, neon = false) {
   hall.add(dotPath);
   const dotMatrix = new T.Matrix4();
   let previousGuide;
-  const trophy = mesh(pinGeo, new T.MeshPhysicalMaterial({
-    map:art.brass, color:0xf6c079, metalness:.73, roughness:.27, clearcoat:.65
-  }), 0,.16,18.70);
-  trophy.visible = false;
-  const trophyStand = mesh(new T.CylinderGeometry(.19,.26,.13,32), copper,0,.065,18.70);
-  trophyStand.visible = false;
+  const trophyStandGeo=new T.CylinderGeometry(.16,.21,.12,28);
+  const podium=Array.from({length:3},(_,index)=>{
+    const mat=new T.MeshPhysicalMaterial({map:art.brass,color:[0xffc87b,0xa8b9f5,0xcb855b][index],metalness:.70,roughness:.27,clearcoat:.6});
+    const award=mesh(pinGeo,mat,0,.16,18.7);
+    const stand=mesh(trophyStandGeo,copper,0,.07,18.7);
+    award.visible=stand.visible=false;
+    return {award,stand};
+  });
   const slotTint = new T.Color();
   const aimLine = box(cyan, 0, .012, 1, .013, .01, 2);
   const target = mesh(new T.RingGeometry(.043, .066, 24), cyan, 0, .014, 3);
@@ -342,18 +349,25 @@ export function createLaneView(container, bumpers, neon = false) {
     const replay = state.phase === 'replay';
     const finale = state.phase === 'finale';
     const big = ['strike','turkey'].includes(state.kind);
-    const highlight = finale || (replay && state.revealed && (big || state.kind === 'spare'));
+    const highlight = finale || (state.revealed && state.replayTime<1 && (big || state.kind === 'spare'));
     const pulse = highlight ? (finale ? .87 : .56 + Math.sin(state.replayTime*11)*.18) : 0;
     slotTint.set(state.color || '#63d9fc');
+    panorama.color.set(0xffffff).lerp(slotTint,pulse*.38);
     deckLight.color.set(0x66d9ff).lerp(slotTint,pulse);
     deckLight.intensity = 4.8 + pulse * 9;
     cyan.color.set(0x65e9fa).lerp(slotTint,pulse).multiplyScalar(2.7+pulse);
     magenta.color.set(0xdb6eac).lerp(slotTint,pulse*.85).multiplyScalar(1.2+pulse);
-    trophy.visible = trophyStand.visible = finale;
-    if (finale) {
-      trophy.rotation.y += delta*1.8;
-      trophy.rotation.z = .18;
-      trophy.scale.setScalar(2.4);
+    amber.color.set(0xffb268).lerp(slotTint,pulse).multiplyScalar(2.4+pulse);
+    glints.uniforms.oilSide.value = [0,.22,-.18][state.round%3] ?? 0;
+    if(state.ballColor) ballMaterial.color.set(state.ballColor);
+    for(const [i,{award,stand}] of podium.entries()) {
+      award.visible=stand.visible=finale && i<state.trophies;
+      if(!award.visible)continue;
+      const x=state.trophies===1 ? -.63 : [-.53,-1,-.07][i];
+      award.position.x=stand.position.x=x;
+      award.rotation.y+=delta*(i===0?2:1.15);
+      award.rotation.z=.10;
+      award.scale.setScalar(i===0?1.63:1.24);
     }
     if (previousGuide !== state.guide) {
       previousGuide = state.guide;
@@ -367,7 +381,7 @@ export function createLaneView(container, bumpers, neon = false) {
     ball.rotation.x = -z / RADIUS;
     ball.rotation.z = b.x / RADIUS;
     ball.visible = z < 19.86;
-    aimLine.visible = target.visible = state.phase === 'ready' && !state.guide;
+    aimLine.visible = target.visible = state.phase === 'ready' && !state.guide && !state.presentation;
     aimLine.position.set(b.x + Math.tan(state.aim) * 1.46, .011, 1.46);
     aimLine.rotation.y = state.aim;
     aimLine.scale.z = 2.92;
@@ -393,9 +407,9 @@ export function createLaneView(container, bumpers, neon = false) {
     contacts[10].visible = ball.visible && !b.gutter;
     contacts[10].position.set(b.x, .008, z);
     if (finale) {
-      cameraWant.set(1.02,.83,-17.11);
-      lookWant.set(0,.48,-18.72);
-    } else if (replay) {
+      cameraWant.set(.32,.89,-16.84);
+      lookWant.set(.34,.38,-18.72);
+    } else if (replay || state.contact || (state.presentation==='hero' && b.z>14)) {
       cameraWant.set(big ? 1.16 : 1.52, big ? .63 : .79, big ? -17.02 : -16.67);
       lookWant.set(0, .16, -HEAD - .38);
     } else if (rolling) {
@@ -405,10 +419,10 @@ export function createLaneView(container, bumpers, neon = false) {
         gutter ? .93+shake : .68, -Math.min(z - 2.8, 15.1));
       lookWant.set(b.x * .23, .12, -Math.min(z + 7, 19));
     } else {
-      cameraWant.set(-.23, .71, 2.42);
-      lookWant.set(0, .17, -10);
+      cameraWant.set(state.presentation ? -.33 : -.23,state.presentation ? .42 : .71,state.presentation ? 1.72 : 2.42);
+      lookWant.set(0,state.presentation ? .22 : .17,-10);
     }
-    const pace = 1 - Math.exp(-(replay ? 16 : 7) * delta);
+    const pace = 1 - Math.exp(-(replay || state.contact ? 17 : 7) * delta);
     camera.position.lerp(cameraWant, pace);
     cameraPivot.lerp(lookWant, pace);
     camera.lookAt(cameraPivot);

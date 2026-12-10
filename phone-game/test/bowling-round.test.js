@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HEAD, newBall, newRack, stepLane, STEP } from '../src/games/bowling/lane.js';
-import { orderResults, POCKET, SWEET_POWER, summarize, trailFor } from '../src/games/bowling/round.js';
+import { orderResults, POCKET, summarize, trailFor } from '../src/games/bowling/round.js';
 
-test('the center touch guide and its gold timing band lead to a physically simulated strike', () => {
-  const shot = { x: 0, aim: Math.atan2(POCKET, HEAD), speed: 5 + 4.2 * SWEET_POWER, hook: 0 };
+test('the lane guide traces a manually aimed straight pocket strike', () => {
+  const shot = { x: 0, aim: Math.atan2(POCKET, HEAD), speed: 8.05, hook: 0 };
   const rack = newRack();
   const ball = newBall(shot);
   const path = trailFor(shot,false);

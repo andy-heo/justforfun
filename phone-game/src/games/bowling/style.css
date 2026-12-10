@@ -132,3 +132,63 @@
 .bw-arc-dot { filter:drop-shadow(0 0 7px var(--own)); }
 .bw-remote:is([data-mode=touch],[data-holding=yes]) .bw-arc-dot { display:none; }
 @media(prefers-reduced-motion:reduce) { .bw-arc-dot { display:none; } }
+
+.bw-host[data-phase=replay] .bw-sheet,
+.bw-host[data-celebrate][data-phase=roll] .bw-sheet { display:none; }
+.bw-replay-panel {
+  position:absolute; right:3vw; bottom:clamp(92px,11vh,125px);
+  width:min(35vw,625px); display:grid; gap:12px;
+}
+.bw-replay-panel .bw-release {
+  position:static; width:auto; display:grid; grid-template-columns:1fr 107px; align-items:center; gap:4px 14px;
+  background:#15152bf7; padding:12px 17px;
+}
+.bw-replay-panel .bw-release small,.bw-replay-panel .bw-release span {
+  font-size:clamp(15px,1.4vw,27px); grid-column:1;
+}
+.bw-replay-panel .bw-release .bw-graphic { grid-column:2; grid-row:1/3; }
+.bw-replay-panel .bw-release:empty { display:none; }
+.bw-replay-score {
+  display:grid; align-items:center; grid-template-columns:1fr auto; gap:5px 15px;
+  background:#15152bf7; border:1px solid #8981a7; border-radius:11px; padding:10px 16px;
+}
+.bw-replay-score strong { font-size:clamp(19px,1.6vw,31px); color:var(--slot); }
+.bw-replay-total { font-size:clamp(28px,2.3vw,46px); color:var(--slot); }
+.bw-replay-marks { display:grid; grid-column:1/-1; grid-template-columns:repeat(5,1fr); gap:3px 4px; }
+.bw-replay-marks span { background:#25213a; padding:1px 3px 3px; text-align:center; min-width:0; border-radius:4px; }
+.bw-replay-marks .is-current { outline:2px solid var(--slot); }
+.bw-replay-marks small { display:block; color:#c5c1da; font-size:clamp(11px,.85vw,17px); }
+.bw-replay-marks b { display:block; font-size:clamp(15px,1.2vw,24px); white-space:nowrap; line-height:1.13; }
+.bw-host[data-celebrate] .bw-replay-marks .is-current b { animation:bwStamp .42s both; }
+.bw-host[data-phase=finale] .bw-result {
+  top:23%; left:auto; right:4%; width:min(49vw,840px); transform:none; text-align:left;
+  background:linear-gradient(100deg,#100e28f6,#161326c9); border-radius:15px; padding:24px 27px; border:1px solid #deab6475;
+}
+.bw-host[data-phase=finale] .bw-celebrate { font-size:clamp(32px,4.1vw,78px); line-height:1.13; }
+.bw-podium { position:absolute; right:4%; top:53%; width:min(49vw,840px); display:flex; gap:9px; }
+.bw-podium:empty { display:none; }
+.bw-podium-chip { flex:1; min-width:0; overflow:hidden; gap:8px; display:flex; align-items:center; padding:12px 9px; border-top:4px solid var(--team); background:#131123f5; color:var(--team); border-radius:8px; }
+.bw-mini-trophy { display:grid; place-items:center; background:var(--team); color:#150e22; font-size:19px; font-weight:850; clip-path:polygon(0 0,100% 0,83% 68%,63% 69%,63% 87%,82% 90%,82% 100%,18% 100%,18% 90%,37% 87%,37% 69%,17% 68%); width:31px; height:30px; flex:none; }
+.bw-clock { font-variant-numeric:tabular-nums; color:#ffe194!important; }
+.bw-remote { margin:0 auto; align-content:start; }
+.bw-remote .bw-hero-control .bw-orb { width:min(250px,68vw); height:min(250px,68vw); margin:8px 0 1px; }
+.bw-remote .bw-room-turn,.bw-remote .bw-predict span,.bw-remote .bw-standings li { font-size:14px; }
+.bw-remote .bw-remote-hint { font-size:14px; }
+.bw-pad-settings label { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.bw-pad-settings select { border-radius:7px; padding:4px 10px; color:#fff5e8; background:#362747; }
+.bw-remote.bw-full-cheer .bw-reaction-card {
+  position:fixed; inset:0; width:100vw; height:100dvh; max-width:none; max-height:none;
+  box-sizing:border-box; margin:0; z-index:10; border:0; border-radius:0; padding:22px;
+  animation:bwPadFlash .4s both; color:#fcf5df;
+}
+.bw-remote.bw-full-cheer .bw-reaction-card strong { font-size:clamp(38px,12vw,74px); }
+.bw-remote.bw-full-cheer [data-bw=skip] { margin-top:35px; }
+@keyframes bwPadFlash { from{opacity:.75} to{opacity:1} }
+@media(max-width:700px) {
+  .bw-replay-panel { width:45vw; }
+  .bw-replay-panel .bw-release { grid-template-columns:1fr 52px; padding:6px 8px; }
+  .bw-replay-score { padding:5px 8px; }
+}
+.bw-pad-settings input { width:100%; accent-color:var(--own); }
+.bw-world { pointer-events:none; }
+.bw-host { pointer-events:none; }
