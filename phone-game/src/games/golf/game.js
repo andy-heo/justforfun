@@ -5,10 +5,10 @@ if (typeof document!=='undefined') {
   const banner='.game-banner[style*='+JSON.stringify(cover)+']'
   const style=document.createElement('style')
   style.textContent=`
-    ${banner} {background-position:center 43%;}
+    ${banner} {background-position:center 36%;}
     ${banner}::before {background:linear-gradient(90deg,#102419eb 0%,#102419a8 40%,#10241900 62%);}
     ${banner} .game-banner-copy {text-shadow:0 2px 7px #142416;}
-    @media(max-width:520px){${banner}::before {background:linear-gradient(90deg,#102419e8,#10241983 52%,#10241900 82%);}}
+    @media(max-width:520px){${banner} {background-position:center 43%;}${banner}::before {background:linear-gradient(90deg,#102419e8,#10241983 52%,#10241900 82%);}}
   `
   document.head.append(style)
 }
