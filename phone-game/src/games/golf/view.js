@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { height, lie, slope } from './course.js'
-import { replaySwing } from './animation.js'
+import { contactHoldMs, replaySwing } from './animation.js'
 import { makeIllustratedGolfer } from './illustrated-golfer.js'
 import { loadArt, panoramaShader } from './art.js'
 import { buildCourse, makeSurfaceMaps, markerHeight, material } from './scenery.js'
@@ -173,7 +173,7 @@ export function createView(canvas,players) {
     const {phase,elapsed}=context
     const onTee=states.every(state=>Math.abs((state.shotStart ?? state.ball).z)<.001)
     const path=lead.path
-    const flight=phase==='flight' && elapsed>=155 && path && lead.club!==3
+    const flight=phase==='flight' && elapsed>=205 && path && lead.club!==3
     const roll=flight && lead.pathIndex>=path.landingIndex-3
     const putting=lead.club===3
     if (flight && !roll) {
@@ -185,7 +185,7 @@ export function createView(canvas,players) {
         nearby++
       }
       focus.divideScalar(nearby)
-    } else if (roll || phase==='flight' && putting && elapsed>=310) {
+    } else if (roll || phase==='flight' && putting && !lead.shortPutt && elapsed>=310) {
       focus.set(lead.display.x,lead.display.y,lead.display.z)
     } else stanceCenter(states,lead,onTee && ['aim','intro','setup','flight','review'].includes(phase))
 
@@ -193,7 +193,7 @@ export function createView(canvas,players) {
     behind.set(-Math.sin(bearing),0,-Math.cos(bearing))
     across.set(-behind.z,0,behind.x)
     let mode, back, side, up, look, lookY
-    if (phase==='flight' && path?.result==='cup' && lead.pathIndex>=path.points.length-3) {
+    if (phase==='flight' && !lead.shortPutt && path?.result==='cup' && lead.pathIndex>=path.points.length-3) {
       focus.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
       mode='cup'; back=3.5; side=-1.16; up=1.48; look=.14; lookY=.91
     } else if(context.presentation==='hero' && (phase==='intro'||phase==='aim')) {
@@ -202,10 +202,10 @@ export function createView(canvas,players) {
       mode='follow'; back=12.1; side=-2.65; up=5.3; look=3.4; lookY=-.48
     } else if (roll) {
       mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
-    } else if (phase==='review' && context.celebration) {
+    } else if (phase==='review' && context.celebration && !lead.shortPutt) {
       focus.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
       mode='cup'; back=3.5; side=-1.26; up=1.60; look=.08; lookY=.98
-    } else if (phase==='review') {
+    } else if (phase==='review' && !lead.shortPutt) {
       focus.set(lead.display.x,lead.display.y,lead.display.z)
       mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
     } else if (putting) {
@@ -219,6 +219,11 @@ export function createView(canvas,players) {
     }
     desired.copy(focus).addScaledVector(behind,back).addScaledVector(across,side)
     desired.y=Math.max(focus.y+up,height(hole,desired.x,desired.z)+.49)
+    if(phase==='flight' && elapsed>=0 && elapsed<205) {
+      const punch=Math.sin(Math.PI*elapsed/205)*(putting?.12:.38)
+      desired.addScaledVector(behind,-punch)
+      desired.y+=punch*.24
+    }
     if (mode==='landing' || mode==='putt') {
       const ball=lead.display
       // 카메라와 공 사이의 둔덕이 공을 가리지 않도록 높여요.
@@ -268,7 +273,8 @@ export function createView(canvas,players) {
     const rig=look.golfer
     rig.root.position.set(x,height(hole,x,z)+.014,z)
     rig.face(camera,(spot.x-x)*cameraRight.x+(spot.z-z)*cameraRight.z>0)
-    rig.root.visible=!state.done || !!state.path
+    const dx=camera.position.x-x, dy=camera.position.y-rig.root.position.y-1, dz=camera.position.z-z
+    rig.root.visible=(!state.done || !!state.path)&&dx*dx+dy*dy+dz*dz>=4
     const live=state.player.input?.alive ? state.player.input.values[0] ?? 0 : 0
     let swing=phase==='aim' ? live : 0
     if (phase==='aim' && state.lockedAt && now-state.lockedAt<380 && Math.abs(live)<.04) {
@@ -277,10 +283,11 @@ export function createView(canvas,players) {
     if (phase==='flight' && state.path) swing=replaySwing(state.club===3&&elapsed<0?elapsed*2.3:elapsed,state.shot.power,state.club===3)
     if (phase==='review' || phase==='card') swing=-.15
     const reaction=phase==='review' && state.path
-      ? (state.sunk ? 1 : state.path.result==='penalty' ? -.7 : .37)*Math.sin(Math.min(1,elapsed/260)*Math.PI*.5) : 0
+      ? state.reaction*Math.sin(Math.min(1,elapsed/195)*Math.PI*.5) : 0
     const approaching=look.swing>.16 && swing<look.swing-.055
     look.swing+=(swing-look.swing)*(1-Math.exp(-dt*(phase==='flight'?35:24)))
-    rig.animate(look.swing,reaction,state.club===3,approaching || phase==='flight' && elapsed> -110 && elapsed < 135,now,context.active===state.player.id)
+    const contact=phase==='flight'&&state.path&&elapsed>=-32&&elapsed<contactHoldMs
+    rig.animate(contact?0:look.swing,reaction,state.club===3,contact||approaching,now,context.active===state.player.id)
   }
 
   function poseBall(objects,state,context) {
@@ -323,27 +330,29 @@ export function createView(canvas,players) {
       land.rotation.x=-Math.PI/2
     }
     const landingAge=state.landedAt==null ? -1 : context.now-state.landedAt
-    const landed=touchdown&&landingAge>=0&&landingAge<2300&&['flight','review'].includes(phase)
-    divot.visible=!!landed&&lie(hole,touchdown.x,touchdown.z)==='fairway'
+    const landed=touchdown&&landingAge>=0&&landingAge<1000&&['flight','review'].includes(phase)
+    const impact=!!inFlight && elapsed<225
+    const hasDivot=impact&&['fairway','rough'].includes(lie(hole,state.shotStart.x,state.shotStart.z))&&state.club!==3
+    divot.visible=hasDivot||!!landed&&lie(hole,touchdown.x,touchdown.z)==='fairway'
     if(divot.visible) {
-      divot.position.set(touchdown.x,markerHeight(hole,touchdown.x,touchdown.z)+.055,touchdown.z)
-      divot.scale.set(.24,.39,1)
-      divot.material.opacity=.75*(1-landingAge/2300)
+      const mark=hasDivot?state.shotStart:touchdown
+      divot.position.set(mark.x,markerHeight(hole,mark.x,mark.z)+.055,mark.z)
+      divot.scale.set(.21,.36,1)
+      divot.material.opacity=.85*(hasDivot?1-elapsed/320:1-landingAge/1000)
       divot.rotation.z=-state.aim
     }
-    const impact=!!inFlight && elapsed<190
     const arrived=!!inFlight && !airborne && landingAge>=0 && landingAge<390
     burst.visible=impact || arrived
     ripple.visible=false
     if (burst.visible) {
       const point=impact ? state.shotStart : touchdown
       const surface=lie(hole,point.x,point.z)
-      const age=impact ? elapsed/190 : landingAge/390
+      const age=impact ? elapsed/225 : landingAge/390
       const texture=art.get(surface==='sand' ? 'sand-fx' : surface==='water' ? 'water-fx' : 'grass-fx')
       burst.material.map=texture
-      burst.material.opacity=(1-age)*.79
+      burst.material.opacity=(1-age)*.94
       burst.position.set(point.x,markerHeight(hole,point.x,point.z)+.095+age*.19,point.z)
-      const size=(impact?.32:.64)*(1+age*.83)
+      const size=(impact?(state.club===3?.29:.69):.72)*(1+age*.83)
       burst.scale.set(size,size*.73,1)
       if(!impact&&surface==='water'){
         ripple.visible=true
@@ -402,6 +411,7 @@ export function createView(canvas,players) {
     camera.lookAt(target)
     cameraRight.set(1,0,0).applyQuaternion(camera.quaternion)
     canvas.dataset.camera=mode
+    canvas.dataset.strike=context.phase==='flight'&&context.elapsed>=0&&context.elapsed<contactHoldMs?'contact':''
     sky.position.copy(camera.position)
     if (tier && (frameNumber++%3===0 || shadowFocus.distanceToSquared(target)>18)) {
       shadowFocus.copy(target)

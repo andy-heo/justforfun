@@ -1,3 +1,18 @@
+// The shell applies the game's cover to its lobby and results banners.
+if (typeof document!=='undefined') {
+  const path=new URL('./cover.webp',import.meta.url).pathname
+  const cover=path.endsWith('/golf/cover.webp')?'golf/cover.webp':path.split('/').at(-1)
+  const banner='.game-banner[style*='+JSON.stringify(cover)+']'
+  const style=document.createElement('style')
+  style.textContent=`
+    ${banner} {background-position:center 43%;}
+    ${banner}::before {background:linear-gradient(90deg,#102419eb 0%,#102419a8 40%,#10241900 62%);}
+    ${banner} .game-banner-copy {text-shadow:0 2px 7px #142416;}
+    @media(max-width:520px){${banner}::before {background:linear-gradient(90deg,#102419e8,#10241983 52%,#10241900 82%);}}
+  `
+  document.head.append(style)
+}
+
 const option=(id,name,items,initial=items[0][0])=>({id,name,default:initial,choices:items.map(([id,name])=>({id,name}))})
 export default {
   id:'golf', title:'솔바람 골프', blurb:'클럽을 잡고 내 차례에 한 타씩 쳐요.',

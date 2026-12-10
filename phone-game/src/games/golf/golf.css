@@ -68,3 +68,6 @@ body:has(.golf-pad) .game-pad { align-self:stretch;width:100%; }
 @keyframes golf-pop {from{opacity:0;scale:.78;}to{opacity:1;scale:1;}}
 @media(max-height:700px){.golf-cards{bottom:82px}.golf-card{padding:5px 10px;gap:2px 5px}.golf-overview{width:13vw}body:has(.golf-host) .play-tools{bottom:18px}.golf-pad .golf-shot{min-height:155px}}
 @media(prefers-reduced-motion:reduce){.golf-banner,.golf-reactions>span{animation:none}.golf-confetti{display:none}}
+.golf-shot-reaction {position:absolute;right:3%;bottom:14%;display:flex;align-items:center;overflow:hidden;gap:.45em;padding:.2em .65em .2em 0;background:#102921e8;border:1px solid #e6c798;border-radius:14px;color:#ffe3a8;font-size:clamp(18px,2vw,36px);pointer-events:none;}
+.golf-shot-reaction i {display:block;width:3em;height:3em;background-size:400% 200%;background-position:100% 100%;}
+.golf-shot-reaction[data-good=true] i {background-position:66.6667% 100%;}

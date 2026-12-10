@@ -1,6 +1,7 @@
 import { clamp } from './swing.js'
 
 export const impactLeadMs = 690
+export const contactHoldMs = 78
 const swing = [[-690,0],[-540,.28],[-260,.9],[-150,1],[-83,.63],[0,0],[108,-.83],[260,-1],[530,-.75],[720,-.49]]
 const smooth = t => t*t*(3-2*t)
 

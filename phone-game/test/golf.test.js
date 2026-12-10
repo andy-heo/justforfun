@@ -5,7 +5,20 @@ import { holes, height, lie } from '../src/games/golf/course.js'
 import { chooseClub, headingToCup, shotPath } from '../src/games/golf/physics.js'
 import { SwingDetector } from '../src/games/golf/swing.js'
 import { impactLeadMs, replaySwing } from '../src/games/golf/animation.js'
-import { away,canopyClearance,countback,cupCall,holeAwards,relative,shotPlaybackRate } from '../src/games/golf/round.js'
+import { away,canopyClearance,countback,cupCall,holeAwards,relative,settleHole,shortPutt,shotPlaybackRate,turnReviewMs } from '../src/games/golf/round.js'
+
+test('holes pick up at double par, count a one-metre gimme and preserve challenge mode',()=>{
+  assert.deepEqual(settleHole(4,7,'stop',1),{strokes:8,gimme:true,sunk:true,pickup:false})
+  assert.deepEqual(settleHole(4,8,'stop',.8),{strokes:8,gimme:false,sunk:false,pickup:true})
+  assert.deepEqual(settleHole(3,5,'penalty',.5),{strokes:6,gimme:false,sunk:false,pickup:true})
+  assert.deepEqual(settleHole(5,3,'cup',0),{strokes:3,gimme:false,sunk:true,pickup:false})
+  assert.deepEqual(settleHole(3,1,'stop',.5,true),{strokes:1,gimme:false,sunk:false,pickup:false})
+  assert.equal(settleHole(4,3,'stop',1.01).gimme,false)
+  assert.equal(shortPutt(3,5.99),true)
+  assert.equal(shortPutt(3,6),false)
+  assert.equal(shortPutt(2,4),false)
+  assert.equal(turnReviewMs,500)
+})
 
 test('follow camera clears a shrub in the sight line or around the camera',()=>{
   const camera={x:0,y:1,z:0}, ball={x:0,y:.1,z:9}

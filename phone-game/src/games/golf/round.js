@@ -1,5 +1,14 @@
 import {distanceToCup} from './physics.js'
 export const relative = n => n === 0 ? 'E' : (n > 0 ? '+' : '−') + Math.abs(n)
+export const turnReviewMs = 500
+export const shortPutt = (club,distance) => club===3&&distance<6
+export function settleHole(par,strokes,result,distance,challenge=false) {
+  const limit=par*2
+  const gimme=!challenge&&result==='stop'&&distance<=1&&strokes<limit
+  const sunk=result==='cup'||gimme
+  strokes=Math.min(limit,strokes+Number(result==='penalty'||gimme))
+  return {strokes,gimme,sunk,pickup:!challenge&&!sunk&&strokes>=limit}
+}
 export function canopyClearance(camera,ball,plants) {
   const dx=ball.x-camera.x, dz=ball.z-camera.z
   const length=dx*dx+dz*dz

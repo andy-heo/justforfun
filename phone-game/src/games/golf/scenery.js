@@ -43,13 +43,15 @@ export function markerHeight(hole,x,z) {
   return ground
 }
 export function makeTerrain(hole,maps,art) {
+  const coast=hole.course==='coast'
+  const shoreShape=coast&&hole.water[0]
   const depth=hole.distance+150
   const geometry=new T.PlaneGeometry(275,depth,177,Math.ceil(depth/1.6))
   geometry.rotateX(-Math.PI/2)
   geometry.translate(0,0,hole.distance/2)
   const pos=geometry.attributes.position, uv=geometry.attributes.uv
   const colors=new Float32Array(pos.count*3)
-  const surfaces=new Float32Array(pos.count*2)
+  const surfaces=new Float32Array(pos.count*3)
   const shade=new T.Color(), teeShade=new T.Color()
   for (let i=0;i<pos.count;i++) {
     const x=pos.getX(i), z=pos.getZ(i)
@@ -59,7 +61,8 @@ export function makeTerrain(hole,maps,art) {
     shade.copy(palette.rough).lerp(palette.fairway,edge)
     shade.multiplyScalar(1+(stripes-1)*edge)
     const green=oval(x-hole.cupX,z-hole.distance,13,17)
-    surfaces.set([edge,1-T.MathUtils.smoothstep(green,.86,1.09)],i*2)
+    const greenWeight=1-T.MathUtils.smoothstep(green,.86,1.09)
+    let shoreWeight=0
     if (green<1.22) {
       shade.lerp(palette.collar,(1-T.MathUtils.smoothstep(green,1.04,1.23))*.92)
       shade.lerp(palette.green,1-T.MathUtils.smoothstep(green,.88,1.04))
@@ -70,32 +73,39 @@ export function makeTerrain(hole,maps,art) {
     const surface=lie(hole,x,z)
     if (surface==='water') shade.lerp(palette.water,.72)
     shade.multiplyScalar(.98+Math.sin(x*.31+z*.39)*.047+Math.sin(z*.73-x*.52)*.024)
-    if(hole.course==='coast') {
-      shade.lerp(teeShade.set('#a2b99b'),.32)
-      const [cx,cz,rx,rz]=hole.water[0]
-      const shore=oval(x-cx,z-cz,rx,rz)
-      if(shore>.92&&shore<1.14)shade.lerp(teeShade.set('#e1d4ad'),.78*(1-T.MathUtils.smoothstep(shore,1.04,1.14)))
+    if(coast) {
+      shade.lerp(teeShade.set('#649c92'),.73)
+      if(shoreShape){
+        const [cx,cz,rx,rz]=shoreShape
+        const shore=oval(x-cx,z-cz,rx,rz)
+        shoreWeight=T.MathUtils.smoothstep(shore,.79,.88)*(1-T.MathUtils.smoothstep(shore,1.04,1.18))
+        shade.lerp(teeShade.set('#e9ddc2'),shoreWeight)
+      }
     }
-    if(hole.course==='dune')shade.lerp(teeShade.set('#d4a058'),.91*(1-edge*.87)*(1-surfaces[i*2+1]))
+    if(hole.course==='dune')shade.lerp(teeShade.set('#d4a058'),.91*(1-edge*.87)*(1-greenWeight))
+    surfaces.set([edge,greenWeight,shoreWeight],i*3)
     shade.toArray(colors,i*3)
     pos.setY(i,height(hole,x,z))
     uv.setXY(i,x*.51,z*.51)
   }
   geometry.setAttribute('color',new T.BufferAttribute(colors,3))
-  geometry.setAttribute('courseGround',new T.BufferAttribute(surfaces,2))
+  geometry.setAttribute('courseGround',new T.BufferAttribute(surfaces,3))
   geometry.computeVertexNormals()
   const grass=material('#ffffff',{vertexColors:true,...maps.turf,roughness:1,envMapIntensity:.18})
+  if(coast)grass.map=art.get('links-turf',{repeat:true})
   grass.onBeforeCompile=shader=>{
-    shader.uniforms.roughAlbedo={value:art.get('rough',{repeat:true})}
-    shader.uniforms.greenAlbedo={value:art.get('green',{repeat:true})}
-    shader.vertexShader='attribute vec2 courseGround; varying vec2 vCourseGround;\n'+shader.vertexShader
+    shader.uniforms.roughAlbedo={value:art.get(coast?'links-fescue':'rough',{repeat:true})}
+    shader.uniforms.greenAlbedo={value:art.get(coast?'links-turf':'green',{repeat:true})}
+    shader.uniforms.shoreAlbedo={value:coast?art.get('links-sand',{repeat:true}):grass.map}
+    shader.vertexShader='attribute vec3 courseGround; varying vec3 vCourseGround;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvCourseGround=courseGround;')
-    shader.fragmentShader='uniform sampler2D roughAlbedo; uniform sampler2D greenAlbedo; varying vec2 vCourseGround;\n'
+    shader.fragmentShader='uniform sampler2D roughAlbedo; uniform sampler2D greenAlbedo; uniform sampler2D shoreAlbedo; varying vec3 vCourseGround;\n'
       +shader.fragmentShader.replace('#include <map_fragment>',`
         vec3 roughInk=texture2D(roughAlbedo,vMapUv*.83).rgb;
         vec3 turfInk=texture2D(map,vMapUv).rgb;
         vec3 greenInk=texture2D(greenAlbedo,vMapUv*1.8).rgb;
         vec3 ink=mix(mix(roughInk,turfInk,vCourseGround.x),greenInk,vCourseGround.y);
+        if(vCourseGround.z>.01)ink=mix(ink,texture2D(shoreAlbedo,vMapUv*1.8).rgb,vCourseGround.z);
         diffuseColor.rgb*=clamp(.48+ink*1.85,.49,1.24);
       `).replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.86, 1.0, roughnessFactor);')
@@ -135,14 +145,15 @@ function bunker(hole,shape,mat) {
   return mesh
 }
 
-function waterSurface(hole,[x,z,rx,rz],art) {
+function waterSurface(hole,[x,z,rx,rz],art,coast=false) {
   const mat=new T.ShaderMaterial({
-    uniforms:{ clock:{value:0}, panorama:{value:art.get(hole.course==='coast'?'coast-sky':hole.course==='dune'?'dune-sky':'panorama')}, ripples:{value:art.get('water',{repeat:true})} },
+    uniforms:{ clock:{value:0}, panorama:{value:art.get(hole.course==='coast'?'coast-sky':hole.course==='dune'?'dune-sky':'panorama')}, ripples:{value:art.get(coast?'links-foam':'water',{repeat:true})}, coast:{value:Number(coast)} },
     vertexShader:`varying vec3 world; varying vec2 coord;
     void main() { world=(modelMatrix*vec4(position,1.0)).xyz;coord=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0); }`,
     fragmentShader:`
     uniform float clock;
+    uniform float coast;
     uniform sampler2D ripples;
     varying vec3 world; varying vec2 coord;
     ${panoramaShader}
@@ -158,6 +169,11 @@ function waterSurface(hole,[x,z,rx,rz],art) {
       vec3 ink=mix(vec3(.027,.23,.21),vec3(.08,.34,.26),shallows);
       vec3 color=mix(ink+waterInk*.10,skyColor(reflected),.18+gloss*.63);
       color+=max(0.0,f*g)*vec3(.018,.043,.039);
+      if(coast>0.0){
+        float shore=smoothstep(.30,.47,distance(coord,vec2(.5)));
+        float foam=smoothstep(.40,.70,waterInk.r+.06*f)*shore;
+        color=mix(color,vec3(.68,.87,.87),foam*.87);
+      }
       gl_FragColor=vec4(color,1.0);
       #include <colorspace_fragment>
     }`
@@ -311,9 +327,10 @@ export function buildCourse(hole,maps,art,tracked) {
   group.add(makeTerrain(hole,maps,art))
   if (hole.sand.length) {
     const sand=material('#f3dfb6',{vertexColors:true,...maps.sand,roughness:1,envMapIntensity:.22})
+    if(hole.course==='coast')sand.map=art.get('links-sand',{repeat:true})
     for(const shape of hole.sand) group.add(bunker(hole,shape,sand))
   }
-  const water=hole.water.map(shape=>waterSurface(hole,shape,art))
+  const water=hole.water.map((shape,i)=>waterSurface(hole,shape,art,hole.course==='coast'&&i===0))
   if(hole.course==='coast') {
     const ocean=waterSurface(hole,[-354,hole.distance*.45,281,680],art)
     ocean.position.y=-1.7

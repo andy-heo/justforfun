@@ -4,10 +4,10 @@ import { chooseClub, distanceToCup, headingToCup, shotPath } from './physics.js'
 import { clamp, swingLimits } from './swing.js'
 import { createView } from './view.js'
 import { createMapView } from './map.js'
-import { impactLeadMs } from './animation.js'
+import { contactHoldMs, impactLeadMs } from './animation.js'
 import { artUrl } from './art.js'
 import { avatarIcon } from '../../platform/player-avatar.js'
-import { away, countback, cupCall, dailyWind, holeAwards, relative, shotPlaybackRate } from './round.js'
+import { away, countback, cupCall, dailyWind, holeAwards, relative, settleHole, shortPutt, shotPlaybackRate, turnReviewMs } from './round.js'
 import { cue } from './sound.js'
 import { drawHoleMap } from './overview.js'
 
@@ -32,6 +32,11 @@ export function createGame(ctx) {
   const banner = make('p','golf-banner')
   const leadboard=make('div','golf-leaders')
   const reactions=make('div','golf-reactions')
+  const shotReaction=make('aside','golf-shot-reaction')
+  const reactionPortrait=make('i','')
+  const reactionLabel=make('strong','')
+  shotReaction.append(reactionPortrait,reactionLabel)
+  shotReaction.hidden=true
   const confetti=make('div','golf-confetti')
   for(let i=0;i<28;i++){
     const piece=make('i','')
@@ -48,7 +53,7 @@ export function createGame(ctx) {
   overview.width=290
   overview.height=360
   overview.setAttribute('aria-label','홀 지도')
-  root.append(canvas,illustration,overview,header,banner,leadboard,cards,scorecard,reactions,confetti)
+  root.append(canvas,illustration,overview,header,banner,leadboard,cards,scorecard,reactions,confetti,shotReaction)
   if(clean) root.dataset.presentation=ctx.presentation
   ctx.stage.append(root)
   let view
@@ -86,6 +91,7 @@ export function createGame(ctx) {
   let impactPlayed = false
   let disposed = false
   let pot=1, celebration='', landingPlayed=false, progress=0
+  let reactionUntil=0
   const turn=()=>states[focus]
   const sound=(key,power)=>{if(ctx.audio?.state==='running')cue(ctx.audio,key,power)}
   function feel(state,key,power=1) {
@@ -153,6 +159,7 @@ export function createGame(ctx) {
       const {power,face} = state.shot
       state.lastPower=power
       state.shotStart = state.ball
+      state.shortPutt=shortPutt(state.club,distanceToCup(hole,state.ball))
       state.path = shotPath(hole,state.ball,state.aim,state.club,power,face,wind)
       state.pathIndex = 0
       state.report = Math.round(power*100)+'% · 페이스 '+Math.round(face)+'°'
@@ -169,27 +176,34 @@ export function createGame(ctx) {
         state.ball = end
         state.display = {...end,y:height(hole,end.x,end.z)}
         state.report += ' · 비행 '+meters(carry)+' · 굴림 '+meters(roll)
-        if (result === 'cup') {
-          state.sunk = true
-          celebration=cupCall(state.strokes,hole.par)
+        const {strokes,sunk,gimme,pickup}=settleHole(hole.par,state.strokes,result,distanceToCup(hole,end),challenge)
+        Object.assign(state,{strokes,sunk,gimme,done:challenge||sunk||pickup})
+        const surface=lie(hole,end.x,end.z)
+        state.reaction=sunk||result==='stop'&&['green','fairway'].includes(surface) ? 1 : -1
+        if (sunk) {
+          celebration=gimme?'기브 · +1타':cupCall(strokes,hole.par)
           state.report += ' · '+celebration
           feel(state,'cup')
         } else if (result === 'penalty') {
-          state.strokes++
           state.report += ' · 벌타 +1'
           feel(state,'miss')
         }
+        if(pickup)state.report+=' · 더블 파 · 픽업'
+        state.pickup=pickup
       }
-      state.strokes = Math.min(state.strokes,hole.par+5)
-      state.done = challenge || state.sunk || state.strokes >= hole.par+5
       if(challenge) state.attempt=mode==='pin'
         ? Math.round(distanceToCup(hole,state.ball)*100)
         : Math.max(0,35000-Math.round((path.result==='penalty'?0:path.carry+path.roll)*100))
-      if (!challenge && state.done && !state.sunk) state.report += ' · 타수 제한'
     }
     phase = 'review'
     flightAt = now
-    expires = now + (celebration ? 1200 : turn().club===3 ? 180 : 800)
+    expires = now + turnReviewMs
+    const good=turn().reaction>0
+    const atlas=['golfer-poses','golfer-poses-alt','golfer-veteran','golfer-braids'][focus]
+    reactionPortrait.style.backgroundImage=`url("${artUrl(atlas)}")`
+    shotReaction.dataset.good=String(good)
+    reactionLabel.textContent=good?'좋은 샷!':'아쉬운 샷'
+    reactionUntil=now+1150
     update()
   }
 
@@ -303,6 +317,7 @@ export function createGame(ctx) {
     overview.hidden = !['setup','aim'].includes(phase) || clean
     if(!overview.hidden)drawHoleMap(overview,hole,states,wind)
     const current=turn()
+    shotReaction.hidden=clean||phase==='card'||now>=reactionUntil
     const total=state=>state.scores.reduce((sum,value,i)=>sum+value-holes[i].par,0)
     const tally=state=>challenge?(state.metric.length?(state.metric.reduce((sum,value)=>sum+(mode==='drive'?35000-value:value),0)/100).toFixed(0)+' m':'—'):
       mode==='skins'||mode==='match'?String(state.points):relative(total(state))
@@ -314,7 +329,7 @@ export function createGame(ctx) {
       intro:'솔바람 골프 · '+hole.name,
       aim:current?.player.name+' 차례',
       flight:current?.player.name+(now < flightAt ? ' · 스윙' : progress>=(current?.path?.landingIndex||Infinity)?' · 착지':' · 볼 추적'),
-      review:celebration || (current?.path?.result==='penalty'?'해저드 · +1타':'샷 결과'),
+      review:celebration || (current?.pickup?'더블 파 · 픽업':current?.path?.result==='penalty'?'해저드 · +1타':'샷 결과'),
       card:'홀 스코어'
     })[phase]
     if(current&&['aim','flight','review'].includes(phase))banner.prepend(avatarIcon(current.player.avatar))
@@ -422,10 +437,12 @@ export function createGame(ctx) {
         update()
       }
       for (const state of statesInFlight) {
-        if(now < flightAt)continue
+        if(now < flightAt+contactHoldMs)continue
         const points = state.path.points
         const near=distanceToCup(hole,state.display)<20
-        const rate=shotPlaybackRate(state.club,distanceToCup(hole,state.shotStart),points.length,near)
+        const baseRate=shotPlaybackRate(state.club,distanceToCup(hole,state.shotStart),points.length,near)
+        const landing=state.path.landingIndex
+        const rate=landingPlayed?Math.max(baseRate,(points.length-1-landing)/500):baseRate
         progress+=Math.max(0,frameMs)*rate
         state.pathIndex = clamp(Math.floor(progress),0,points.length-1)
         state.display = points[state.pathIndex]

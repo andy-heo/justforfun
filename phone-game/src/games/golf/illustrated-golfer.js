@@ -77,7 +77,7 @@ export function makeIllustratedGolfer(sheet,fabric,trousers,color,index) {
     const scaled = putting ? pose*.76 : pose
     let frame=scaled>.61 ? 2 : scaled>.17 ? 1 : scaled<-.24 && !putting ? 5 : scaled<-.08 ? 4 : 0
     if (contact && scaled>.04 && scaled<.58 && !putting) frame=3
-    if (contact && scaled<=.04 && scaled>=-.24) frame=4
+    if (contact && scaled<=.04) frame=4
     if (reaction>.68) frame=6
     if (reaction<-.38) frame=7
     uniforms.frame.value=frame
