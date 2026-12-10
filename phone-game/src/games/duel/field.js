@@ -10,6 +10,41 @@ function mesh(parent, geometry, material, x, y, z) {
 }
 
 const painted = map => new T.MeshBasicMaterial({ map, alphaTest: .43, side: T.DoubleSide, toneMapped: false });
+const white = new T.Color(0xffffff);
+
+function lineGlow() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 2;
+  const ctx = canvas.getContext('2d');
+  const fade = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  fade.addColorStop(0, '#ffffff00');
+  fade.addColorStop(.5, '#ffffff');
+  fade.addColorStop(1, '#ffffff00');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return new T.CanvasTexture(canvas);
+}
+
+function floorLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 106;
+  const ink = canvas.getContext('2d');
+  ink.fillStyle = '#0a2531';
+  ink.fillRect(4, 4, 248, 98);
+  ink.strokeStyle = '#f6f5f0';
+  ink.lineWidth = 5;
+  ink.strokeRect(6, 6, 244, 94);
+  ink.fillStyle = '#fff';
+  ink.font = '900 57px "Malgun Gothic", "Noto Sans CJK KR", sans-serif';
+  ink.textAlign = 'center';
+  ink.textBaseline = 'middle';
+  ink.fillText('안전선', 128, 55);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  return map;
+}
 
 export function makeField(scene, art) {
   const deck = new T.Group();
@@ -25,12 +60,15 @@ export function makeField(scene, art) {
   mesh(deck, new T.BoxGeometry(11.82, .10, 4.02), hull, 0, -.69, 0);
   mesh(deck, new T.PlaneGeometry(11.62, 3.76), wood, 0, .01, 0).rotation.x = -Math.PI / 2;
   mesh(deck, new T.PlaneGeometry(2.78, 2.78), painted(art.mark), 0, .021, 0).rotation.x = -Math.PI / 2;
-  const stripe = new T.PlaneGeometry(.77, 3.75);
+  const stripe = new T.PlaneGeometry(.27, 3.75);
   const beam = new T.BoxGeometry(11.55, .045, .061);
   const flags = [];
   const boundaries = [];
   const safetyBacking = new T.MeshBasicMaterial({ color: '#241a19', toneMapped: false });
-  const dangerPaint = new T.MeshBasicMaterial({ color: '#ff9e3d', transparent: true, opacity: .44, depthWrite: false });
+  const labelMap = floorLabel();
+  const glowMap = lineGlow();
+  const labelPaint = painted(labelMap);
+  const dangerPaint = new T.MeshBasicMaterial({ color: '#ff9e3d', transparent: true, opacity: .27, depthWrite: false });
   const wavePaint = new T.MeshBasicMaterial({ map: art.ripple, color: '#81faff', blending: T.AdditiveBlending,
     transparent: true, depthWrite: false, toneMapped: false });
   const waves = [];
@@ -40,22 +78,25 @@ export function makeField(scene, art) {
   const helmMaterial = painted(art.plaque);
   const buoyGeo = new T.PlaneGeometry(.67, 1.0);
   for (const side of [-1, 1]) {
-    const edge = mesh(deck, stripe, tread, side * 5.42, .023, 0);
+    const edge = mesh(deck, stripe, tread, side * 5.675, .023, 0);
     edge.rotation.x = -Math.PI / 2;
     const rail = new T.Group();
     deck.add(rail);
     const color = side < 0 ? '#ffd34e' : '#61fff1';
     const safetyPaint = new T.MeshBasicMaterial({ color, toneMapped: false });
-    mesh(rail, new T.BoxGeometry(.32, .025, 3.84), safetyBacking, 0, .045, 0);
-    const safety = mesh(rail, new T.PlaneGeometry(.18, 3.80), safetyPaint, 0, .062, 0);
+    const halo = new T.MeshBasicMaterial({ color, map: glowMap, transparent: true, opacity: .25, depthWrite: false, toneMapped: false });
+    mesh(rail, new T.PlaneGeometry(.44, 3.84), halo, 0, .055, 0).rotation.x = -Math.PI / 2;
+    mesh(rail, new T.BoxGeometry(.205, .024, 3.82), safetyBacking, 0, .047, 0);
+    const safety = mesh(rail, new T.PlaneGeometry(.15, 3.80), safetyPaint, 0, .064, 0);
     safety.rotation.x = -Math.PI / 2;
-    mesh(rail, new T.BoxGeometry(.31, .115, .055), safetyPaint, 0, -.008, 1.94);
+    mesh(rail, new T.BoxGeometry(.22, .10, .055), safetyPaint, 0, -.008, 1.94);
+    mesh(rail, new T.PlaneGeometry(1.04, .63), labelPaint, side * -.96, .071, 1.28).rotation.x = -Math.PI / 2;
     const danger = mesh(deck, new T.PlaneGeometry(1, 3.79), dangerPaint, 0, .051, 0);
     danger.rotation.x = -Math.PI / 2;
     const wave = mesh(deck, new T.PlaneGeometry(1.25, 3.7), wavePaint, 0, .051, 0);
     wave.rotation.x = -Math.PI / 2;
     wave.renderOrder = 2;
-    boundaries.push({ side, rail, danger, safetyPaint, color });
+    boundaries.push({ side, rail, danger, safetyPaint, halo, color });
     waves.push({ side, wave });
     mesh(deck, beam, brass, 0, -.17, side * 2.02);
     mesh(deck, new T.CylinderGeometry(.044, .094, 2.16, 10), hull, side * 5.65, 1.07, -1.87);
@@ -76,16 +117,18 @@ export function makeField(scene, art) {
     mesh(deck, new T.CylinderGeometry(.072, .072, .15, 8), glow, side * 5.68, .36, -1.59);
     mesh(deck, new T.ConeGeometry(.105, .09, 8), brass, side * 5.68, .46, -1.59);
   }
-  return { flags, boundaries, waves, wavePaint, deck };
+  return { flags, boundaries, waves, wavePaint, deck, dispose() { labelMap.dispose(); glowMap.dispose(); } };
 }
 
 export function drawBoundaries(field, round, phase) {
   const sinceStep = round.time % 8;
   const moving = round.current === 1 && round.time >= 8 && sinceStep < .5;
-  const progress = moving ? 1 - (1 - sinceStep / .5) ** 3 : 1;
+  const slide = moving ? sinceStep / .5 : 1;
+  const progress = slide * slide * (3 - 2 * slide);
   const edge = round.edge + (1 - progress) * .45;
-  for (const { side, rail, danger, safetyPaint, color } of field.boundaries) {
-    safetyPaint.color.set(moving && Math.floor(sinceStep * 12) % 2 === 0 ? '#ffffff' : color);
+  for (const { side, rail, danger, safetyPaint, halo, color } of field.boundaries) {
+    safetyPaint.color.set(color).lerp(white, moving ? .76 * (1 - slide) : .12 * (1 + Math.sin(round.time * 2.3)));
+    halo.opacity = moving ? .55 * (1 - slide) + .16 : .16 + .07 * (1 + Math.sin(round.time * 2.3));
     rail.position.x = side * edge;
     const width = Math.max(.05, 5.81 - edge);
     danger.scale.x = width;

@@ -76,7 +76,7 @@ export function decorateResults(winner, mode, portraitUrl, tiebreak) {
     const list = screen.querySelector('.podium-list');
     if (!hero || !list || hero.classList.contains('duel-score-art')) return;
     hero.classList.add('duel-score-art');
-    if (list.querySelector('[data-winner]')) {
+    if (mode === 'solo' || list.querySelector('[data-winner]')) {
       const portrait = document.createElement('img');
       portrait.src = portraitUrl ?? podiumArt[sheetFor(winner?.color ?? '#35c9a5')];
       portrait.alt = '';
@@ -102,6 +102,11 @@ export function decorateResults(winner, mode, portraitUrl, tiebreak) {
       if (!item.querySelector('.podium-rank')) item.classList.add('duel-unranked');
     }
     if (mode === 'solo') {
+      const recap = hero.querySelector('.finish-recap');
+      const streak = recap ?? document.createElement('p');
+      streak.className = 'duel-solo-streak';
+      streak.textContent = `${winner.stats.wins}연승 기록`;
+      if (!recap) hero.querySelector('.intro').append(streak);
       const retry = screen.querySelector('.result-actions button');
       if (retry) retry.textContent = '다시 도전';
     }

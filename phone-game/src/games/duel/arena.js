@@ -382,8 +382,8 @@ export function arena(canvas, presentation) {
   resize();
 
   return {
-    portrait() {
-      const model = models[0];
+    portrait(index, challenger) {
+      const model = models[index];
       if (canvas.dataset.art !== 'ready' || !model.root.visible) return;
       const portrait = document.createElement('canvas');
       portrait.width = 384;
@@ -393,6 +393,13 @@ export function arena(canvas, presentation) {
 
       const studio = new T.Scene();
       const lens = new T.PerspectiveCamera(37, canvas.width / canvas.height, .1, 20);
+      if (challenger) {
+        model.paint(challenger.entry.color);
+        model.armor.color.setScalar(1);
+        model.flashBlock(0, shieldContact);
+        model.pose({ ...challenger, attack: null, guard: null, stagger: 0, dodgedUntil: 0 },
+          2, 0, 0, 0, challenger.entry.stats.wins > 0, 2, false);
+      }
       const { x, y, z } = model.root.position;
       lens.position.set(x, y + 1.72, z + 6.95);
       lens.lookAt(x, y + 1.68, z);
@@ -561,6 +568,7 @@ export function arena(canvas, presentation) {
       geometry.forEach(item => item.dispose());
       materials.forEach(item => item.dispose());
       art.dispose();
+      field.dispose();
       bloom.dispose();
       output.dispose();
       composer.dispose();

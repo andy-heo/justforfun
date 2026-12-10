@@ -121,7 +121,11 @@ export function createGame(ctx) {
     if (done) return;
     done = true;
     const ranked = standings();
-    const portrait = !ctx.demo && phase === 'finale' ? display.portrait?.() : undefined;
+    const solo = mode === 'solo';
+    const featured = solo ? entries[0] : overall ?? ranked[0];
+    const fighter = round?.fighters.find(item => item.entry === featured);
+    const portrait = !ctx.demo && fighter && (solo || phase === 'finale') ?
+      display.portrait?.(round.fighters.indexOf(fighter), solo ? fighter : null) : undefined;
     ctx.finish(entries.map(entry => {
       const { id, stats: record } = entry;
       const rank = ranked.indexOf(entry);
@@ -134,7 +138,7 @@ export function createGame(ctx) {
           mode === 'solo' ? `${record.wins}연승 · 반격 ${record.counters}회` : `${record.wins}승 · 반격 ${record.counters}회`
       };
     }));
-    if (!ctx.demo) decorateResults(overall ?? ranked[0], mode, portrait, mode === 'ladder' ? leagueTiebreak(ranked) : null);
+    if (!ctx.demo) decorateResults(featured, mode, portrait, mode === 'ladder' ? leagueTiebreak(ranked) : null);
   }
 
   function finale(now) {

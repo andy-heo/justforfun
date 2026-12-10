@@ -269,5 +269,10 @@
 .duel-tiebreak {display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#f0f4ff;font-weight:750}
 .duel-tiebreak strong {padding:4px 8px;border:1px solid #ecd78b;border-radius:7px;color:#ffeb9d;background:#322d27}
 .duel-tiebreak small {flex-basis:100%;font:inherit}
+.duel-solo-streak {
+  width:max-content;max-width:100%;margin:.7em 0 0;padding:.4em .68em;
+  border:1px solid #eacf79;border-radius:8px;background:#362c27;color:#ffea9e;
+  font-size:clamp(16px,1.45vw,28px);font-weight:800;
+}
 .duel-queue li {font-size:clamp(12px,1.2vw,18px)}
 .duel-message[data-impact=block] {color:#effcff;background:#103963;border:2px solid #9cf5ff}
