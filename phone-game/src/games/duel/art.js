@@ -15,6 +15,9 @@ const urls = {
   mint: new URL('./assets/robot-mint.webp', import.meta.url).href,
   coral: new URL('./assets/robot-coral.webp', import.meta.url).href,
   blue: new URL('./assets/robot-blue.webp', import.meta.url).href,
+  buckler: new URL('./assets/kit-buckler.webp', import.meta.url).href,
+  pauldron: new URL('./assets/kit-pauldron.webp', import.meta.url).href,
+  fin: new URL('./assets/kit-fin.webp', import.meta.url).href,
   block: new URL('./assets/block.webp', import.meta.url).href,
   hit: new URL('./assets/hit.webp', import.meta.url).href,
   splash: new URL('./assets/splash.webp', import.meta.url).href,
@@ -65,7 +68,7 @@ export function flatImage(key) {
   return image;
 }
 
-export function decorateResults(winner, mode) {
+export function decorateResults(winner, mode, portraitUrl) {
   const screen = document.querySelector('[data-scene="results"]:has(.result-hero)');
   if (!screen) return;
   const decorate = () => {
@@ -76,7 +79,7 @@ export function decorateResults(winner, mode) {
     const card = list.querySelector('[data-winner]');
     if (card) {
       const portrait = document.createElement('img');
-      portrait.src = podiumArt[sheetFor(winner?.color ?? '#35c9a5')];
+      portrait.src = portraitUrl ?? podiumArt[sheetFor(winner?.color ?? '#35c9a5')];
       portrait.alt = '';
       portrait.className = 'duel-result-portrait';
       card.append(portrait);

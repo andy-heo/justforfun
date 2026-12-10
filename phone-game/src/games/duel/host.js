@@ -27,7 +27,8 @@ export function createGame(ctx) {
   const clean = ctx.presentation === 'hero' || ctx.presentation === 'clean';
   const entries = ctx.players.map(player => ({
     player, id: player.id, name: ctx.demo ? '노을' : player.name, avatar: player.avatar, color: player.color, stats: stats(),
-    cal: calibration(), detector: newDetector(), bot: ctx.demo, lastCheer: -Infinity, touchSerial: 0, kit: 0, played: 0, predictions: 0
+    cal: calibration(), detector: newDetector(), bot: ctx.demo, lastCheer: -Infinity, touchSerial: 0,
+    kit: ctx.demo ? 3 : 0, played: 0, predictions: 0
   }));
   const bots = botNames.map((name, rank) => ({
     id: name, name, rank, avatar: ['frog', 'owl', 'bear'][rank],
@@ -120,6 +121,7 @@ export function createGame(ctx) {
     if (done) return;
     done = true;
     const ranked = standings();
+    const portrait = !ctx.demo && phase === 'finale' ? display.portrait?.() : undefined;
     ctx.finish(entries.map(entry => {
       const { id, stats: record } = entry;
       const rank = ranked.indexOf(entry);
@@ -132,7 +134,7 @@ export function createGame(ctx) {
           mode === 'solo' ? `${record.wins}연승 · 반격 ${record.counters}회` : `${record.wins}승 · 반격 ${record.counters}회`
       };
     }));
-    if (!ctx.demo) decorateResults(overall ?? ranked[0], mode);
+    if (!ctx.demo) decorateResults(overall ?? ranked[0], mode, portrait);
   }
 
   function finale(now) {

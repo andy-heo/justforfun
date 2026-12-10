@@ -11,6 +11,7 @@ import { combat } from './tuning.js';
 
 const V = (x, y, z) => new T.Vector3(x, y, z);
 const Y = V(0, 1, 0);
+const silver = new T.Color(0xffffff);
 const limit = (n, l = 0, h = 1) => Math.max(l, Math.min(h, n));
 
 function part(parent, geometry, material, x = 0, y = 0, z = 0, shadow = true) {
@@ -56,19 +57,21 @@ function robot(scene, art) {
   const legs = [limb(.51, .51, true, -1), limb(.51, .51, true, 1)];
   const crusher = new T.Group();
   const swift = new T.Group();
-  const ward = new T.Group();
   body.add(crusher, swift);
-  arms[0].extremity.add(ward);
+  const equipment = ['pauldron', 'fin', 'buckler'].map(key => new T.MeshBasicMaterial({
+    map: art[key], alphaTest: .4, side: T.DoubleSide, toneMapped: false
+  }));
+  const shoulders = arms.map((_, i) => {
+    const shoulder = part(crusher, new T.PlaneGeometry(.52, .354), equipment[0]);
+    shoulder.scale.x = i ? 1 : -1;
+    return shoulder;
+  });
   for (const side of [-1, 1]) {
-    const shoulder = sprite(crusher, 2, .48, .49, side * .54, 1.65, .11, true);
-    shoulder.rotation.z = side * .49;
-    const fin = sprite(swift, 6, .17, .56, side * .36, 1.74, -.03, true);
-    fin.rotation.z = side * .33;
+    const fin = part(swift, new T.PlaneGeometry(.34, .324), equipment[1], side * .37, 1.69, -.10);
+    fin.scale.x = side;
   }
-  const shield = sprite(ward, 1, .61, .68, -.13, .045, .11, false);
-  shield.rotation.z = .17;
-  shield.visible = false;
-  const styles = [null, crusher, swift, ward];
+  const shield = part(body, new T.PlaneGeometry(.44, .525), equipment[2]);
+  const styles = [null, crusher, swift, shield];
   const weapon = new T.Group();
   arms[1].extremity.add(weapon);
   sprite(weapon, 8, .238, 1.265, 0, .508, -.016, false, weaponArt);
@@ -76,6 +79,7 @@ function robot(scene, art) {
 
   function paint(color) {
     armor.map = art[sheetFor(color)];
+    for (const material of equipment) material.color.set(color).lerp(silver, .19);
   }
 
   const jointBasis = new T.Matrix4();
@@ -156,13 +160,34 @@ function robot(scene, art) {
     }
     hand.y += wobble * .18 + fall * .26 + (won ? .24 : 0);
     hand.x += fall * Math.sin(fall * 9) * .27;
-    if (won) theta = 1.23 + Math.sin(entrance * 5) * .19;
+    if (won) theta = Math.PI / 2 - dir * (.34 - Math.sin(entrance * 5) * .19);
     if (seated) { theta = .17; hand.y = 1.16; }
     if (entrance < 1.05) theta -= (1 - limit(entrance / 1.05)) * Math.PI * 1.15;
     aim(arms[1], V(.43, 1.61 + breathing, 0), hand, V(.56, -.5, -.5));
+    const braced = fighter.guard !== null && !won;
+    const shieldArm = styles[fighter.entry.kit] === shield;
+    const brace = shieldArm && braced ? 1 : 0;
     aim(arms[0], V(-.43, 1.61 + breathing, 0),
-      V(-.44 - fall * .31 - lunge * .12, 1.17 + wobble * .3 + fall * .6 + (won ? .32 : 0), .31),
+      V((shieldArm ? -.60 : -.44) - fall * .31 - lunge * .12 + dir * brace * .07,
+        1.17 + wobble * .3 + fall * .6 + (won ? .32 : 0) + brace * .19, .31 + brace * .14),
       V(-.5, -.7, -.5));
+    if (crusher.visible) {
+      shoulders.forEach((shoulder, i) => {
+        const side = i ? 1 : -1;
+        shoulder.position.copy(arms[i].proximal.position);
+        shoulder.position.x += side * .085;
+        shoulder.position.y += .014;
+        shoulder.position.z += .109;
+        shoulder.rotation.z = side * -.14 + arms[i].proximal.rotation.z * .10;
+      });
+    }
+    if (shield.visible) {
+      shield.position.copy(arms[0].distal.position).lerp(arms[0].extremity.position, .52);
+      shield.position.x += dir * .09;
+      shield.position.z += .12;
+      shield.rotation.set(-.05 - brace * .10, dir * (.13 + brace * .23), -dir * (.12 - brace * .08));
+      shield.scale.x = dir;
+    }
     arms[1].extremity.quaternion.setFromUnitVectors(Y, V(dir * Math.cos(theta), Math.sin(theta), .10).normalize());
   }
   return { root, paint, pose, armor, id: null };
@@ -171,7 +196,7 @@ function robot(scene, art) {
 export function arena(canvas, presentation) {
   let renderer;
   try {
-    renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
   } catch {
     const flat = canvas.getContext('2d');
     const deckArt = flatImage('deck');
@@ -332,6 +357,36 @@ export function arena(canvas, presentation) {
   resize();
 
   return {
+    portrait() {
+      const model = models[0];
+      if (canvas.dataset.art !== 'ready' || !model.root.visible) return;
+      const portrait = document.createElement('canvas');
+      portrait.width = 384;
+      portrait.height = 512;
+      const ctx = portrait.getContext('2d');
+      if (!ctx) return;
+
+      const studio = new T.Scene();
+      const lens = new T.PerspectiveCamera(37, canvas.width / canvas.height, .1, 20);
+      const { x, y, z } = model.root.position;
+      lens.position.set(x, y + 1.72, z + 6.95);
+      lens.lookAt(x, y + 1.68, z);
+      studio.add(model.root);
+      renderer.setClearAlpha(0);
+      try {
+        renderer.render(studio, lens);
+        const crop = Math.min(canvas.width, canvas.height * portrait.width / portrait.height);
+        const scale = portrait.height / canvas.height;
+        ctx.drawImage(canvas, (canvas.width - crop) / 2, 0, crop, canvas.height,
+          (portrait.width - crop * scale) / 2, 0, crop * scale, portrait.height);
+        return portrait.toDataURL('image/png');
+      } catch {
+        return undefined;
+      } finally {
+        renderer.setClearAlpha(1);
+        scene.add(model.root);
+      }
+    },
     impact(kind, receiver, line = 0) {
       effectAt = performance.now();
       effectKind = kind;
