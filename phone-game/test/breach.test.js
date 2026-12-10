@@ -90,6 +90,63 @@ test('혼자 시작하면 돌격 로봇 한 대가 나오고 15초 동안 버틸
   }
 });
 
+test('보통 난이도 혼자서는 다음 층에 오르기 전에 실드를 두 칸 충전해요', () => {
+  function finishWave(count, difficulty, floor, wave, hp) {
+    const mission = createMission(Array.from({ length: count }, (_, i) => i), { difficulty });
+    mission.floor = floor;
+    mission.wave = wave;
+    advance(mission, travelTime(mission) + .01);
+    const [player] = mission.players;
+    player.hp = hp;
+    player.ammo = 3;
+    mission.targets.forEach((target) => { target.hp = 0; });
+    const [event] = advance(mission, .01);
+    assert.equal(event.type, 'zone');
+    assert.equal(player.ammo, 3);
+    assert.equal(mission.reserve, mission.settings.reserve);
+    return [player.hp, event.shieldRecharge];
+  }
+
+  for (const floor of [0, 1, 2]) {
+    assert.deepEqual(finishWave(1, 'normal', floor, 1, 2), [4, true]);
+  }
+  assert.deepEqual(finishWave(1, 'normal', 2, 1, 4), [5, false]);
+  assert.deepEqual(finishWave(1, 'normal', 2, 0, 2), [3, false]);
+  assert.deepEqual(finishWave(1, 'normal', 3, 1, 2), [3, false]);
+  for (const count of [2, 3, 4]) {
+    assert.deepEqual(finishWave(count, 'normal', 2, 1, 2), [3, false]);
+  }
+  for (const difficulty of ['easy', 'hard']) {
+    assert.deepEqual(finishWave(1, difficulty, 2, 1, 2), [3, false]);
+  }
+});
+
+test('보통 난이도 혼자서는 옥상 코어 발사 뒤에 0.6초를 더 얻어요', () => {
+  function coreCooldown(count, difficulty) {
+    const mission = createMission(Array.from({ length: count }, (_, i) => i), { difficulty });
+    mission.floor = 3;
+    mission.wave = 1;
+    advance(mission, travelTime(mission) + .01);
+    const [core] = mission.targets;
+    const [warning] = advance(mission, core.attack - core.windup + .01);
+    assert.equal(warning.type, 'warning');
+    assert.equal(warning.target, core);
+    const [shot] = advance(mission, core.windup + .01);
+    assert.equal(shot.type, 'damage');
+    assert.equal(shot.target, core);
+    return core.attack - (mission.clock - mission.phaseAt);
+  }
+
+  const normalParty = coreCooldown(2, 'normal');
+  for (const count of [3, 4]) {
+    assert.equal(coreCooldown(count, 'normal'), normalParty);
+  }
+  assert.ok(Math.abs(coreCooldown(1, 'normal') - normalParty - .6) < 1e-9);
+  for (const difficulty of ['easy', 'hard']) {
+    assert.equal(coreCooldown(1, difficulty), coreCooldown(2, difficulty));
+  }
+});
+
 test('돌격 로봇은 진입과 엄폐 사이에 깊이도 이동하고 드론은 옥상에서 선회해요', () => {
   const [runner] = encounter(0, 0, 1, 'normal');
   const pose = (age) => characterMotion(runner, 0, 0, age, age);

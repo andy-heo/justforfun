@@ -244,7 +244,7 @@ export function createGame(ctx) {
     }
     if (event.type === 'zone') {
       audio.play('wave');
-      players.forEach((p) => tell(p, 'cover', { zone: true }));
+      players.forEach((p) => tell(p, 'cover', { zone: true, shieldRecharge: event.shieldRecharge }));
       return;
     }
     if (!player) return;
