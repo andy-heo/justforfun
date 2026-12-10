@@ -34,8 +34,9 @@ export function roomLeader(history, game, variant) {
 
 export function sharedRoomRounds(history, formatForGame) {
   return history.slice(-16).map((round) => {
-    const { game, gameId, winner, holder, team } = round;
-    return { game, gameId, winner, holder, score: roomRoundScore(round, formatForGame?.(gameId)), ...(team ? { team } : {}) };
+    const { game, gameId, winner, holder, team, winnerHeadline } = round;
+    return { game, gameId, winner, holder, score: roomRoundScore(round, formatForGame?.(gameId)),
+      ...(team ? { team } : {}), ...(winnerHeadline ? { winnerHeadline } : {}) };
   });
 }
 
@@ -47,7 +48,7 @@ export function roomRoundScore(round, format) {
 export function roomRoundText(round, format) {
   const score = roomRoundScore(round, format);
   if (round.team) return [round.team.headline, score, round.team.grade].filter(Boolean).join(' · ');
-  const name = round.winner || round.holder;
+  const name = round.winnerHeadline || round.winner || round.holder;
   return name ? [name, score].filter(Boolean).join(' · ') : '연습 라운드';
 }
 

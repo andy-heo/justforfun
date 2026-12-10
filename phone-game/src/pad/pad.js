@@ -939,9 +939,9 @@ function renderResults() {
     if (canClaim) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
-        const { game, variant, run, roundKey, result, unavailable, team } = data;
+        const { game, variant, run, roundKey, result, unavailable, team, winnerHeadline } = data;
         try {
-          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, team, at: Date.now() }));
+          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, team, winnerHeadline, at: Date.now() }));
         } catch {}
       };
       card.append(login);
@@ -955,9 +955,11 @@ function renderResults() {
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
   const won = row?.competitive && row.rank === 1;
   const parStanding = tone ? scoreStandingText(rank, row.score, entry.score) : null;
-  const line = data.team?.headline ?? (won ? (row.tied ? '공동 1위예요!' : '이겼어요!')
-    : parStanding ?? partial?.headline ?? (row?.competitive && row.rank ? '다음 판도 함께해요'
-      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요'));
+  let line = Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요';
+  if (data.team) line = data.team.headline;
+  else if (won) line = data.winnerHeadline ?? (row.tied ? '공동 1위예요!' : '이겼어요!');
+  else if (parStanding || partial) line = parStanding ?? partial.headline;
+  else if (row?.competitive && row.rank) line = data.winnerHeadline ? rank : '다음 판도 함께해요';
   const art = gameBanner(entry, title(line, entry.title));
   if (data.team) addTeamVerdict(art, data.team, entry);
   if (won) {

@@ -52,6 +52,11 @@ The lobby already renders the full room roster, identities, ready states and the
 instructions from the manifest. Use `lobby.js` for game-specific options and previews. A
 second set of seats in the hook duplicates the shared roster.
 
+For a competitive crew race, use `ctx.finish(results, { winnerHeadline: '하늘 · 노을 팀이 이겼어요!' })`.
+The host, winners' phones and room history use the headline when there is a winner. Each card
+keeps its own placing, so crewmates can still share `공동 1위`. Other phones show their place.
+Use 1–40 characters of plain text on a single line. A team verdict takes precedence.
+
 For a co-op finish, pass the team verdict alongside the individual results:
 
 ```js

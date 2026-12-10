@@ -86,6 +86,7 @@ let run = recovered?.run ?? 0;
 let racers = [];
 let resultRows = [];
 let roundTeam = null;
+let roundWinnerHeadline = null;
 let gameInstance;
 let gameListeners = new Set();
 let endListeners = new Set();
@@ -223,6 +224,7 @@ function snapshot(player) {
   if (phase === 'results') {
     scene.result = resultRows.find((row) => row.playerId === player.id) ?? null;
     if (roundTeam) scene.team = roundTeam;
+    if (roundWinnerHeadline) scene.winnerHeadline = roundWinnerHeadline;
     scene.roundKey = roundKey;
     scene.posting = posting;
     scene.unavailable = resultsUnavailable;
@@ -666,7 +668,7 @@ function historyCard() {
   else {
     const name = last.winner || last.holder;
     const format = scoreFormat(last.gameId);
-    const current = element('p', '', !last.team && name
+    const current = element('p', '', !last.team && !last.winnerHeadline && name
       ? name + ' · ' + last.game + ' ' + roomRoundScore(last, format)
       : last.game + ' · ' + roomRoundText(last, format));
     section.append(current);
@@ -1363,7 +1365,7 @@ function goHome() {
 
 function captureHostState() {
   return {
-    game: game.id, phase, demo, run, roundKey, resultRows, roundTeam, resultsUnavailable, roundAccent,
+    game: game.id, phase, demo, run, roundKey, resultRows, roundTeam, roundWinnerHeadline, resultsUnavailable, roundAccent,
     racers: racers.map(({ id }) => id),
     players: [...new Set([...markedPlayers(), ...racers])].filter(({ id }) => id > 0)
       .map(({ id, tab, slot, nickname, avatarChoice, role, calibration, ready, epoch }) =>
@@ -1390,6 +1392,7 @@ function restoreHostScene(saved) {
   } else if (saved.phase === 'results') {
     ({ resultRows, roundKey, resultsUnavailable, roundAccent } = saved);
     roundTeam = saved.roundTeam ?? null;
+    roundWinnerHeadline = saved.roundWinnerHeadline ?? null;
     resultsShownAt = performance.now() - 4000;
     changeScene('results');
     renderResults();
@@ -1411,7 +1414,7 @@ async function showResults(rows, options) {
   changeScene('results');
   resultsShownAt = performance.now();
   disposeGame();
-  ({ rows: resultRows, team: roundTeam } = finishRound(racers, rows, game.score.better, options));
+  ({ rows: resultRows, team: roundTeam, winnerHeadline: roundWinnerHeadline } = finishRound(racers, rows, game.score.better, options));
   const winners = roundWinners(resultRows);
   const winner = winners.length ? players.get(winners[0].playerId) : null;
   const leader = !roundTeam && resultRows.find(({ score }) => Number.isFinite(score));
@@ -1423,7 +1426,8 @@ async function showResults(rows, options) {
     holder: leader ? players.get(leader.playerId).name : '',
     scoreValue: leader?.score ?? null,
     score: leader ? scoreText(leader.score, game.score) : roundTeam?.score != null ? scoreText(roundTeam.score, game.score) : '',
-    ...(roundTeam ? { team: roundTeam } : {})
+    ...(roundTeam ? { team: roundTeam } : {}),
+    ...(roundWinnerHeadline ? { winnerHeadline: roundWinnerHeadline } : {})
   });
   if (winner) {
     const winningRun = run;
@@ -1522,7 +1526,7 @@ function renderResults() {
   const partial = partialResult(partialRow);
   let headline = hasScore ? '이번 기록을 확인해요' : '이번에는 기록이 없어요';
   if (roundTeam) headline = roundTeam.headline;
-  else if (champion) headline = winners.length > 1 ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!';
+  else if (champion) headline = roundWinnerHeadline ?? (winners.length > 1 ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!');
   else if (partial) {
     headline = partial.headline;
     if (resultRows.length > 1 && partialRow.place && resultRows.every(({ place }) => place !== null)) {

@@ -9,8 +9,15 @@ import { makeHull } from './hull.js';
 import { chips, nameOf, projectChips, raceStrip } from '../redlight/broadcast.js';
 import { signal } from '../redlight/feedback.js';
 
+function headlineName({ p }) {
+  const name = nameOf(p);
+  const letters = [...name];
+  return letters.length <= 14 ? name : letters.slice(0, 13).join('') + '…';
+}
+
 export function createGame(ctx) {
-  return round(ctx, game, { water: true, duration: rules.duration, setup({ world, entries, view, tone, cue, hud }) {
+  const roundContext = Object.create(ctx);
+  return round(roundContext, game, { water: true, duration: rules.duration, setup({ world, entries, view, tone, cue, hud }) {
     const course = courses[ctx.options.river] ?? courses.river;
     const riverX = s => center(s, course);
     const hazards = hazardsFor(course, ctx.demo ? 0 : Math.floor(Math.random() * 10000));
@@ -151,6 +158,12 @@ export function createGame(ctx) {
     }
 
     const placeOf = boat => 1 + boats.filter(other => compareBoats(other.state, boat.state) < 0).length;
+    roundContext.finish = (rows, options) => {
+      const leaders = boats.filter(boat => placeOf(boat) === 1);
+      if (boats.length < 2 || leaders.length !== 1) return ctx.finish(rows, options);
+      const names = leaders[0].crew.map(headlineName).join(' · ');
+      ctx.finish(rows, { ...options, winnerHeadline: `${names} 팀이 이겼어요!` });
+    };
     return {
       reset() {
         for (const b of boats) b.state = boatState(b.x);

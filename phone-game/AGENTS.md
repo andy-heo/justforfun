@@ -140,6 +140,11 @@ total such as `-2`, `0`, or `12`. The shell displays it as `−2`, `E`, or `+12`
   can supply `place` or `recap` for a neutral partial result headline, even in solo play.
   For example, with `place: 12` and `recap: '12대 중 12위 · 0.42 / 3 바퀴'`, the shell shows
   that standing above the lap progress. Omit both when there is no partial result.
+  Competitive games can pass `ctx.finish(results, { winnerHeadline: '하늘 · 노을 팀이 이겼어요!' })`.
+  Use 1–40 characters of plain text with no line breaks or control characters. The shell trims
+  the headline and shows it on the host, on the winners' phones and in the room history when
+  there is a winner. Other phones show their own place. Cards keep their existing place and tie labels.
+  A team verdict takes precedence over `winnerHeadline`.
   Co-op games can call `ctx.finish(results, { team: { outcome, headline, score, grade } })`.
   `outcome` is `'clear'`, `'failed'` or `'stopped'`. Use plain text for `headline` (1–40
   characters) and `grade` (1–4 characters or `null`), and a finite `score` or `null`.

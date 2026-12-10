@@ -1,5 +1,5 @@
 import { scoreText } from './record-format.js';
-import { rankRoundResults } from './room-history.js';
+import { rankRoundResults, roundWinners } from './room-history.js';
 import { element } from './ui.js';
 
 const outcomes = new Set(['clear', 'failed', 'stopped']);
@@ -11,14 +11,18 @@ export function finishRound(players, results, better, options) {
   const candidate = options?.team;
   if (!outcomes.has(candidate?.outcome) || !validText(candidate.headline, 40)
       || (candidate.score !== null && !Number.isFinite(candidate.score))
-      || (candidate.grade !== null && !validText(candidate.grade, 4))) return { team: null, rows };
+      || (candidate.grade !== null && !validText(candidate.grade, 4))) {
+    const headline = options?.winnerHeadline;
+    const winnerHeadline = validText(headline, 40) && roundWinners(rows).length ? headline.trim() : null;
+    return { team: null, winnerHeadline, rows };
+  }
   const team = {
     outcome: candidate.outcome, headline: candidate.headline.trim(), score: candidate.score,
     grade: candidate.grade?.trim() ?? null
   };
   const byPlayer = new Map(rows.map((row) => [row.playerId, row]));
   return {
-    team,
+    team, winnerHeadline: null,
     rows: players.map(({ id }) => ({ ...byPlayer.get(id), competitive: false, rank: null, place: null, tied: false }))
   };
 }
