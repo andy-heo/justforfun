@@ -7,3 +7,9 @@
 
 .orch-results[data-scene=results] .podium-detail { gap: 6px; }
 .orch-results[data-scene=results] .finish-recap { display: none; }
+
+.pad-content.orch-results[data-scene=results] > .game-banner {
+  flex-shrink: 0;
+  background-size: 100% auto;
+  background-position: center top;
+}
