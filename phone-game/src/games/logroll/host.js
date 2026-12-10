@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { round } from './round.js';
 import game from './game.js';
-import { rules, tilt, rollAt, stepBalance, balancer, clamp } from './logic.js';
+import { rules, tilt, rollAt, stepBalance, balancer, clamp, compareMatch } from './logic.js';
 import { Impulse } from './impulse.js';
 import { dressLake } from './lake.js';
 import { chips, nameOf, projectChips } from '../redlight/broadcast.js';
@@ -17,9 +17,11 @@ export function createGame(ctx) {
     let fallShot;
     let lastRoll = 0;
     let heat = 1;
+    let heatLeaders = [];
     let heatAt = 0;
     let stompOwner;
     let splashAt = -100;
+    let drawImpact = false;
     let splashRing, stompRing;
     const foam = [];
     if (world) {
@@ -82,6 +84,11 @@ export function createGame(ctx) {
       cue('input');
       signal(e.p, 'input');
     };
+    const stats = (e, t) => ({
+      wins: e.heatWins, stomps: e.stompPoints,
+      best: Math.floor(100 * Math.max(e.best, e.state.score === null ? t - Math.max(e.attemptAt, heatAt) : 0)) / 100,
+      balance: Math.round(100 * (1 - e.state.strain / Math.max(1, e.state.samples)))
+    });
     return {
       reset() { reset(); bump = 9.6; checked = false; endAt = Infinity; },
       event(e, event, t) {
@@ -99,7 +106,8 @@ export function createGame(ctx) {
       tick(t, dt, count) {
         const until = bump - t;
         const phaseAge = Math.max(0, t - heatAt);
-        const roll = rollAt(phaseAge) + .8 * Math.exp(-Math.max(0, t - jolted) * 2) * Math.sin((t - jolted) * 8) + wave;
+        const soloRamp = entries.length === 1 ? .54 + .46 * clamp((t-entries[0].attemptAt) / 5, 0, 1) : 1;
+        const roll = rollAt(phaseAge) * soloRamp + .8 * Math.exp(-Math.max(0, t - jolted) * 2) * Math.sin((t - jolted) * 8) + wave;
         lastRoll = roll;
         wave *= Math.pow(.06, dt);
         if (until < .54 && lastCall !== bump) {
@@ -128,12 +136,15 @@ export function createGame(ctx) {
             const measure = e => alive.length ? -e.state.risk - .1 * e.state.strain / Math.max(1, e.state.samples) : e.state.score;
             const best = Math.max(...contenders.map(measure));
             for (const e of alive) e.best = Math.max(e.best, phaseAge);
-            for (const e of contenders) if (best - measure(e) < .0001) e.heatWins++;
+            heatLeaders = contenders.filter(e => best - measure(e) < .0001);
+            for (const e of heatLeaders) e.heatWins++;
           }
         }
         if (t >= endAt && entries.length > 1 && heat < 3 && t < rules.duration - 6) {
           heat++;
           heatAt = t;
+          jolted = -100;
+          stompOwner = null;
           for (const e of entries) {
             e.state = balancer();
             e.dockAt = Infinity;
@@ -145,7 +156,7 @@ export function createGame(ctx) {
           cue('launch');
         }
         if (crest) { crest.visible = until < 2.8 && until > -.42; crest.position.z = -.8 - Math.max(0, until) * 2.5; }
-        view(endAt < Infinity ? (alive[0]?.p.name ?? '') + (alive.length ? ' 승리!' : '풍덩!') : until < .75 && until > -.35 ? '지금 뛰어요!' : until < 1.5 && until >= .75 ? '파도가 와요!' : t - jolted < 1.45 ? stompName + ' 쿵!' : '균형을 잡아요',
+        view(endAt < Infinity ? (heatLeaders.length ? heatLeaders.map(e => nameOf(e.p)).join(' · ') + ' 라운드 승리!' : '풍덩!') : until < .75 && until > -.35 ? '지금 뛰어요!' : until < 1.5 && until >= .75 ? '파도가 와요!' : t - jolted < 1.45 ? stompName + ' 쿵!' : '균형을 잡아요',
           entries.length > 1 ? heat + ' / 3 라운드 · ' + entries.map(e => nameOf(e.p) + ' ' + e.heatWins).join(' · ') : '기울여서 통나무 위에 버텨요');
         for (const e of entries) {
           const input = e.p.input;
@@ -200,6 +211,7 @@ export function createGame(ctx) {
               const { x, z } = e.actor.root.position;
               world.effects.burst(x, -.40, z, 'water', 64);
               splashAt = t;
+              drawImpact = true;
               splashRing.position.set(x, -.445, z);
             }
             if (e.landed !== e.state.hopAt && elapsed >= rules.hopTime && Number.isFinite(e.state.hopAt)) {
@@ -225,12 +237,22 @@ export function createGame(ctx) {
           stompRing.position.set(stompOwner?.actor?.root.position.x ?? 0, -.442, stompOwner?.actor?.root.position.z ?? 0);
           stompRing.scale.setScalar(.3 + pulseAge * 6);
           stompRing.material.opacity = .8 * (1-pulseAge);
+          if (pulseAge < .65) {
+            crest.visible = true;
+            crest.position.z = -.65;
+            crest.material.color.set('#ffdf9c');
+            crest.scale.x = 5.4 + pulseAge * 3;
+          } else {
+            crest.material.color.set('#b2fff3');
+            crest.scale.x = 5.4;
+          }
           const target = cut ? fallShot.actor.root.position : focus.set(0, 0, 0);
+
           world.camera.position.lerp(new T.Vector3(target.x + (cut ? 4.3 : (ctx.presentation === 'hero' ? 2.6 : 5.8) + Math.sin(t*.29)*1.4),
             cut ? 3.1 : 4.15 + Math.abs(roll)*.20, target.z + (cut ? 6.7 : 11.4)), Math.min(1, dt * (cut ? 6 : 3)));
           world.camera.lookAt(target.x, cut ? .48 : 1.5, target.z);
-          world.camera.rotateZ(clamp(roll * -.05 + wave * Math.sin(t*23)*.044, -.09, .09));
-          projectChips(plaques, world.camera);
+          world.camera.rotateZ(clamp(roll * -.05 + wave * Math.sin(t*23)*.044 + Math.max(0, .25-splashAge) * Math.sin(t*52) * .28, -.09, .09));
+          projectChips(plaques, world.camera, true, plate => !cut || plate.actor !== fallShot.actor);
           log.position.y = -.23 + wave * .2;
           for (const [i, f] of foam.entries()) {
             f.position.set(Math.sin(i * 83.7) * 7, -.47, (i % 2 ? -1 : 1) * (1 + ((t * .8 + i * .27) % 3)));
@@ -238,6 +260,10 @@ export function createGame(ctx) {
           }
         }
         return t >= endAt;
+      },
+      holdFrame(t) {
+        if (drawImpact) { drawImpact = false; return false; }
+        return !ctx.presentation && t - splashAt < .08;
       },
       podiumTitle(stars) {
         if (entries.length === 1) return entries[0].state.score !== null ? '세 번 모두 빠졌어요!' : '끝까지 버텼어요!';
@@ -257,12 +283,12 @@ export function createGame(ctx) {
         }
       },
       result(e, t) {
-        const balance = 1 - e.state.strain / Math.max(1, e.state.samples);
-        const best = Math.max(e.best, e.state.score === null ? t - Math.max(e.attemptAt, heatAt) : 0);
-        const recap = '최고 ' + best.toFixed(2) + '초 · 균형 ' + Math.round(balance * 100) + '% · 파도 ' + e.state.waves + '회';
+        const current = stats(e, t);
+        const recap = '최고 ' + current.best.toFixed(2) + '초 · 균형 ' + current.balance + '%';
         if (entries.length === 1) return { score: null, detail: recap, recap };
-        const score = e.heatWins * 1000 + e.stompPoints * 10 + Math.round(best * 10) / 100 + Math.round(balance * 99) / 10000;
-        return { score, detail: recap, recap: e.heatWins + '승 · 파도 도움 ' + e.stompPoints + '회 · ' + recap };
+        const place = 1 + entries.filter(other => compareMatch(stats(other, t), current) < 0).length;
+        return { score: current.wins, place, detail: recap,
+          recap: current.wins + '승 · ' + recap + ' · 쿵 도움 ' + current.stomps + '회' };
       },
       status(e, t) { return { lean: e.state.lean, roll: lastRoll, retries: e.retries, risk: e.state.risk, out: e.state.score !== null, bump: bump - t, stomp: Math.max(0, rules.stompCooldown + e.state.stompAt - t) }; }
     };

@@ -64,7 +64,10 @@ export function round(ctx, game, { duration, water, setup }) {
     if (done) return;
     done = true;
     cancelAnimationFrame(frame);
-    ctx.finish(podium?.rows ?? rowsAt(Math.min(duration, Math.max(0, (pausedAt ?? now()) - begin))));
+    const rows = podium?.rows ?? rowsAt(Math.min(duration, Math.max(0, (pausedAt ?? now()) - begin)));
+    const team = gameRound.team?.(podium !== null);
+    if (team) ctx.finish(rows, { team });
+    else ctx.finish(rows);
   }
   function rowsAt(t) {
     const rows = entries.map(e => ({ playerId: e.p.id, ...gameRound.result(e, t) }));
@@ -75,16 +78,17 @@ export function round(ctx, game, { duration, water, setup }) {
     const rows = rowsAt(scoreAt);
     const scores = rows.map(row => row.score).filter(Number.isFinite);
     const best = game.score.better === 'lower' ? Math.min(...scores) : Math.max(...scores);
-    const stars = entries.filter((e, i) => rows[i].score === best);
+    const stars = entries.filter((e, i) => rows[i].place === 1 || rows[i].place === undefined && rows[i].score === best);
     podium = { at: t, rows, stars };
     for (const e of stars) {
       if (!e.actor) continue;
       const point = e.actor.root.getWorldPosition(e.actor.root.position.clone());
       world.effects.burst(point.x, point.y + .8, point.z, 'cheer', 16);
     }
-    playCue(ctx.audio, (gameRound.success?.() ?? !!stars.length) ? 'win' : 'miss');
+    const successful = gameRound.success?.() ?? !!stars.length;
+    playCue(ctx.audio, successful ? 'win' : 'miss');
     for (const e of entries) e.p.send?.({ type: 'status', count: 0, ...gameRound.status(e, scoreAt), closed: true });
-    for (const e of entries) signal(e.p, stars.includes(e) ? 'win' : 'miss');
+    for (const e of entries) signal(e.p, successful && stars.includes(e) ? 'win' : 'miss');
   }
   const stop = ctx.onEnd(finish);
   const off = ctx.onPadEvent((player, event) => {
@@ -141,7 +145,7 @@ export function round(ctx, game, { duration, water, setup }) {
       for (const entry of entries) entry.p.send({ type: 'status', count, ...gameRound.status(entry, elapsed) });
       broadcast = t + .12;
     }
-    world?.render(dt);
+    if (!gameRound.holdFrame?.(seconds)) world?.render(dt);
     if (!ctx.demo && (ended || seconds >= duration)) celebrate(t, Math.min(duration, seconds));
     if (ctx.demo && seconds >= duration) {
       begin = t;

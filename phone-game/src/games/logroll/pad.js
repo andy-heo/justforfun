@@ -2,6 +2,7 @@ import '../../platform/pixel.css';
 import '../redlight/style.css';
 import { avatarIcon } from '../../platform/player-avatar.js';
 import { nameOf } from '../redlight/broadcast.js';
+import { rules } from './logic.js';
 import { vibrate } from '../redlight/feedback.js';
 
 export function createPad(ctx) {
@@ -14,6 +15,11 @@ export function createPad(ctx) {
   if (ctx.player.avatar) name.append(avatarIcon(ctx.player.avatar));
   name.append(nameOf(ctx.player));
   const [stomp, hop] = buttons.children;
+  const cooldown = document.createElement('span');
+  cooldown.className = 'log-stomp-ring';
+  cooldown.setAttribute('aria-hidden', 'true');
+  const stompLabel = document.createElement('span');
+  stomp.replaceChildren(cooldown, stompLabel);
   steer.hidden = !ctx.player.calibration?.some(s => s.skipped);
   steer.oninput = () => ctx.setValues([Number(steer.value)]);
   const release = () => { steer.value = 0; ctx.setValues([0]); };
@@ -31,7 +37,8 @@ export function createPad(ctx) {
     wave.querySelector('progress').value = Math.max(0, 1 - Math.max(0,s.bump)/3);
     steer.disabled = hop.disabled = Boolean(s.count || s.out);
     stomp.disabled = Boolean(s.count || s.stomp > 0);
-    stomp.textContent = s.stomp ? '쿵 · ' + Math.ceil(s.stomp) + '초' : '쿵!';
+    cooldown.style.setProperty('--charge', 1 - Math.max(0, s.stomp ?? 0) / rules.stompCooldown);
+    stompLabel.textContent = s.stomp ? Math.ceil(s.stomp) + '초' : '쿵!';
   });
   return { dispose() { off(); release(); root.remove(); } };
 }

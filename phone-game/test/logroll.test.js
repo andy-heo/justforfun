@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Impulse } from '../src/games/logroll/impulse.js';
-import { balancer, stepBalance, tilt, rules } from '../src/games/logroll/logic.js';
+import { compareMatch, balancer, stepBalance, tilt, rules } from '../src/games/logroll/logic.js';
 
 test('가만히 걷거나 천천히 기울이면 뛰지 않아요', () => {
   const motion = new Impulse();
@@ -27,4 +27,12 @@ test('자세만으로 기울기를 읽어요. 오래 놓치면 물에 빠져요'
   }
   assert.equal(safe.score, null);
   assert.ok(out.score > 0);
+});
+
+test('match rank uses heat wins first, then resolves ties by stomp assists and best survival', () => {
+  const leader = { wins: 3, stomps: 0, best: 12, balance: 62 };
+  const second = { wins: 2, stomps: 5, best: 15, balance: 99 };
+  assert.ok(compareMatch(leader, second) < 0);
+  assert.ok(compareMatch(second, { ...second, best: 13 }) < 0);
+  assert.equal(compareMatch(second, { ...second }), 0);
 });

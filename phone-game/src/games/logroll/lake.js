@@ -43,6 +43,21 @@ export function dressLake(world) {
     spectator.root.scale.setScalar(.79);
     spectators.push(spectator);
   }
+  const shallows = new T.BufferGeometry();
+  const positions = [], colors = [], triangles = [];
+  for (let i = 0; i < 31; i++) {
+    const x = -27 + i * 1.8;
+    const z = -12 + Math.sin(i * .75) * .65;
+    positions.push(x, -.474, z, x, -.474, z + 7.8);
+    colors.push(.33, .65, .39, .5, .1, .44, .41, 0);
+    if (i) triangles.push(i*2-2, i*2-1, i*2, i*2-1, i*2+1, i*2);
+  }
+  shallows.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  shallows.setAttribute('color', new T.Float32BufferAttribute(colors, 4));
+  shallows.setIndex(triangles);
+  scene.add(new T.Mesh(shallows, new T.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide
+  })));
   const wash = new T.InstancedMesh(new T.PlaneGeometry(1.6, .2),
     new T.MeshBasicMaterial({ color: '#acd4b5', transparent: true, opacity: .44, depthWrite: false, side: T.DoubleSide }), 40);
   for (let i=0;i<wash.count;i++) {

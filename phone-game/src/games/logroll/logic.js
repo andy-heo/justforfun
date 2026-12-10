@@ -4,6 +4,10 @@ export const rules = {
   duration: 78, stompCooldown: 6, hopTime: .55, fallAt: 1, angleDead: .035, turnRange: .58,
   hop: { trigger: 3.35, min: .033, max: .18, cooldown: .38 }
 };
+export function compareMatch(a, b) {
+  return b.wins - a.wins || b.stomps - a.stomps || b.best - a.best || b.balance - a.balance;
+}
+
 export const clamp = (v, a = -1, b = 1) => Math.min(b, Math.max(a, v));
 const angle = o => o ? wheelAngle(o[1], o[2]) : 0;
 
