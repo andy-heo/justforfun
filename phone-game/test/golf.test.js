@@ -5,6 +5,32 @@ import { holes, height, lie } from '../src/games/golf/course.js'
 import { chooseClub, headingToCup, shotPath } from '../src/games/golf/physics.js'
 import { SwingDetector } from '../src/games/golf/swing.js'
 import { impactLeadMs, replaySwing } from '../src/games/golf/animation.js'
+import { away,countback,cupCall,holeAwards,rankedStroke } from '../src/games/golf/round.js'
+import { courseHoles } from '../src/games/golf/course.js'
+
+test('turn order picks the farthest unfinished player with stable slot ties',()=>{
+  const a={player:{slot:1},ball:{x:0,z:0},done:false}
+  const b={player:{slot:2},ball:{x:0,z:100},done:false}
+  const c={player:{slot:3},ball:{x:0,z:0},done:false}
+  assert.equal(away(holes[0],[c,b,a]),a)
+  a.done=c.done=true
+  assert.equal(away(holes[0],[c,b,a]),b)
+})
+
+test('skins carry ties and countback breaks equal rounds without changing the displayed total',()=>{
+  assert.deepEqual(holeAwards([4,4,5],'skins'),{points:[0,0,0],pot:2})
+  assert.deepEqual(holeAwards([5,4,6],'skins',2),{points:[0,2,0],pot:1})
+  assert.deepEqual(holeAwards([4,4,5],'match').points,[.5,.5,0])
+  assert.ok(countback([2,4,5],[4,4,3])>0)
+  assert.ok(rankedStroke(-1,[2,4,5])>rankedStroke(-1,[4,4,3]))
+  assert.equal(Math.round(rankedStroke(-1,[2,4,5])),-1)
+  assert.equal(cupCall(1,3),'홀인원!')
+})
+
+test('each course has nine named holes and replay formats have separate rankings',()=>{
+  for(const course of ['pine','coast','dune'])assert.equal(new Set(courseHoles(course).map(h=>h.name)).size,9)
+  assert.notEqual(game.variant({course:'coast',holes:'3',mode:'pin'}),game.variant({course:'coast',holes:'3',mode:'drive'}))
+})
 
 const address = [8,-72,0]
 const trace = [0,0,1,4,10,17,25,29,30,28,24,17,10,3,-4,-10,-16]

@@ -26,13 +26,28 @@ function markers(color,geometry,art) {
   const ground = ring(.112,.14,.94), air = ring(.77,1,.94), land = ring(.18,.225,.93)
   const line=(n,opacity)=>new T.Line(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(new Float32Array(n*3),3)),
     new T.LineBasicMaterial({color,transparent:true,opacity}))
-  const trail=line(68,.8), aim=line(45,.88)
+  const trailGeometry=new T.BufferGeometry()
+  trailGeometry.setAttribute('position',new T.BufferAttribute(new Float32Array(80*18),3))
+  trailGeometry.setAttribute('strength',new T.BufferAttribute(new Float32Array(80*6),1))
+  const trail=new T.Mesh(trailGeometry,new T.ShaderMaterial({
+    uniforms:{ink:{value:new T.Color(color).lerp(new T.Color('#fff4d2'),.32)}},
+    transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
+    vertexShader:`attribute float strength; varying float glow; void main(){glow=strength;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`uniform vec3 ink; varying float glow; void main(){gl_FragColor=vec4(ink,glow*.87); #include <colorspace_fragment>
+    }`.replace('; #include',';\n#include')
+  }))
+  const aim=line(45,.88)
+  const dot=new T.Mesh(new T.CircleGeometry(1,20),new T.MeshBasicMaterial({color:'#101b13',transparent:true,opacity:.44,depthWrite:false}))
+  dot.rotation.x=-Math.PI/2
   air.material.depthTest=false
   air.renderOrder=4
   trail.frustumCulled=aim.frustumCulled=false
   const burst=new T.Sprite(new T.SpriteMaterial({map:art.get('grass-fx'),transparent:true,depthWrite:false}))
   burst.visible=false
-  return {ball,ground,air,land,trail,aim,burst}
+  const ripple=ring(.88,1,.86)
+  ripple.rotation.x=-Math.PI/2
+  ripple.visible=false
+  return {ball,ground,air,land,trail,aim,burst,dot,ripple}
 }
 
 export function createView(canvas,players) {
@@ -161,10 +176,15 @@ export function createView(canvas,players) {
     behind.set(-Math.sin(bearing),0,-Math.cos(bearing))
     across.set(-behind.z,0,behind.x)
     let mode, back, side, up, look, lookY
-    if (flight && !roll) {
-      mode='follow'; back=10.9; side=-3.9; up=3.7; look=5; lookY=-.63
+    if(context.presentation==='hero' && (phase==='intro'||phase==='aim')) {
+      mode='tee'; back=3.85; side=-2.45; up=1.18; look=1.9; lookY=.72
+    } else if (flight && !roll) {
+      mode='follow'; back=12.1; side=-2.65; up=5.3; look=3.4; lookY=-.48
     } else if (roll) {
       mode='landing'; back=6.3; side=-4.1; up=2.1; look=1.9; lookY=.28
+    } else if (phase==='review' && context.celebration) {
+      focus.set(hole.cupX,height(hole,hole.cupX,hole.distance),hole.distance)
+      mode='cup'; back=3.1; side=-1.26; up=1.24; look=.08; lookY=.46
     } else if (phase==='review') {
       const group=onTee && states.length>1
       mode='reaction'; back=group?5.8:2.85; side=group?-2.8:-2.13; up=group?2.8:1.86; look=-.10; lookY=.91
@@ -242,7 +262,7 @@ export function createView(canvas,players) {
   }
 
   function poseBall(objects,state,context) {
-    const {ball,ground,air,land,trail,aim,burst}=objects
+    const {ball,ground,air,land,trail,aim,burst,dot,ripple}=objects
     const {phase,elapsed}=context
     const p=state.display
     const y=markerHeight(hole,p.x,p.z)
@@ -251,6 +271,18 @@ export function createView(canvas,players) {
     const airborne=inFlight && state.pathIndex<path.landingIndex
     ball.position.set(p.x,(airborne?p.y:Math.max(p.y,y))+ballRadius,p.z)
     ball.visible=!state.sunk
+    const screenHeight=canvas.clientHeight
+    const depth=camera.position.distanceTo(ball.position)
+    const radius=Math.max(ballRadius,depth*Math.tan(camera.fov*Math.PI/360)*32/Math.max(1,screenHeight))
+    ball.scale.setScalar(radius/ballRadius)
+    if(!airborne)ball.position.y=Math.max(p.y,y)+radius
+    if(inFlight&&path.result==='cup'&&state.pathIndex>=path.points.length-2) {
+      ball.position.y=p.y
+      ball.scale.multiplyScalar(.48)
+    }
+    dot.visible=!state.sunk
+    dot.scale.setScalar(radius*.92)
+    dot.position.set(p.x,y+.046,p.z)
     ground.visible=!state.sunk && !airborne
     ground.position.set(p.x,y+.038,p.z)
     const [sx,sz]=slope(hole,p.x,p.z)
@@ -258,7 +290,7 @@ export function createView(canvas,players) {
     air.visible=!!airborne
     air.position.copy(ball.position)
     air.quaternion.copy(camera.quaternion)
-    air.scale.setScalar(Math.max(.10,camera.position.distanceTo(ball.position)*.008))
+    air.scale.setScalar(radius*1.48)
     const touchdown=path?.landing
     land.visible=!!(touchdown && path.landingIndex && (inFlight && !airborne || phase==='review'))
     if (land.visible) {
@@ -269,6 +301,7 @@ export function createView(canvas,players) {
     const impact=!!inFlight && elapsed<190
     const arrived=!!inFlight && !airborne && landingAge>=0 && landingAge<390
     burst.visible=impact || arrived
+    ripple.visible=false
     if (burst.visible) {
       const point=impact ? state.shotStart : touchdown
       const surface=lie(hole,point.x,point.z)
@@ -279,19 +312,32 @@ export function createView(canvas,players) {
       burst.position.set(point.x,markerHeight(hole,point.x,point.z)+.095+age*.19,point.z)
       const size=(impact?.32:.64)*(1+age*.83)
       burst.scale.set(size,size*.73,1)
+      if(!impact&&surface==='water'){
+        ripple.visible=true
+        ripple.position.set(point.x,markerHeight(hole,point.x,point.z)+.05,point.z)
+        ripple.scale.setScalar(.28+age*1.9)
+        ripple.material.opacity=(1-age)*.76
+      }
     }
     const end=state.pathIndex ?? 0
     trail.visible=!!inFlight && end>1
-    aim.visible=phase==='aim' && !state.shot && !state.done
+    aim.visible=phase==='aim' && !state.shot && !state.done && context.active===state.player.id
     if (trail.visible) {
       const pos=trail.geometry.attributes.position
-      const length=Math.min(pos.count,end+1)
+      const strength=trail.geometry.attributes.strength
+      const length=Math.min(80,end)
       for(let j=0;j<length;j++) {
-        const pt=path.points[end-length+1+j]
-        pos.setXYZ(j,pt.x,pt.y+ballRadius,pt.z)
+        const a=path.points[end-length+j],b=path.points[end-length+j+1]
+        const t=(j+1)/length, width=radius*(.12+.36*t)
+        let k=j*6
+        for(const [p,side] of [[a,-1],[a,1],[b,1],[a,-1],[b,1],[b,-1]]){
+          pos.setXYZ(k,p.x+cameraRight.x*width*side,p.y+ballRadius,p.z+cameraRight.z*width*side)
+          strength.setX(k++,t*t)
+        }
       }
       pos.needsUpdate=true
-      trail.geometry.setDrawRange(0,length)
+      strength.needsUpdate=true
+      trail.geometry.setDrawRange(0,length*6)
     }
     if (aim.visible) {
       const pos=aim.geometry.attributes.position
@@ -329,7 +375,8 @@ export function createView(canvas,players) {
       renderer.shadowMap.needsUpdate=true
     }
     for (const water of scenery.water) water.material.uniforms.clock.value=context.now*.001
-    scenery.pennant.rotation.y=Math.sin(context.now*.003)*.18
+    scenery.pennant.rotation.y=Math.sin(context.now*.003)*.18+
+      (context.celebration?Math.sin(context.elapsed*.037)*Math.exp(-context.elapsed*.0028)*.59:0)
     grid.visible=mode==='putt' && context.phase==='aim'
     if (grid.visible) puttGrid(lead)
     states.forEach((state,i)=>{

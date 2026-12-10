@@ -1,6 +1,6 @@
 # Golf assets
 
-- `../cover.webp` was generated specifically for Solbaram Golf with OpenAI ImageGen. The brief called for a white ball and teal driver on a pine-lined coastal course in warm morning light, with matte stylized 3D materials and no text.
+- `../cover.webp` is a clean in-engine capture of the first tee. The golfer and scenery use the images documented below. The previous cover used the same course as an illustration brief.
 - `../preview.webm` is a recording of the local bot demo. The course and foliage geometry and the synthesized sounds are original to this game.
 - `grass-*.webp` contains OpenGL normal and roughness maps from [Grass 004 by ambientCG](https://ambientcg.com/view?id=Grass004), CC0.
 - `sand-*.webp` contains OpenGL normal and roughness maps from [Sand 01 by Rob Tuytel on Poly Haven](https://polyhaven.com/a/sand_01), CC0.

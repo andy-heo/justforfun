@@ -70,6 +70,8 @@ export function makeTerrain(hole,maps,art) {
     const surface=lie(hole,x,z)
     if (surface==='water') shade.lerp(palette.water,.72)
     shade.multiplyScalar(.98+Math.sin(x*.31+z*.39)*.047+Math.sin(z*.73-x*.52)*.024)
+    if(hole.course==='coast')shade.lerp(teeShade.set('#8aa889'),.19)
+    if(hole.course==='dune')shade.lerp(teeShade.set('#b58c48'),.61*(1-edge*.68)*(1-surfaces[i*2+1]))
     shade.toArray(colors,i*3)
     pos.setY(i,height(hole,x,z))
     uv.setXY(i,x*.51,z*.51)
@@ -201,12 +203,28 @@ function crown() {
   }
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geometry.computeVertexNormals()
+  const smooth=new Map()
+  const normal=geometry.attributes.normal
+  for(let i=0;i<pos.count;i++){
+    const key=[pos.getX(i),pos.getY(i),pos.getZ(i)].map(v=>Math.round(v*10000)).join(',')
+    const group=smooth.get(key)??[]
+    group.push(i)
+    smooth.set(key,group)
+  }
+  const average=new T.Vector3()
+  for(const group of smooth.values()){
+    average.set(0,0,0)
+    for(const i of group){average.x+=normal.getX(i);average.y+=normal.getY(i);average.z+=normal.getZ(i)}
+    average.normalize()
+    for(const i of group)normal.setXYZ(i,average.x,average.y,average.z)
+  }
   return geometry
 }
 
 function dressTrees(hole,group,art) {
   const trees=[]
-  for (let i=0;i<360;i++) {
+  const density=hole.course==='dune'?92:hole.course==='coast'?235:360
+  for (let i=0;i<density;i++) {
     const x=(spread(i,hole.index+14)*2-1)*123
     const z=spread(i,hole.index+53)*(hole.distance+119)-43
     if (Math.abs(x-center(hole,z))<21 || lie(hole,x,z)!=='rough') continue

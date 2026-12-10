@@ -12,6 +12,24 @@ export const holes = [
 ].map(([name, par, distance, bend, climb, water, sand], index) =>
   ({ name, par, distance, bend, climb, water, sand, index, cupX: bend * .62 }))
 
+const routes = {
+  coast:['파도 전망대','흰 여울','바다 절벽','조개 모래톱','갈매기 능선','청록 만','쌍바위','등대 길','서쪽 포구'],
+  dune:['황금 능선','오아시스','바람의 협곡','사구 산책로','그늘 바위','마른 강','붉은 모래','달빛 고개','노을 전망대']
+}
+export function courseHoles(course) {
+  if (!routes[course]) return holes
+  const coastal=course==='coast'
+  return routes[course].map((name,index)=>{
+    const base=holes[(index*(coastal?5:7))%9]
+    const distance=Math.round(base.distance*(coastal?1.03:.93))
+    const bend=-base.bend*(coastal?1.18:.74)
+    const shift=shapes=>shapes.map(([x,z,rx,rz])=>[-x*.87,z*distance/base.distance,rx,rz])
+    const water=coastal?shift(base.water):index===1?[[31,53,14,16]]:[]
+    const sand=coastal?shift(base.sand):shift([...base.sand,...base.water])
+    return {...base,name,index,course,distance,bend,cupX:bend*.62,climb:coastal?base.climb*.65:base.climb*1.5,water,sand}
+  })
+}
+
 const ellipse = (x,z,[cx,cz,rx,rz]) => ((x-cx)/rx)**2 + ((z-cz)/rz)**2
 export function center(hole, z) {
   const t = Math.max(0, Math.min(1, z / hole.distance))

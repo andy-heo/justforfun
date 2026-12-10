@@ -1,34 +1,55 @@
-import '../../platform/pixel.css'
 import './golf.css'
-import { holes, height, lie, slope } from './course.js'
-import { clubs, chooseClub, distanceToCup, headingToCup, shotPath } from './physics.js'
+import { courseHoles, height, lie, slope } from './course.js'
+import { chooseClub, distanceToCup, headingToCup, shotPath } from './physics.js'
 import { clamp, swingLimits } from './swing.js'
 import { createView } from './view.js'
 import { createMapView } from './map.js'
 import { impactLeadMs } from './animation.js'
 import { artUrl } from './art.js'
+import { avatarIcon } from '../../platform/player-avatar.js'
+import { away, countback, cupCall, dailyWind, holeAwards, rankedStroke, relative } from './round.js'
+import { cue } from './sound.js'
+import { drawHoleMap } from './overview.js'
 
 const surfaceNames = { fairway:'페어웨이', rough:'러프', green:'그린', sand:'벙커', water:'물' }
-const relative = n => n === 0 ? 'E' : n > 0 ? '+' + n : String(n)
 const meters = n => Math.round(n) + ' m'
 const make = (tag, cls, value) => Object.assign(document.createElement(tag),{className:cls,textContent:value ?? ''})
 
 export function createGame(ctx) {
+  const holes=courseHoles(ctx.options.course)
+  const mode=ctx.options.mode??'stroke'
+  const challenge=mode==='pin'||mode==='drive'
+  const clock=ctx.options.clock==='on'
+  const date=new Intl.DateTimeFormat('sv',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format()
+  const clean=ctx.presentation==='hero'||ctx.presentation==='clean'
   const count = [3,6,9].includes(Number(ctx.options.holes)) ? Number(ctx.options.holes) : 3
-  const root = make('div','golf-host pixel-ui')
+  const root = make('div','golf-host')
   const canvas = make('canvas','golf-world')
-  const header = make('header','golf-header pixel-panel')
+  const header = make('header','golf-header')
   const name = make('h2','')
   const headerText = make('p','')
   header.append(name,headerText)
-  const banner = make('p','golf-banner pixel-toast')
+  const banner = make('p','golf-banner')
+  const leadboard=make('div','golf-leaders')
+  const reactions=make('div','golf-reactions')
+  const confetti=make('div','golf-confetti')
+  for(let i=0;i<28;i++){
+    const piece=make('i','')
+    piece.style.cssText='--x:'+(i*137.5%100)+'%;--twist:'+(i*67%360)+'deg;--delay:'+(i%7)*24+'ms;--ink:'+['#eac061','#b9ecba','#f58a74','#7cccca'][i%4]
+    confetti.append(piece)
+  }
   const cards = make('div','golf-cards')
-  const scorecard = make('section','golf-scorecard pixel-panel')
+  const scorecard = make('section','golf-scorecard')
   scorecard.hidden = true
   const illustration = make('img','golf-intro-art')
   illustration.alt = ''
   illustration.src = artUrl('intro')
-  root.append(canvas,illustration,header,banner,cards,scorecard)
+  const overview=make('canvas','golf-overview')
+  overview.width=290
+  overview.height=360
+  overview.setAttribute('aria-label','홀 지도')
+  root.append(canvas,illustration,overview,header,banner,leadboard,cards,scorecard,reactions,confetti)
+  if(clean) root.dataset.presentation=ctx.presentation
   ctx.stage.append(root)
   let view
   try { view = createView(canvas,ctx.players) }
@@ -38,15 +59,16 @@ export function createGame(ctx) {
     view = createMapView(replacement,ctx.players)
   }
   const states = ctx.players.map(player => {
-    const card = make('article','golf-card pixel-panel')
+    const card = make('article','golf-card')
     card.style.setProperty('--player-color',player.color)
     const slot = 'P'+player.slot
-    const badge = make('span','pixel-badge pixel-player',player.name === slot ? slot : slot+' · '+player.name)
+    const badge = make('span','golf-player-name',player.name === slot ? slot : slot+' · '+player.name)
     const data = make('strong','')
     const note = make('span','')
+    badge.prepend(avatarIcon(player.avatar))
     card.append(badge,data,note)
     cards.append(card)
-    return { player, card, data, note, ready:ctx.demo, scores:[] }
+    return { player, card, data, note, ready:ctx.demo, scores:[], points:0, metric:[] }
   })
   const byId = new Map(states.map(state=>[state.player.id,state]))
   let phase = ctx.demo ? 'intro' : 'setup'
@@ -56,26 +78,36 @@ export function createGame(ctx) {
   let wind
   let now = performance.now()
   let last = now
-  let expires = now + (ctx.demo ? 1150 : 20000)
+  let expires = now + (ctx.presentation==='hero'?6000:ctx.demo?1150:20000)
   let lastUpdate = -Infinity
   let frame
   let focus = 0
   let flightAt = 0
   let impactPlayed = false
   let disposed = false
+  let pot=1, celebration='', landingPlayed=false, progress=0
+  const turn=()=>states[focus]
+  const sound=(key,power)=>{if(ctx.audio?.state==='running')cue(ctx.audio,key,power)}
+  function feel(state,key,power=1) {
+    sound(key,power)
+    state.player.send({type:'golf-feel',key,power})
+  }
 
   function loadHole() {
     hole = holes[holeIndex]
+    if(mode==='pin') hole={...hole,distance:Math.min(110,hole.distance),bend:0,cupX:0,water:[],sand:[]}
     const angle = Math.random()*Math.PI*2
     const strength = .8+Math.random()*2.7
-    wind = ctx.options.wind === 'off' || ctx.demo ? [0,0] : [Math.sin(angle)*strength,Math.cos(angle)*strength]
+    wind = ctx.options.wind === 'off' || ctx.demo ? [0,0] : ctx.options.wind==='daily'
+      ? dailyWind(date,ctx.options.course??'pine',holeIndex) : [Math.sin(angle)*strength,Math.cos(angle)*strength]
     const direction = ['↑','↗','→','↘','↓','↙','←','↖'][Math.round((Math.atan2(wind[0],wind[1])*4/Math.PI+8)%8)%8]
     name.textContent = hole.name
     headerText.textContent = (holeIndex+1)+' / '+count+'홀  ·  PAR '+hole.par+'  ·  '+hole.distance+' m  ·  '+(Math.hypot(...wind) > 0 ? direction+' '+Math.hypot(...wind).toFixed(1)+' m/s' : '바람 없음')
     view.load(hole)
+    celebration=''
     for (const [i,state] of states.entries()) {
       const ball = { x:(i-(states.length-1)/2)*1.5,z:0 }
-      Object.assign(state,{ball,display:{...ball,y:height(hole,ball.x,ball.z)},strokes:0,idleRounds:0,sunk:false,done:false,report:null,path:null})
+      Object.assign(state,{ball,display:{...ball,y:height(hole,ball.x,ball.z)},strokes:0,sunk:false,done:false,report:null,path:null})
       state.club = chooseClub(hole,ball)
       state.aim = headingToCup(hole,ball)
     }
@@ -84,12 +116,11 @@ export function createGame(ctx) {
 
   function startRound() {
     phase = 'aim'
-    const idle = active().every(state=>state.idleRounds >= 2)
-    expires = now + (ctx.demo ? 1550 : idle ? 4500 : 10500)
+    expires = ctx.demo ? now+1550 : clock ? now+20000 : Infinity
     round++
-    focus = states.findIndex(s=>!s.done)
+    focus = states.indexOf(away(hole,states))
+    celebration=''
     for (const state of states) {
-      if (state.done) continue
       state.shot = null
       state.path = null
       state.shotStart = null
@@ -99,46 +130,25 @@ export function createGame(ctx) {
       state.club = chooseClub(hole,state.ball)
       state.preview = null
     }
+    if(!ctx.demo) feel(turn(),'ready')
     update()
   }
-
-  const active = () => states.filter(state=>!state.done)
 
   function lock(state,power,face) {
     state.shot = {power,face}
     state.lockedAt = now
-    if (!ctx.demo) expires = Math.min(expires,now+4000)
-    state.player.buzz(22)
+    feel(state,'select')
     update()
-  }
-
-  function tone(high, low, duration, volume, when = 0) {
-    const audio = ctx.audio
-    if (audio?.state !== 'running') return
-    const start = audio.currentTime + when
-    const osc = audio.createOscillator(), gain = audio.createGain()
-    osc.frequency.setValueAtTime(high,start)
-    osc.frequency.exponentialRampToValueAtTime(low,start + duration)
-    gain.gain.setValueAtTime(volume,start)
-    gain.gain.exponentialRampToValueAtTime(.001,start+duration)
-    osc.connect(gain).connect(audio.destination)
-    osc.start(start)
-    osc.stop(start+duration)
-    osc.onended = () => { osc.disconnect(); gain.disconnect() }
   }
 
   function launch() {
     phase = 'flight'
     flightAt = now+impactLeadMs
     impactPlayed = false
-    for (const state of active()) {
+    landingPlayed=false
+    progress=0
+    for (const state of [turn()]) {
       state.strokes++
-      if (!state.shot) {
-        state.idleRounds++
-        state.report = '시간이 다 됐어요 · +1타'
-        continue
-      }
-      state.idleRounds = 0
       const {power,face} = state.shot
       state.shotStart = state.ball
       state.path = shotPath(hole,state.ball,state.aim,state.club,power,face,wind)
@@ -150,7 +160,7 @@ export function createGame(ctx) {
   }
 
   function finishFlight() {
-    for (const state of active()) {
+    for (const state of [turn()]) {
       const path = state.path
       if (path) {
         const {end,result,carry,roll} = path
@@ -159,21 +169,21 @@ export function createGame(ctx) {
         state.report += ' · 비행 '+meters(carry)+' · 굴림 '+meters(roll)
         if (result === 'cup') {
           state.sunk = true
-          state.report += ' · 홀인!'
-          state.player.buzz(95)
-          tone(663,648,.16,.08)
-          tone(880,850,.23,.07,.12)
+          celebration=cupCall(state.strokes,hole.par)
+          state.report += ' · '+celebration
+          feel(state,'cup')
         } else if (result === 'penalty') {
           state.strokes++
           state.report += ' · 벌타 +1'
-          tone(144,46,.21,.05)
-        } else {
-          tone(320,193,.08,.04)
+          feel(state,'miss')
         }
       }
       state.strokes = Math.min(state.strokes,hole.par+5)
-      state.done = state.sunk || state.strokes >= hole.par+5
-      if (state.done && !state.sunk) state.report += ' · 타수 제한'
+      state.done = challenge || state.sunk || state.strokes >= hole.par+5
+      if(challenge) state.attempt=mode==='pin'
+        ? Math.round(distanceToCup(hole,state.ball)*100)
+        : Math.max(0,35000-Math.round((path.result==='penalty'?0:path.carry+path.roll)*100))
+      if (!challenge && state.done && !state.sunk) state.report += ' · 타수 제한'
     }
     phase = 'review'
     flightAt = now
@@ -183,12 +193,21 @@ export function createGame(ctx) {
 
   function rank(early = false) {
     if (disposed) return
-    ctx.finish(states.map(state=>{
+    const value=state=>challenge?state.metric.reduce((a,b)=>a+b,0):
+      mode==='match'||mode==='skins'?Math.round((count-state.points)*100):state.scores.reduce((sum,v,i)=>sum+v-holes[i].par,0)
+    const ranked=[...states].sort((a,b)=>value(a)-value(b)||(!challenge&&mode==='stroke'?countback(a.scores,b.scores):0))
+    ctx.finish(ranked.map((state)=>{
       const scores = state.scores
-      const total = scores.reduce((sum,strokes,i)=>sum+strokes-holes[i].par,0)
-      const current = !early || scores.length > holeIndex || !state.strokes ? '' : ' · 이번 홀 '+state.strokes+'타'
-      return { playerId:state.player.id, score:scores.length === count ? total : null,
-        detail:scores.length+' / '+count+'홀 · '+relative(total)+current }
+      const total=value(state)
+      const place=1+ranked.findIndex(other=>value(other)===total&&(challenge||mode!=='stroke'||countback(other.scores,scores)===0))
+      const allTied=ranked.every(other=>value(other)===total&&countback(other.scores,scores)===0)
+      const recap=challenge?(mode==='pin'?'핀 거리 합 ':'장타 거리 차이 ')+(total/100).toFixed(1)+' m':
+        mode==='match'||mode==='skins'?'획득 '+state.points+' · '+scores.length+' / '+count+'홀':
+        scores.length+' / '+count+'홀 · '+(early?'지금 ':'파 대비 ')+relative(total)+(allTied&&states.length>1?' · 동타':'')+
+        (early&&state.strokes&&scores.length<=holeIndex?' · 진행 중 '+state.strokes+'타':'')
+      feel(state,place===1&&scores.length===count?'win':'loss')
+      const score=mode==='stroke'?rankedStroke(total,scores):total
+      return {playerId:state.player.id,score:scores.length===count?score:null,place,recap,detail:recap}
     }))
   }
 
@@ -196,17 +215,39 @@ export function createGame(ctx) {
     phase = 'card'
     expires = now + (ctx.demo ? 1700 : 4000)
     for (const state of states) state.scores.push(state.strokes)
+    if(challenge) for(const state of states) state.metric.push(state.attempt)
+    if(mode==='match'||mode==='skins'){
+      const awards=holeAwards(states.map(s=>s.strokes),mode,pot)
+      states.forEach((state,i)=>{state.points+=awards.points[i]})
+      pot=awards.pot
+    }
     const table = make('table','')
     const tr = make('tr','')
-    for (const label of ['선수',...holes.slice(0,holeIndex+1).map((_,i)=>String(i+1)),'합계']) tr.append(make('th','',label))
+    for (const label of ['선수',...holes.slice(0,holeIndex+1).map((_,i)=>String(i+1)),...(challenge?[]:['추이']),'합계']) tr.append(make('th','',label))
     table.append(tr)
     for (const state of states) {
       const row = make('tr','')
       const label = make('th','',state.player.name)
       label.style.color = state.player.color
       row.append(label)
-      state.scores.forEach(value=>row.append(make('td','',value)))
-      row.append(make('td','',relative(state.scores.reduce((sum,value,i)=>sum+value-holes[i].par,0))))
+      state.scores.forEach((value,i)=>row.append(make('td','',challenge?
+        ((mode==='drive'?35000-state.metric[i]:state.metric[i])/100).toFixed(1):value)))
+      if(!challenge){
+        const trend=make('td','')
+        const bars=make('div','golf-trend')
+        bars.setAttribute('aria-label',state.scores.join(', ')+'타')
+        state.scores.forEach((value,i)=>{
+          const bar=make('i','')
+          bar.style.height=(value*3+3)+'px'
+          bar.style.background=value<holes[i].par?'#88e1af':value>holes[i].par?'#f1ac8b':'#f0d38c'
+          bars.append(bar)
+        })
+        trend.append(bars)
+        row.append(trend)
+      }
+      row.append(make('td','',challenge?
+        (state.metric.reduce((sum,value)=>sum+(mode==='drive'?35000-value:value),0)/100).toFixed(1)+' m':
+        mode==='skins'||mode==='match'?state.points:relative(state.scores.reduce((sum,value,i)=>sum+value-holes[i].par,0))))
       table.append(row)
     }
     const art = make('img','golf-scorecard-art')
@@ -248,33 +289,46 @@ export function createGame(ctx) {
       calibration:state.calibration,
       hole:holeIndex+1, club:state.club, distance:Math.round(distanceToCup(hole,state.ball)),
       lie:surfaceNames[lie(hole,state.ball.x,state.ball.z)], grade,
-      report:state.report, seconds:Math.max(0,Math.ceil((expires-now)/1000))
+      caddie:state.club!==3&&Math.sin(state.aim)*wind[0]+Math.cos(state.aim)*wind[1] < -1.6?'맞바람 · 한 클럽 길게':'',
+      report:state.report, seconds:clock?Math.max(0,Math.ceil((expires-now)/1000)):null,
+      mine:turn()===state, turnName:turn()?.player.name, turnAvatar:turn()?.player.avatar,
+      turnColor:turn()?.player.color, wind:Math.hypot(...wind).toFixed(1), celebration
     })
   }
 
   function update() {
     lastUpdate = now
-    illustration.hidden = phase !== 'setup' && phase !== 'intro'
-    const remaining = Math.max(0,Math.ceil((expires-now)/1000))
+    illustration.hidden = phase !== 'intro' || clean
+    overview.hidden = !['setup','aim'].includes(phase) || clean
+    if(!overview.hidden)drawHoleMap(overview,hole,states,wind)
+    const current=turn()
+    const total=state=>state.scores.reduce((sum,value,i)=>sum+value-holes[i].par,0)
+    const tally=state=>challenge?(state.metric.length?(state.metric.reduce((sum,value)=>sum+(mode==='drive'?35000-value:value),0)/100).toFixed(0)+' m':'—'):
+      mode==='skins'||mode==='match'?String(state.points):relative(total(state))
+    banner.hidden=clean||phase==='card'
+    banner.dataset.celebration=String(Boolean(celebration))
+    confetti.hidden=!celebration
     banner.textContent = ({
-      setup:'폰을 꽉 잡아요 · 주변을 살피고 작게 휘둘러요',
-      intro:'폰을 꽉 잡아요 · 작게 휘둘러요',
-      aim:'각자 스윙해요 · '+remaining+'초',
-      flight:now < flightAt ? '스윙해요' : '공이 움직여요',
-      review:'이번 샷을 확인해요',
-      card:'스코어카드를 확인해요'
+      setup:states.filter(state=>state.ready).length+' / '+states.length+' 준비 · 연습 스윙',
+      intro:'솔바람 골프 · '+hole.name,
+      aim:current?.player.name+' 차례',
+      flight:current?.player.name+(now < flightAt ? ' · 스윙' : progress>=(current?.path?.landingIndex||Infinity)?' · 착지':' · 볼 추적'),
+      review:celebration || (current?.path?.result==='penalty'?'해저드 · +1타':'샷 결과'),
+      card:'홀 스코어'
     })[phase]
+    if(current&&['aim','flight','review'].includes(phase))banner.prepend(avatarIcon(current.player.avatar))
+    leadboard.replaceChildren(...[...states].sort((a,b)=>total(a)-total(b)).map(state=>{
+      const chip=make('span','',tally(state))
+      chip.style.color=total(state)<0?'#83edc1':total(state)>0?'#ffc6a5':'#fff6dc'
+      chip.prepend(avatarIcon(state.player.avatar))
+      return chip
+    }))
     for (const state of states) {
       sync(state)
       state.card.classList.toggle('golf-focus',states[focus] === state)
-      const dist = meters(distanceToCup(hole,state.ball))
-      state.data.textContent = phase === 'setup' ? (state.ready ? '준비됐어요' : '자세를 맞춰요') :
-        state.sunk ? '홀인 · '+state.strokes+'타' :
-        state.strokes+'타 · '+dist+' · '+surfaceNames[lie(hole,state.ball.x,state.ball.z)]
-      state.note.textContent = phase === 'setup' ? '폰에서 연습 스윙을 해요' :
-        phase === 'aim' && !state.done ?
-          clubs[state.club].name+' · '+(state.shot ? '스윙했어요' : state.preview ? '연습 '+Math.round(state.preview.power*100)+'% · 비행 '+meters(state.preview.carry)+' · 굴림 '+meters(state.preview.roll) : state.grade ? '내리막 '+state.grade : '스윙을 기다려요') :
-          state.report ?? ''
+      state.data.textContent = tally(state)
+      state.note.textContent = phase==='setup' ? (state.ready?'좋아요!':'연습 중') :
+        state.sunk?'홀인':meters(distanceToCup(hole,state.ball))
     }
   }
 
@@ -283,6 +337,7 @@ export function createGame(ctx) {
     const state = byId.get(player.id)
     if (!state || !event) return
     if (event.type === 'sync') { sync(state); return }
+    if (ctx.paused) return
     if (phase === 'setup' && event.type === 'ready') {
       state.ready = true
       if (event.touch === true) state.calibration = { touch:true }
@@ -293,17 +348,34 @@ export function createGame(ctx) {
           reference:clamp(event.reference,swingLimits.minReference,swingLimits.maxReference)
         }
       }
+      feel(state,'ready')
       update()
       return
     }
-    if (phase !== 'aim' || state.done || state.shot || event.round !== round) return
+    if(event.type==='cheer' && state!==turn() && now-(state.lastCheer??-Infinity)>1500 && phase!=='setup') {
+      state.lastCheer=now
+      const emoji=make('span','', '🙌')
+      emoji.prepend(avatarIcon(state.player.avatar))
+      reactions.append(emoji)
+      setTimeout(()=>emoji.remove(),1300)
+      feel(state,'cheer')
+      return
+    }
+    if (phase !== 'aim' || state!==turn() || state.done || state.shot || event.round !== round) return
+    if (event.type==='backswing') {sound('back');return}
+    if (event.type==='short-drag') {sound('miss');return}
+    if (event.type==='aim-angle' && Number.isFinite(event.angle)) {
+      state.aim=headingToCup(hole,state.ball)+clamp(event.angle,-1.1,1.1)
+    }
     if (event.type === 'aim' && Math.abs(event.direction) === 1) {
       state.aim += event.direction*swingLimits.aimStep*(state.club === 3 ? .5 : 1)
       focus = states.indexOf(state)
+      sound('select')
     }
     if (event.type === 'club' && Math.abs(event.direction) === 1) {
-      state.club = (state.club + event.direction + clubs.length) % clubs.length
+      state.club = (state.club + event.direction + 4) % 4
       focus = states.indexOf(state)
+      sound('select')
     }
     if (['swing','practice'].includes(event.type) && Number.isFinite(event.power) && Number.isFinite(event.face)) {
       const power = clamp(event.power,.07,1), face = clamp(event.face,-swingLimits.maxFace,swingLimits.maxFace)
@@ -323,33 +395,46 @@ export function createGame(ctx) {
     const frameMs = time-last
     const dt = clamp(frameMs/1000,.001,.1)
     last = time
-    if (phase === 'setup' && (states.every(state=>state.ready) || now >= expires)) {
+    if(ctx.paused) {
+      expires+=Math.max(0,frameMs)
+      flightAt+=Math.max(0,frameMs)
+      frame=requestAnimationFrame(tick)
+      return
+    }
+    if (phase === 'setup' && states.every(state=>state.ready || state.player.connected===false)) {
       phase = 'intro'
       expires = now+2100
     } else if (phase === 'intro' && now >= expires) startRound()
     else if (phase === 'aim') {
-      if (!ctx.demo) {
-        const practicing = states.findIndex(state=>!state.done && !state.shot &&
-          state.player.input?.alive && Math.abs(state.player.input.values[0] ?? 0) > .38)
-        if (practicing >= 0) focus = practicing
+      const player=turn()
+      player.disconnectedAt=player.player.connected===false?(player.disconnectedAt??now):null
+      if (!player.shot && (now >= expires || now-(player.disconnectedAt??now)>9000)) {
+        if(ctx.demo) bot(turn())
+        else lock(turn(),turn().club===3?.19:.51,0)
       }
-      if (ctx.demo && expires-now < 250) for (const state of active()) if (!state.shot) bot(state)
-      if (active().every(state=>state.shot) || now >= expires) launch()
+      if (turn().shot) launch()
     } else if (phase === 'flight') {
       const statesInFlight = states.filter(state=>state.path)
       if (!impactPlayed && now >= flightAt && statesInFlight.length) {
         impactPlayed = true
-        tone(370,83,.13,.11)
+        feel(turn(),turn().club===3?'putt':'hit',turn().shot.power)
         update()
       }
       for (const state of statesInFlight) {
+        if(now < flightAt)continue
         const points = state.path.points
-        state.pathIndex = clamp(Math.floor((now-flightAt)*.134),0,points.length-1)
+        const near=distanceToCup(hole,state.display)<20
+        progress+=Math.max(0,frameMs)*(near?.083:.134)
+        state.pathIndex = clamp(Math.floor(progress),0,points.length-1)
         state.display = points[state.pathIndex]
+        if(!landingPlayed&&state.path.landingIndex>0&&state.pathIndex>=state.path.landingIndex){
+          landingPlayed=true
+          const surface=lie(hole,state.path.landing.x,state.path.landing.z)
+          feel(state,surface==='water'?'water':surface==='sand'?'sand':'land')
+        }
       }
       if (now >= flightAt && statesInFlight.every(state=>state.pathIndex+1 === state.path.points.length)) finishFlight()
     } else if (phase === 'review') {
-      focus = Math.min(states.length-1,Math.floor((now-flightAt)/(2400/states.length)))
       if (now >= expires) {
         if (states.every(state=>state.done)) showScorecard()
         else startRound()
@@ -357,13 +442,13 @@ export function createGame(ctx) {
     } else if (phase === 'card' && now >= expires) {
       if (holeIndex+1 === count && !ctx.demo) { rank(); return }
       holeIndex = (holeIndex+1)%count
-      if (!holeIndex) states.forEach(state=>{state.scores=[]})
+      if (!holeIndex) states.forEach(state=>{state.scores=[];state.metric=[];state.points=0})
       scorecard.hidden = true
       loadHole()
       startRound()
     }
     if (now-lastUpdate >= 500) update()
-    view.draw(states,focus,dt,frameMs,{phase,elapsed:now-flightAt,now})
+    view.draw(states,focus,dt,frameMs,{phase,elapsed:now-flightAt,now,celebration,presentation:ctx.presentation,active:turn()?.player.id})
     if (!disposed) frame = requestAnimationFrame(tick)
   }
   update()
