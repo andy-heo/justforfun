@@ -31,7 +31,14 @@ export function roomLeader(history, game, variant) {
 }
 
 export function sharedRoomRounds(history) {
-  return history.slice(-16).map(({ game, gameId, winner, holder, score }) => ({ game, gameId, winner, holder, score }));
+  return history.slice(-16).map(({ game, gameId, winner, holder, score, team }) =>
+    ({ game, gameId, winner, holder, score, ...(team ? { team } : {}) }));
+}
+
+export function roomRoundText(round) {
+  if (round.team) return [round.team.headline, round.score, round.team.grade].filter(Boolean).join(' · ');
+  const name = round.winner || round.holder;
+  return name ? [name, round.score].filter(Boolean).join(' · ') : '연습 라운드';
 }
 
 export function comparePersonalBest(game, variant, runKey, score, { tab, account = null } = {}) {
@@ -53,7 +60,7 @@ export const saveRoomChoices = (room, choices, game) =>
 export function rankRoundResults(players, results, better) {
   const scored = [];
   const unscored = [];
-  for (const { id } of players) {
+  for (const { id } of [...players].sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0))) {
     const row = results.find(({ playerId }) => playerId === id);
     const score = Number.isFinite(row?.score) ? row.score : null;
     const detail = typeof row?.detail === 'string' ? row.detail : '';
@@ -85,6 +92,7 @@ export function rankRoundResults(players, results, better) {
     previous = row;
   }
   scored.sort((a, b) => a.rank - b.rank);
+  unscored.sort((a, b) => (a.place ?? Number.MAX_VALUE) - (b.place ?? Number.MAX_VALUE));
   const competitive = scored.length >= 2;
   return [...scored, ...unscored].map((row) => ({
     ...row, competitive,

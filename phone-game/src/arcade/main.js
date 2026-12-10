@@ -2,7 +2,9 @@ import { HostLink } from '../shared/link.js';
 import { PadInput } from '../shared/input.js';
 import { linkReportMs, PadLinkHealth } from '../shared/link-health.js';
 import { hostRoom, roomQr } from '../shared/room.js';
-import { coverFor, defaultOptions, games, importGame, lobbyLoader, previewFor } from '../platform/catalog.js';
+import { coverFor, defaultOptions, games, gameStartsRound, importGame, lobbyLoader, previewFor } from '../platform/catalog.js';
+import { buildReloading, watchBuild } from '../platform/build-recovery.js';
+import { withObjectParticle } from '../platform/korean.js';
 import { rematchRequestText, rememberCalibration, reuseCalibration } from '../platform/rematch.js';
 import { poseText, stepText } from '../platform/calibration.js';
 import { mascot, pixelIcon } from '../platform/brand.js';
@@ -15,7 +17,8 @@ import { avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avata
 import { cleanNickname, playerName, roomDisplayNames } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { addRoomRound, rankRoundResults, rankText, readRoomChoices, roomHistory, roomLeader, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
+import { addRoomRound, rankText, readRoomChoices, roomHistory, roomLeader, roomRoundText, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
+import { addTeamVerdict, finishRound } from '../platform/team-result.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
@@ -46,6 +49,7 @@ const playLink = document.querySelector('#play-link');
 const playLinkNotice = document.querySelector('#play-link-notice');
 const playLinkStrip = document.querySelector('#play-link-strip');
 const room = hostRoom();
+const recovered = watchBuild(captureHostState);
 const records = recordsPopup({ host: true, roomRounds: () => history });
 const slots = roomSlots(room);
 const labAddress = hostHref('/lab/', room);
@@ -76,11 +80,12 @@ const choices = new Map(games.map((entry) => {
 }));
 const optionAuthors = new Map(games.map((game) => [game.id, {}]));
 let optionRevision = 0;
-let game = games.find(({ id }) => id === remembered.game) ?? games[0];
+let game = games.find(({ id }) => id === (recovered?.game ?? remembered.game)) ?? games[0];
 let phase = 'home';
-let run = 0;
+let run = recovered?.run ?? 0;
 let racers = [];
 let resultRows = [];
+let roundTeam = null;
 let gameInstance;
 let gameListeners = new Set();
 let endListeners = new Set();
@@ -111,6 +116,7 @@ let history = roomHistory(room);
 let roundAccent;
 let resultsShownAt = 0;
 let roundKey = '';
+let recoveringRound;
 const demoBanner = element('aside', 'demo-banner');
 const playIdentity = element('aside', 'play-identity');
 playIdentity.hidden = true;
@@ -149,26 +155,29 @@ function unlockAudio() {
 document.addEventListener('pointerdown', unlockAudio, { capture: true });
 document.addEventListener('keydown', unlockAudio, { capture: true });
 
+function makeRoomPlayer(tab, wireId, saved = {}) {
+  const id = saved.id ?? ++playerCount;
+  playerCount = Math.max(playerCount, id);
+  const player = {
+    id, tab, slot: wireId, wireId, connected: false, user: null, nickname: '', role: null, calibration: [], ready: false, swap: null, ...saved,
+    get color() { return playerColors[this.slot - 1]; },
+    get name() { return displayNames.get(this.id) ?? playerName(this.nickname, this.user, this.slot); },
+    get displayName() { return this.name; },
+    get avatar() { return this.avatarChoice ?? avatarForSlot(this.slot); },
+    get link() { return qualities.get(this)?.value ?? measuring; },
+    input: new PadInput(),
+    send: (message) => player.connected && link.send(player.wireId, { t: 'event', event: message, run }),
+    buzz: (ms) => player.connected && link.send(player.wireId, { t: 'buzz', ms })
+  };
+  tabs.set(tab, player);
+  players.set(id, player);
+  return player;
+}
+
 function bindPlayer(wireId, tab) {
   const route = routes.get(wireId);
   if (!route || !isPadTab(tab)) return null;
-  let player = tabs.get(tab);
-  if (!player) {
-    const id = ++playerCount;
-    player = {
-      id, tab, slot: wireId, wireId, connected: false, user: null, nickname: '', role: null, calibration: [], ready: false, swap: null,
-      get color() { return playerColors[this.slot - 1]; },
-      get name() { return displayNames.get(this.id) ?? playerName(this.nickname, this.user, this.slot); },
-      get displayName() { return this.name; },
-      get avatar() { return this.avatarChoice ?? avatarForSlot(this.slot); },
-      get link() { return qualities.get(this)?.value ?? measuring; },
-      input: new PadInput(),
-      send: (message) => player.connected && link.send(player.wireId, { t: 'event', event: message, run }),
-      buzz: (ms) => player.connected && link.send(player.wireId, { t: 'buzz', ms })
-    };
-    tabs.set(tab, player);
-    players.set(id, player);
-  }
+  const player = tabs.get(tab) ?? makeRoomPlayer(tab, wireId);
   if (route.player && route.player !== player) disconnectPlayer(route.player);
   if (player.wireId !== wireId && routes.get(player.wireId)?.player === player) routes.get(player.wireId).player = null;
   const used = new Set([...connected(), ...racers].filter((item) => item !== player).map((item) => item.slot));
@@ -212,6 +221,7 @@ function snapshot(player) {
   }
   if (phase === 'results') {
     scene.result = resultRows.find((row) => row.playerId === player.id) ?? null;
+    if (roundTeam) scene.team = roundTeam;
     scene.roundKey = roundKey;
     scene.posting = posting;
     scene.unavailable = resultsUnavailable;
@@ -563,6 +573,7 @@ function changeScene(next) {
   if (next !== 'play') endDialog.close();
   if (next !== 'countdown') clearTimeout(countdownTimer);
   if (next !== 'countdown' && next !== 'calibrate') rematch = null;
+  if (next !== 'calibrate') recoveringRound = null;
   phase = next;
   shell.hidden = next === 'play';
   lobbyDock.hidden = next !== 'lobby';
@@ -653,15 +664,14 @@ function historyCard() {
   if (!last) section.append(element('p', 'muted', '첫 게임을 하면 여기에 우리 방 기록이 쌓여요.'));
   else {
     const name = last.winner || last.holder;
-    const current = element('p', '', name ? name + ' · ' + last.game + ' ' + last.score : last.game + ' · 연습 라운드');
+    const current = element('p', '', !last.team && name ? name + ' · ' + last.game + ' ' + last.score : last.game + ' · ' + roomRoundText(last));
     section.append(current);
     const streak = [...history].reverse().findIndex((entry) => !last.winnerKey || entry.winnerKey !== last.winnerKey);
     const wins = streak === -1 ? history.length : streak;
     if (wins > 1) section.append(element('strong', 'streak', last.winner + ' ' + wins + '연승!'));
     const more = element('ol', 'room-round-list');
     for (const entry of history.slice(-4, -1).reverse()) {
-      const name = entry.winner || entry.holder;
-      more.append(element('li', '', entry.game + (name ? ' · ' + name + ' ' + entry.score : ' · 연습 라운드')));
+      more.append(element('li', '', entry.game + ' · ' + roomRoundText(entry)));
     }
     section.append(more);
   }
@@ -710,7 +720,9 @@ function renderHome() {
     const leader = roomLeader(history, entry, currentVariant);
     if (leader) media.append(element('span', 'card-room-leader', `오늘의 1위 · ${leader.winner || leader.holder}`));
     const copy = element('div', 'card-copy');
-    copy.append(element('strong', '', entry.title), element('span', 'card-tags', tagsFor(entry).join(' · ')));
+    const tags = element('span', 'card-tags');
+    for (const tag of tagsFor(entry)) tags.append(element('span', '', tag));
+    copy.append(element('strong', '', entry.title), tags);
     card.append(media, copy);
     card.addEventListener('pointerenter', () => selectGame(entry, 'pointer'));
     card.addEventListener('focus', () => selectGame(entry, 'focus'));
@@ -882,6 +894,7 @@ function openGameLobby() {
       }
     });
   }).catch((error) => {
+    if (buildReloading()) return;
     console.error(error);
     if (lobby === current) root.textContent = '대기실의 추가 기능을 열지 못했어요.';
   });
@@ -942,7 +955,8 @@ function renderLobby(changed = []) {
   if (extra) rail.append(extra.root);
   const hero = sceneArt(element('div', 'lobby-art'), game);
   hero.setAttribute('aria-hidden', 'true');
-  rail.append(hero, help);
+  main.append(help);
+  rail.append(hero);
   layout.append(main, rail);
 
   const readiness = element('div', 'lobby-readiness');
@@ -1048,6 +1062,7 @@ function renderCountdown(count) {
   panel.append(heading(game.title, summary));
   if (rematch) panel.append(rematchRequest());
   if (count) panel.append(element('strong', 'rematch-number', String(count)));
+  if (count) panel.append(element('p', 'countdown-tip', controlHint(game)));
   panel.append(button('대기실로', backToLobby, 'back-button'));
   content.replaceChildren(panel);
   broadcast();
@@ -1055,6 +1070,10 @@ function renderCountdown(count) {
 
 function startCountdown() {
   clearTimeout(countdownTimer);
+  if (gameStartsRound(game)) {
+    startPlay();
+    return;
+  }
   if (phase !== 'countdown') changeScene('countdown');
   const deadline = performance.now() + 3000;
   const tick = () => {
@@ -1123,9 +1142,11 @@ function maybeStart() {
   }
   if (phase !== 'calibrate') return;
   const here = racers.filter((player) => player.connected);
+  if (recoveringRound && here.length < racers.length && performance.now() < recoveringRound.until) return;
   if (here.length >= game.players[0] && here.every((player) => player.step >= game.calibration.length)) {
     racers = here;
-    startCountdown();
+    if (recoveringRound?.phase === 'play') startPlay();
+    else startCountdown();
   }
 }
 
@@ -1185,7 +1206,8 @@ playTools.addEventListener('focusin', revealToolbar);
 addEventListener('resize', () => { if (phase === 'play') positionToolbar(); });
 
 async function startPlay(preview = false) {
-  if (preview ? phase !== 'home' : phase !== 'calibrate' && phase !== 'countdown') return;
+  const ready = phase === 'calibrate' || phase === 'countdown' || (phase === 'results' && rematch);
+  if (preview ? phase !== 'home' : !ready) return;
   if (!preview && !rematch) {
     racers = racers.filter((player) => player.connected);
     if (racers.length < game.players[0]) {
@@ -1246,7 +1268,7 @@ async function startPlay(preview = false) {
       get paused() { return endDialog.open; },
       onPadEvent(callback) { events.add(callback); return () => events.delete(callback); },
       onEnd(callback) { ending.add(callback); return () => ending.delete(callback); },
-      finish(rows) { if (!demo && starting === run && phase === 'play') showResults(rows); }
+      finish(rows, options) { if (!demo && starting === run && phase === 'play') showResults(rows, options); }
     });
     if (phase !== 'play' || run !== starting) instance.dispose();
     else {
@@ -1262,8 +1284,8 @@ async function startPlay(preview = false) {
     }
   } catch (error) {
     console.error(error);
-    if (phase !== 'play' || run !== starting) return;
-    loadError = `${currentGame.title}을 열지 못했어요. 다시 시도해 주세요.`;
+    if (buildReloading() || phase !== 'play' || run !== starting) return;
+    loadError = `${withObjectParticle(currentGame.title)} 열지 못했어요. 다시 시도해 주세요.`;
     goHome();
   }
 }
@@ -1332,14 +1354,60 @@ function goHome() {
   broadcast();
 }
 
-async function showResults(rows) {
+function captureHostState() {
+  return {
+    game: game.id, phase, demo, run, roundKey, resultRows, roundTeam, resultsUnavailable, roundAccent,
+    racers: racers.map(({ id }) => id),
+    players: [...new Set([...markedPlayers(), ...racers])].filter(({ id }) => id > 0)
+      .map(({ id, tab, slot, nickname, avatarChoice, role, calibration, ready, epoch }) =>
+        ({ id, tab, slot, nickname, avatarChoice, role, calibration, ready, epoch }))
+  };
+}
+
+function restoreHostScene(saved) {
+  if (!saved || saved.game !== game.id) {
+    renderHome();
+    return;
+  }
+  for (const seat of saved.players) {
+    const player = makeRoomPlayer(seat.tab, seat.slot, seat);
+    prepareCalibration(player, player.calibration);
+    const completed = rememberCalibration(game, player.epoch, player.calibration);
+    if (completed) savedCalibration.set(player, completed);
+  }
+  racers = saved.racers.map((id) => players.get(id)).filter(Boolean);
+  refresh();
+  if (saved.phase === 'lobby') {
+    changeScene('lobby');
+    renderLobby();
+  } else if (saved.phase === 'results') {
+    ({ resultRows, roundKey, resultsUnavailable, roundAccent } = saved);
+    roundTeam = saved.roundTeam ?? null;
+    resultsShownAt = performance.now() - 4000;
+    changeScene('results');
+    renderResults();
+  } else if (!saved.demo && ['calibrate', 'countdown', 'play'].includes(saved.phase)) {
+    if (saved.phase === 'play') run++;
+    recoveringRound = { phase: saved.phase, until: performance.now() + 3000 };
+    changeScene('calibrate');
+    renderCalibration();
+    setTimeout(maybeStart, 3000);
+  } else {
+    renderHome();
+    if (saved.demo) startPlay(true);
+  }
+}
+
+const podiumStepMs = 430;
+
+async function showResults(rows, options) {
   changeScene('results');
   resultsShownAt = performance.now();
   disposeGame();
-  resultRows = rankRoundResults(racers, rows, game.score.better);
+  ({ rows: resultRows, team: roundTeam } = finishRound(racers, rows, game.score.better, options));
   const winners = roundWinners(resultRows);
   const winner = winners.length ? players.get(winners[0].playerId) : null;
-  const leader = resultRows.find(({ score }) => Number.isFinite(score));
+  const leader = !roundTeam && resultRows.find(({ score }) => Number.isFinite(score));
   roundAccent = winner?.color ?? null;
   history = addRoomRound(room, {
     game: game.title, gameId: game.id, variant: variant(),
@@ -1347,11 +1415,12 @@ async function showResults(rows) {
     winnerKey: winners.length === 1 ? winner.tab : null,
     holder: leader ? players.get(leader.playerId).name : '',
     scoreValue: leader?.score ?? null,
-    score: leader ? scoreText(leader.score, game.score) : ''
+    score: leader ? scoreText(leader.score, game.score) : roundTeam?.score != null ? scoreText(roundTeam.score, game.score) : '',
+    ...(roundTeam ? { team: roundTeam } : {})
   });
   if (winner) {
     const winningRun = run;
-    setTimeout(() => { if (phase === 'results' && run === winningRun) shellCue(audio, 'win'); }, 3100);
+    setTimeout(() => { if (phase === 'results' && run === winningRun) shellCue(audio, 'win'); }, (resultRows.length - 1) * podiumStepMs);
   }
   const scores = resultRows.flatMap(({ playerId, score }) => {
     const player = players.get(playerId);
@@ -1389,18 +1458,24 @@ function renderResults() {
   const list = element('ol', 'result-list podium-list');
   const age = performance.now() - resultsShownAt;
   const winners = roundWinners(resultRows);
+  const revealEnd = winners.length ? (resultRows.length - 1) * podiumStepMs : 0;
   list.toggleAttribute('data-competitive', winners.length > 0);
   list.dataset.count = resultRows.length;
   for (const [index, row] of resultRows.entries()) {
     const player = players.get(row.playerId);
     const item = element('li', 'panel podium-card');
     item.style.setProperty('--player-color', player.color);
-    item.style.setProperty('--reveal-delay', (winners.length ? 3100 - index * 870 : 100) - age + 'ms');
+    item.style.setProperty('--reveal-delay', Math.max(0, revealEnd - index * podiumStepMs) - age + 'ms');
     item.dataset.order = String(index + 1);
+    if (index === resultRows.length - 1) item.dataset.firstReveal = '';
     if (row.competitive && row.rank) item.dataset.rank = String(row.rank);
     if (row.competitive && row.rank === 1) item.dataset.winner = '';
-    const detail = element('span', 'muted podium-detail', row.recap || row.detail);
-    if (row.recap) detail.classList.add('podium-recap');
+    const detail = element('div', 'muted podium-detail');
+    if (row.recap) {
+      const [highlight, ...rest] = row.recap.split(' · ');
+      detail.append(element('strong', 'podium-recap', highlight));
+      if (rest.length) detail.append(element('span', 'podium-recap-extra', rest.join(' · ')));
+    } else if (row.detail) detail.append(element('span', '', row.detail));
     let status;
     if (row.status === 'saved') status = 'Torch 기록을 저장했어요';
     else if (row.status === 'guest-saved') status = '비로그인 기록을 저장했어요';
@@ -1410,18 +1485,33 @@ function renderResults() {
     const rank = rankText(row);
     const playerTitle = element('div', 'podium-player');
     playerTitle.append(avatarIcon(player.avatar), element('h2', '', player.name));
-    if (rank) item.append(element('strong', 'podium-rank', rank));
+    if (rank) {
+      const standing = element('strong', 'podium-rank', rank);
+      if (row.score === null) standing.prepend(element('small', 'partial-label', '종료 시 순위'));
+      item.append(standing);
+    }
     item.append(playerTitle);
     if (row.score !== null) item.append(element('strong', 'score', scoreText(row.score, game.score)));
+    else item.append(element('strong', 'result-unscored', '기록 없음'));
     if (detail.textContent) item.append(detail);
     list.append(item);
   }
   const champion = winners[0] && players.get(winners[0].playerId);
   const solo = resultRows.length === 1 ? resultRows[0] : null;
-  const headline = !champion ? (Number.isFinite(resultRows[0]?.score) ? '이번 기록을 확인해요' : '이번 판을 마쳤어요') : winners.length > 1
-    ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!';
-  const hero = gameBanner(game, heading(headline, resultsUnavailable ? serverWaiting : game.title));
+  const hasScore = resultRows.some(({ score }) => score !== null);
+  const partialRound = !roundTeam && !hasScore && resultRows.length > 1 && resultRows.every(({ place }) => place !== null);
+  let headline = hasScore ? '이번 기록을 확인해요' : '이번에는 기록이 없어요';
+  if (roundTeam) headline = roundTeam.headline;
+  else if (champion) headline = winners.length > 1 ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!';
+  else if (partialRound) {
+    const leaders = resultRows.filter(({ place }) => place === resultRows[0].place);
+    const names = leaders.map(({ playerId }) => players.get(playerId).name).join(' · ');
+    headline = names + (leaders.length > 1 ? ' 공동 선두로 마쳤어요' : ' 님이 선두로 마쳤어요');
+  }
+  const summary = partialRound ? `${game.title} · 중간 종료 · 저장된 기록 없음` : game.title;
+  const hero = gameBanner(game, heading(headline, resultsUnavailable ? serverWaiting : summary));
   hero.classList.add('result-hero');
+  if (roundTeam) addTeamVerdict(hero, roundTeam, game);
   if (solo) {
     const copy = hero.querySelector('.game-banner-copy');
     if (solo.place) {
@@ -1436,7 +1526,7 @@ function renderResults() {
   if (champion) {
     hero.style.setProperty('--player-color', champion.color);
     hero.dataset.winner = '';
-    hero.style.setProperty('--reveal-delay', (3100 - age) + 'ms');
+    hero.style.setProperty('--reveal-delay', (revealEnd - age) + 'ms');
     hero.querySelector('h1').prepend(pixelIcon('trophy'));
     const particles = element('div', 'result-confetti');
     particles.setAttribute('aria-hidden', 'true');
@@ -1446,7 +1536,7 @@ function renderResults() {
         + ';--drift:' + (((i * 67) % 151) - 75) + 'px;--piece:' + playerColors[i % 4];
       particles.append(piece);
     }
-    if (age < 5300) hero.append(particles);
+    if (age < revealEnd + 2200) hero.append(particles);
   }
   const actions = element('div', 'actions result-actions');
   actions.append(button('한 번 더', () => replay(), 'primary'), button('대기실로', openLobby), button('홈으로', goHome),
@@ -1488,5 +1578,5 @@ json('/api/me').then((data) => {
   me = data?.user;
   account.replaceChildren(me ? element('span', 'chip', me.name) : loginLink('Torch로 로그인'));
 });
+restoreHostScene(recovered);
 refreshPlayers();
-renderHome();

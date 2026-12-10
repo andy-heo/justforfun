@@ -17,6 +17,8 @@ import { rematchRequestText } from '../platform/rematch.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
 import { guestRecordNotice, recordsButton, saveGuestRecord } from '../platform/records.js';
 import { comparePersonalBest, rankText } from '../platform/room-history.js';
+import { addTeamVerdict } from '../platform/team-result.js';
+import { buildReloading, watchBuild } from '../platform/build-recovery.js';
 import { hasJoinedRoom, nextPageEpoch, padHref, rememberJoinedRoom, shouldFollowLab } from '../platform/room-navigation.js';
 import { ShakeDetector } from '../platform/sensors.js';
 import { button, element, loginLink, serverWaiting } from '../platform/ui.js';
@@ -96,6 +98,7 @@ let sequence = 0;
 let lastSent = -Infinity;
 const epoch = nextPageEpoch();
 let room = normalizeRoomCode(query.get('r'));
+const recovered = watchBuild(() => ({ room }));
 let link;
 let scene;
 let game;
@@ -769,6 +772,7 @@ function renderCountdown() {
   const parts = [title(game.title, summary)];
   if (scene.rematchBy) parts.push(rematchRequest());
   if (countdown) parts.push(element('strong', 'panel rematch-number', String(countdown)));
+  if (active && countdown) parts.push(element('p', 'countdown-tip', controlHint(game)));
   card.append(...parts, backButton('대기실로'));
   view('countdown', card);
 }
@@ -822,7 +826,10 @@ async function renderPlay() {
     }
   } catch (error) {
     console.error(error);
-    if (ticket === lifecycle) mount.textContent = '컨트롤러를 열지 못했어요. 다시 연결해 주세요.';
+    if (!buildReloading() && ticket === lifecycle) {
+      mount.replaceChildren(element('p', '', '컨트롤러를 열지 못했어요.'),
+        button('다시 연결하기', () => location.reload(), 'primary'));
+    }
   }
 }
 
@@ -894,7 +901,9 @@ function renderResults() {
   const expiresAt = row?.expiresAt ?? update?.expiresAt;
   const canClaim = !roomMessage && (pending || guestSaved) && (!claimUntil || claimUntil > Date.now());
   const card = element('div', 'panel pad-score');
-  if (rankText(row)) card.append(element('strong', 'pad-score-rank', rankText(row)));
+  const rank = rankText(row);
+  if (rank && row.score === null) card.append(element('span', '', '종료 시 순위'));
+  if (rank) card.append(element('strong', 'pad-score-rank', rank));
   if (Number.isFinite(row?.score)) card.append(element('strong', 'pad-score-value', scoreText(row.score, entry.score)));
   if (row?.recap || row?.detail) card.append(element('p', 'muted', row.recap || row.detail));
   const previous = roomMessage && !bestAccount ? null : comparePersonalBest(
@@ -922,9 +931,9 @@ function renderResults() {
     if (canClaim) {
       const login = loginLink('Torch로 로그인하고 기록 남기기');
       login.onclick = () => {
-        const { game, variant, run, roundKey, result, unavailable } = data;
+        const { game, variant, run, roundKey, result, unavailable, team } = data;
         try {
-          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, at: Date.now() }));
+          sessionStorage.setItem('quest-result:' + room, JSON.stringify({ game, variant, run, roundKey, result, unavailable, team, at: Date.now() }));
         } catch {}
       };
       card.append(login);
@@ -937,10 +946,11 @@ function renderResults() {
   }, 'primary'));
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
   const won = row?.competitive && row.rank === 1;
-  const line = won ? (row.tied ? '공동 1위예요!' : '이겼어요!')
+  const line = data.team?.headline ?? (won ? (row.tied ? '공동 1위예요!' : '이겼어요!')
     : row?.competitive && row.rank ? '다음 판도 함께해요'
-      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번 판을 마쳤어요';
+      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번에는 기록이 없어요');
   const art = gameBanner(entry, title(line, entry.title));
+  if (data.team) addTeamVerdict(art, data.team, entry);
   if (won) {
     art.dataset.winner = '';
     if (celebratedRun !== data.run) {
@@ -954,7 +964,7 @@ function renderResults() {
 }
 
 if (query.get('g') !== 'lab') {
-  if (hasJoinedRoom(room)) {
+  if (hasJoinedRoom(room) || (isRoomCode(room) && recovered?.room === room)) {
     connect();
     keepAwake();
   } else {

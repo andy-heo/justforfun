@@ -20,9 +20,9 @@ const windows = process.platform === 'win32';
 const gameplay = {
   drive: '#stage .kart-moment[hidden]'
 };
-const warmup = { bowling: 1800, breach: 3300, duel: 2300, golf: 3600, grandprix: 2900, orchestra: 2400, redlight: 2700, rudolph: 2600 };
-// 오케스트라는 총보 없이 무대 연주를 담아요.
-const presentation = { orchestra: 'hero' };
+const warmup = { bowling: 1800, breach: 12200, duel: 2300, golf: 3600, grandprix: 2900, orchestra: 2400, redlight: 2700, rudolph: 2600 };
+// 브리치는 로봇 교전, 오케스트라는 총보 없이 무대 연주를 담아요.
+const presentation = { breach: 'hero', orchestra: 'hero' };
 // 아직 촬영 모드를 적용하지 않은 게임의 화면 요소도 녹화에서 숨겨요.
 const captureHud = {
   bowling: '.bw-chrome',
@@ -204,6 +204,7 @@ async function capture(page, id, arcadeUrl) {
     'style.textContent = "#play-tools{display:none!important} *{cursor:none!important}";' +
     'document.head.append(style);' +
     'document.querySelector(' + JSON.stringify(selector) + ').click();' +
+    (id === 'breach' ? 'document.querySelector("[data-lobby-focus=option-difficulty-hard]")?.click();' : '') +
     'document.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape" }));' +
     'if (document.querySelector(".game-card[aria-pressed=true]")?.dataset.game !== ' + JSON.stringify(id) + ') {' +
       'throw new Error("The arcade selected a different game.");' +

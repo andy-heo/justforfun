@@ -31,8 +31,34 @@ The host and phone receive the unique room display name as `player.name` (also `
 and the character's `player.avatar` ID. Use the name in the HUD and the avatar alongside the
 slot colour. Use `recap` in a result row for a stat such as `최고 12콤보`, and `place` for a
 game-specific finish. The arcade honours explicit places in the round results and uses score
-order for the remaining places. Saved records use the score.
+order for the remaining places. A place with a null score is shown as a partial standing.
+Saved records use the score.
 Use `avatarIcon(player.avatar)` from `../../platform/player-avatar.js` for the same character marker as the lobby.
+It reserves a 1.5em square. For a larger portrait pass a class as the second argument and set
+`--room-avatar-size` on that class.
+
+The shell shows the round countdown by default and includes the game's `controlHint`. Set
+`ownsStartSequence: true` in the game manifest if the game has its own timing, lights or
+start prompt. The shell then loads the game directly after calibration or rematch preparation.
+Kart and Grand Prix already use this path through the platform's compatibility defaults.
+Set `ownsStartSequence: false` explicitly if either moves its countdown into the shell.
+
+The lobby already renders the full room roster, identities, ready states and the play
+instructions from the manifest. Use `lobby.js` for game-specific options and previews. A
+second set of seats in the hook duplicates the shared roster.
+
+For a co-op finish, pass the team verdict alongside the individual results:
+
+```js
+ctx.finish(results, {
+  team: { outcome: 'clear', headline: '작전 성공!', score: 2400, grade: 'A' }
+});
+```
+
+Use `clear`, `failed` or `stopped` for `outcome`. The headline takes up to 40 characters, the
+grade up to four, and the team score and grade can be `null`. The host and phones lead with
+the team's result and keep each player's score and recap visible without ranking the players.
+Personal scores still go to the records board and the verdict appears in the room history.
 
 Read `ctx.paused` each frame if your game should stop its clock for the host's end dialog. For
 capture, `ctx.presentation === 'clean'` or `'hero'` means a bot-driven demo with no platform UI.

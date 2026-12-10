@@ -1,5 +1,6 @@
 import { element } from './ui.js';
 import { turnDegrees } from './guide-motion.js';
+import { loadChunk } from './build-recovery.js';
 
 const motion = {
   left: 'M128 46 Q89 17 47 48 M48 34l-1 14 15-1',
@@ -75,7 +76,7 @@ export function guide(pose, step, progress = 0, { read, color } = {}) {
     </div>
     <div class="guide-labels"><span><strong>따라 할 자세</strong><span>${hint}</span></span><strong>내 폰</strong></div>`;
   updateGuide(node, progress);
-  import('./guide-scene.js').then(({ attachGuide }) => attachGuide(node, effective, step, read, color)).catch(() => {});
+  loadChunk(() => import('./guide-scene.js')).then(({ attachGuide }) => attachGuide(node, effective, step, read, color)).catch(() => {});
   return node;
 }
 

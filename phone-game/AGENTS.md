@@ -134,6 +134,12 @@ export default {
   integer `place` determines the shell's round standing for a scored player. If omitted, the
   shell orders that player's result by score among the remaining places. Unrecorded attempts
   can supply `place` for display.
+  Co-op games can call `ctx.finish(results, { team: { outcome, headline, score, grade } })`.
+  `outcome` is `'clear'`, `'failed'` or `'stopped'`. Use plain text for `headline` (1–40
+  characters) and `grade` (1–4 characters or `null`), and a finite `score` or `null`.
+  For example, `ctx.finish(results, { team: { outcome: 'clear', headline: '작전 성공!', score: 2400, grade: 'A' } })`.
+  Both screens show the team verdict and players' individual results without individual ranks.
+  Personal scores are still posted, and the room history includes the team verdict.
   A game keeps the same player objects for the duration of a run.
 - Games render split-screen or shared-screen as fits; they must handle 1, 2, 3 and 4 players and a
   phone that goes silent mid-game.

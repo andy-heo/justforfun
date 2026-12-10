@@ -1,7 +1,7 @@
 import { games } from './catalog.js';
 import { boardPicker, getBoard, guestRecordNotice, listBoards, recordHeading, renderBoard } from './records.js';
 import { button, element } from './ui.js';
-import { roomHistory } from './room-history.js';
+import { roomHistory, roomRoundText } from './room-history.js';
 
 export function recordsDashboard(nav, dashboard, room, { remember, loginPath, roomRounds } = {}) {
   let version = 0;
@@ -24,7 +24,7 @@ export function recordsDashboard(nav, dashboard, room, { remember, loginPath, ro
     else {
       const list = element('ol', 'room-round-list');
       for (const row of recent.slice(-4).reverse()) {
-        list.append(element('li', '', [row.winner || row.holder, row.score].filter(Boolean).join(' · ') || '연습 라운드'));
+        list.append(element('li', '', roomRoundText(row)));
       }
       roomFirst.append(list);
     }

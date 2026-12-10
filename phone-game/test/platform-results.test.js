@@ -50,6 +50,35 @@ test('explicit ties reserve their places and unplaced results fill the rest by s
   assert.deepEqual(roundWinners(results).map(({ playerId }) => playerId), [2, 3]);
 });
 
+test('unfinished placements sort all unscored results without declaring a winner', () => {
+  const players = [1, 2, 3, 4].map((id) => ({ id, slot: id }));
+  const rows = rankRoundResults(players, [12, 11, 1, 3].map((place, i) => ({
+    playerId: i + 1, score: null, place
+  })), 'lower');
+  assert.deepEqual(rows.map(({ playerId }) => playerId), [3, 4, 2, 1]);
+  assert.deepEqual(rows.map(rankText), ['1위', '3위', '11위', '12위']);
+  assert.deepEqual(roundWinners(rows), []);
+});
+
+test('scored results lead, followed by unscored placements and then players without a place', () => {
+  const players = [1, 2, 3, 4].map((id) => ({ id, slot: id }));
+  const rows = rankRoundResults(players, [
+    { playerId: 1, score: null, place: 4 },
+    { playerId: 2, score: 32 },
+    { playerId: 3, score: null },
+    { playerId: 4, score: null, place: 2 }
+  ], 'higher');
+  assert.deepEqual(rows.map(({ playerId }) => playerId), [2, 4, 1, 3]);
+  assert.deepEqual(rows.map(rankText), ['', '2위', '4위', '']);
+});
+
+test('unscored results with no place keep their slot order and show no rank', () => {
+  const players = [{ id: 1, slot: 3 }, { id: 2, slot: 2 }, { id: 3, slot: 1 }];
+  const rows = rankRoundResults(players, [], 'higher');
+  assert.deepEqual(rows.map(({ playerId }) => playerId), [3, 2, 1]);
+  assert.deepEqual(rows.map(rankText), ['', '', '']);
+});
+
 test('personal scores belong to the tab, account and variant, and compare to the previous best', () => {
   const storage = new Map([['quest-best:rudolph:default', JSON.stringify({ best: 210 })]]);
   globalThis.localStorage = { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) };
