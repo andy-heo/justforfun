@@ -30,26 +30,34 @@ const query = new URLSearchParams(location.search);
 if (query.get('g') === 'lab') location.replace('./sensors.html' + location.search);
 
 const simulated = query.get('sim') === '1';
-const records = recordsPopup();
+const records = recordsPopup({ roomRounds: () => scene?.roomRounds });
 document.body.toggleAttribute('data-sim', simulated);
 const content = document.querySelector('#pad-content');
+const padShell = document.querySelector('#pad-shell');
 const status = document.querySelector('#pad-status');
 const identity = document.querySelector('#pad-player');
 const padBar = identity.parentElement;
 const linkNotice = document.querySelector('#pad-link-notice');
 const signalBadge = linkBadge();
+const playSignal = element('span', 'pad-play-signal');
+playSignal.hidden = true;
+playSignal.setAttribute('role', 'status');
 const roomLabel = element('span', 'pad-link-room');
 const signalDetails = element('p', 'pixel-panel pad-link-number');
 signalDetails.id = 'pad-link-number';
 signalDetails.hidden = true;
 const signalToggle = button('', () => {
+  if (content.dataset.scene === 'play' && ['full', 'replaced'].includes(noticeKind)) {
+    location.reload();
+    return;
+  }
   signalDetails.hidden = !signalDetails.hidden;
   if (!signalDetails.hidden) signalDetails.textContent = linkDetails(phoneQuality);
   signalToggle.setAttribute('aria-expanded', String(!signalDetails.hidden));
 }, 'pad-link-toggle pixel-button');
 signalToggle.setAttribute('aria-controls', signalDetails.id);
 signalToggle.setAttribute('aria-expanded', 'false');
-signalToggle.append(signalBadge, roomLabel);
+signalToggle.append(signalBadge, playSignal, roomLabel);
 status.append(signalToggle, signalDetails);
 let nickname = readNickname();
 let avatar;
@@ -93,6 +101,7 @@ let scene;
 let game;
 let lifecycle = 0;
 let roomMessage = null;
+let bestAccount = null;
 const resultUpdates = new Map();
 let padInstance;
 let padListeners = new Set();
@@ -258,8 +267,14 @@ function syncPlayNotice(reset = false) {
   noticeKind = kind;
   linkNotice.removeAttribute('data-expired');
   clearTimeout(noticeTimer);
-  if (content.dataset.scene === 'play' && kind && !['full', 'replaced'].includes(kind)) {
-    noticeTimer = setTimeout(() => { linkNotice.dataset.expired = ''; }, 4000);
+  const messages = { poor: '느려요', offline: '다시 연결 중', 'no-host': '컴퓨터 대기', recovered: '연결됐어요',
+    sensors: '센서 대기', asleep: '화면 꺼짐', full: '방이 가득 찼어요', replaced: '눌러서 다시 연결' };
+  const message = content.dataset.scene === 'play' ? messages[kind] : '';
+  playSignal.hidden = !message;
+  playSignal.textContent = message ?? '';
+  playSignal.dataset.tone = kind;
+  if (message && !['full', 'replaced'].includes(kind)) {
+    noticeTimer = setTimeout(() => { playSignal.hidden = true; playSignal.textContent = ''; }, 4000);
   }
 }
 
@@ -270,7 +285,10 @@ function fromHost(message) {
     reportAt = performance.now();
     showStatus();
   }
-  if (message.t === 'welcome') roomMessage = message.user ?? null;
+  if (message.t === 'welcome') {
+    roomMessage = message.user ?? null;
+    bestAccount = typeof message.bestScope === 'string' ? message.bestScope : null;
+  }
   if (message.t === 'welcome' || message.t === 'host' && message.on) sayReady();
   if (message.t === 'room-mode' && message.mode === 'lab') {
     if (shouldFollowLab(room, message.visit)) location.replace(padHref('/pad/sensors.html', room, simulated));
@@ -299,6 +317,7 @@ function view(name, ...children) {
     document.body.dataset.scene = name;
     if (name === 'play') signalToggle.prepend(identity);
     else padBar.append(identity);
+    padShell.scrollTop = 0;
     syncPlayNotice(true);
     content.classList.remove('scene-in');
     void content.offsetWidth;
@@ -479,15 +498,15 @@ function profile() {
   name.placeholder = '별명을 지어요';
   label.append(name);
   const dice = button('랜덤 이름', () => { name.value = randomName(selection); });
-  const finish = (useName) => {
-    if (useName) rename(cleanNickname(name.value));
+  const next = element('button', 'primary', '입장하기');
+  next.type = 'submit';
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    rename(cleanNickname(name.value));
     chooseAvatar(selection);
     connect();
   };
-  const next = element('button', 'primary', '캐릭터와 입장하기');
-  next.type = 'submit';
-  form.onsubmit = (event) => { event.preventDefault(); finish(true); };
-  form.append(label, avatarPicker(selection, (id) => { selection = id; }), dice, next, button('지금 입장하기', () => finish(false)));
+  form.append(label, avatarPicker(selection, (id) => { selection = id; }), dice, next);
   view('profile', title('이름과 캐릭터', '이번 파티에서 어떤 모습으로 놀까요?'), form);
 }
 
@@ -878,10 +897,14 @@ function renderResults() {
   if (rankText(row)) card.append(element('strong', 'pad-score-rank', rankText(row)));
   if (Number.isFinite(row?.score)) card.append(element('strong', 'pad-score-value', scoreText(row.score, entry.score)));
   if (row?.recap || row?.detail) card.append(element('p', 'muted', row.recap || row.detail));
-  const previous = comparePersonalBest(entry, data.variant, data.roundKey ?? `${room}:${data.run}`, row?.score);
+  const previous = roomMessage && !bestAccount ? null : comparePersonalBest(
+    entry, data.variant, data.roundKey ?? `${room}:${data.run}`, row?.score, { tab: link?.tabId, account: bestAccount }
+  );
   if (previous?.improved && previous.previous !== null) {
+    const delta = scoreText(Math.abs(row.score - previous.previous), entry.score);
+    const change = entry.score.better === 'lower' ? `${delta} 단축` : `+${delta}`;
     card.append(element('strong', 'personal-best', '새 기록!'),
-      element('p', 'muted', `이전 최고 ${scoreText(previous.previous, entry.score)}`));
+      element('p', 'muted', `이전 최고 ${scoreText(previous.previous, entry.score)} · ${change}`));
   } else if (previous?.previous !== null && previous) {
     card.append(element('p', 'muted', `내 최고 ${scoreText(previous.previous, entry.score)}`));
   }
@@ -913,8 +936,10 @@ function renderResults() {
     if (scene) setScene(scene, true);
   }, 'primary'));
   else actions.append(button('한 번 더', () => send('replay'), 'primary'), button('대기실로', () => send('lobby')), button('홈으로', () => send('home')));
-  const won = row?.rank === 1;
-  const line = won ? (row.tied ? '공동 1위예요!' : '이겼어요!') : row?.rank ? '다음 판도 함께해요' : '이번엔 기록 없이 끝났어요';
+  const won = row?.competitive && row.rank === 1;
+  const line = won ? (row.tied ? '공동 1위예요!' : '이겼어요!')
+    : row?.competitive && row.rank ? '다음 판도 함께해요'
+      : Number.isFinite(row?.score) ? '내 기록을 확인해요' : '이번 판을 마쳤어요';
   const art = gameBanner(entry, title(line, entry.title));
   if (won) {
     art.dataset.winner = '';

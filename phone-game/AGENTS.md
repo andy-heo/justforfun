@@ -185,6 +185,8 @@ Secrets are Worker secrets (`TORCH_CLIENT_SECRET`, `SESSION_SECRET`); local valu
 - Relay: a phone's WebSocket carries the cookie; the room remembers which phone is which user.
   Room → host: `{t:'welcome', pads:[ids], users:{[id]:{name,picture}}}`, `{t:'join', id, user}`,
   `{t:'user', id, user}` (a phone logged in later), `{t:'leave', id}`. Room → pad: `welcome` adds `user`.
+  An authenticated phone also gets its own opaque `bestScope` for separating local best scores
+  by account and tab. The host and other phones do not receive it.
 - `POST /api/rooms/<room>/results` body `{ game, variant, better: 'higher' | 'lower', results: [{ pad, score }] }` →
   `{ results: [{ pad, status: 'saved' | 'pending' | 'ignored', best, attempt?, claimUntil? }] }`.
   Logged-in phones are saved at once. Guest phones with a valid per-tab key get a pending attempt

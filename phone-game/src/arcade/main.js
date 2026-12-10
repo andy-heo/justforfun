@@ -15,7 +15,7 @@ import { avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avata
 import { cleanNickname, playerName, roomDisplayNames } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { addRoomRound, rankText, readRoomChoices, roomHistory, saveRoomChoices } from '../platform/room-history.js';
+import { addRoomRound, rankText, readRoomChoices, roomHistory, roomLeader, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
@@ -46,7 +46,7 @@ const playLink = document.querySelector('#play-link');
 const playLinkNotice = document.querySelector('#play-link-notice');
 const playLinkStrip = document.querySelector('#play-link-strip');
 const room = hostRoom();
-const records = recordsPopup({ host: true });
+const records = recordsPopup({ host: true, roomRounds: () => history });
 const slots = roomSlots(room);
 const labAddress = hostHref('/lab/', room);
 const labFooter = document.querySelector('.foot a');
@@ -104,13 +104,18 @@ let endTimer = 0;
 let readyTimer = 0;
 let countdownValue = 0;
 let toolbarTimer = 0;
+let identityTimer = 0;
 let warningOffset = { x: 0, y: 0 };
+let toolbarOffset = { x: 0, y: 0 };
 let history = roomHistory(room);
 let roundAccent;
 let resultsShownAt = 0;
 let roundKey = '';
 const demoBanner = element('aside', 'demo-banner');
-document.body.append(demoBanner);
+const playIdentity = element('aside', 'play-identity');
+playIdentity.hidden = true;
+playIdentity.setAttribute('aria-label', '이번 판 플레이어');
+document.body.append(demoBanner, playIdentity);
 
 const options = () => choices.get(game.id);
 const connected = () => [...players.values()].filter((player) => player.connected).sort((a, b) => a.slot - b.slot);
@@ -194,6 +199,7 @@ function snapshot(player) {
     roster: connected().map((entry) => inLobby ? lobbyPlayer(entry, participants.includes(entry)) : playerData(entry))
   };
   if (phase === 'home') scene.gamePicker = gamePicker;
+  if (phase === 'home' || phase === 'results') scene.roomRounds = sharedRoomRounds(history);
   if (phase === 'play' && !demo) scene.paused = endDialog.open;
   if (inLobby) Object.assign(scene, { activity: lobbyActivity, swap: player.swap, optionAuthors: optionAuthors.get(game.id) });
   if (phase === 'calibrate' && active) scene.step = player.step;
@@ -236,9 +242,11 @@ function fillRoles(active = selected()) {
 }
 
 function chip(player, text = player.name) {
-  const node = element('span', 'chip player-chip', text);
+  const node = element('span', 'chip player-chip');
   node.style.setProperty('--player-color', player.color);
   if (player.avatar) node.prepend(avatarIcon(player.avatar));
+  node.append(element('span', 'player-label', text));
+  node.title = text;
   return node;
 }
 
@@ -297,6 +305,8 @@ function updatePlayerLinks(sendReports = false) {
     const player = players.get(Number(badge.dataset.linkPlayer));
     if (player) renderLinkBadge(badge, player.link, { duration: true });
   }
+  const warnings = strip.querySelectorAll('.link-badge:is([data-state=poor],[data-state=offline],[data-state=asleep])').length;
+  strip.toggleAttribute('data-many-warnings', warnings > 2);
   if (phase === 'play' && !demo) updatePlayLinks();
 }
 
@@ -333,6 +343,51 @@ function positionPlayLinks() {
   }
 }
 
+function positionToolbar() {
+  const { left, top, width, height } = playTools.getBoundingClientRect();
+  if (!width || !height) return;
+  const origin = { x: left - toolbarOffset.x, y: top - toolbarOffset.y };
+  const obstacles = [...stage.querySelectorAll('.pixel-panel, .pixel-badge, .pixel-toast, [data-hud-safe]')]
+    .map((node) => node.getBoundingClientRect())
+    .filter((rect) => rect.width && rect.height && rect.height < innerHeight * .45);
+  if (!playLink.hidden) obstacles.push(playLink.getBoundingClientRect());
+  const center = (innerWidth - width) / 2;
+  const candidates = [
+    origin, { x: origin.x - 170, y: origin.y }, { x: origin.x - 300, y: origin.y },
+    { x: center, y: 12 }, { x: center, y: 64 },
+    { x: origin.x, y: origin.y - 120 }, { x: 12, y: origin.y }
+  ];
+  const position = candidates.find(({ x, y }) => x >= 8 && y >= 8 && x + width <= innerWidth - 8
+    && !obstacles.some((rect) => x < rect.right + 8 && x + width > rect.left - 8
+      && y < rect.bottom + 8 && y + height > rect.top - 8)) ?? origin;
+  toolbarOffset = { x: position.x - origin.x, y: position.y - origin.y };
+  playTools.style.translate = `${toolbarOffset.x}px ${toolbarOffset.y}px`;
+}
+
+function showPlayIdentity() {
+  if (demo || !racers.length) return;
+  playIdentity.replaceChildren(...racers.map((player) => chip(player)));
+  playIdentity.hidden = false;
+  const { width, height } = playIdentity.getBoundingClientRect();
+  const obstacles = [...stage.querySelectorAll('.pixel-panel, .pixel-badge, .pixel-toast, [data-hud-safe]')]
+    .map((node) => node.getBoundingClientRect())
+    .filter((rect) => rect.width && rect.height && rect.height < innerHeight * .45);
+  const candidates = [
+    { x: 14, y: 14 }, { x: innerWidth - width - 14, y: 14 },
+    { x: innerWidth - width - 220, y: 14 }, { x: 14, y: 155 },
+    { x: innerWidth - width - 14, y: 150 }, { x: (innerWidth - width) / 2, y: 12 }
+  ];
+  const chosen = candidates.find(({ x, y }) => x >= 8 && y + height < innerHeight - 8
+    && !obstacles.some((rect) => x < rect.right + 8 && x + width > rect.left - 8
+      && y < rect.bottom + 8 && y + height > rect.top - 8));
+  if (!chosen) {
+    playIdentity.hidden = true;
+    return;
+  }
+  Object.assign(playIdentity.style, { left: chosen.x + 'px', top: chosen.y + 'px' });
+  identityTimer = setTimeout(() => { playIdentity.hidden = true; }, 2600);
+}
+
 function refreshPlayLinks() {
   playLinkStrip.replaceChildren(...racers.map((player) => linkedPlayer(player, { compact: true })));
   updatePlayLinks();
@@ -345,7 +400,7 @@ function refreshPlayers() {
 }
 
 function refresh() {
-  displayNames = roomDisplayNames(new Set([...connected(), ...racers.filter(({ id }) => id > 0)]));
+  displayNames = roomDisplayNames(new Set([...markedPlayers(), ...racers.filter(({ id }) => id > 0)]));
   refreshPlayers();
   if (phase === 'lobby') renderLobby();
   if (phase === 'calibrate') renderCalibration();
@@ -597,14 +652,16 @@ function historyCard() {
   const last = history.at(-1);
   if (!last) section.append(element('p', 'muted', '첫 게임을 하면 여기에 우리 방 기록이 쌓여요.'));
   else {
-    const current = element('p', '', last.winner ? last.winner + ' · ' + last.game + ' ' + last.score : last.game + ' · 연습 라운드');
+    const name = last.winner || last.holder;
+    const current = element('p', '', name ? name + ' · ' + last.game + ' ' + last.score : last.game + ' · 연습 라운드');
     section.append(current);
     const streak = [...history].reverse().findIndex((entry) => !last.winnerKey || entry.winnerKey !== last.winnerKey);
     const wins = streak === -1 ? history.length : streak;
     if (wins > 1) section.append(element('strong', 'streak', last.winner + ' ' + wins + '연승!'));
     const more = element('ol', 'room-round-list');
     for (const entry of history.slice(-4, -1).reverse()) {
-      more.append(element('li', '', entry.game + (entry.winner ? ' · ' + entry.winner + ' ' + entry.score : ' · 연습 라운드')));
+      const name = entry.winner || entry.holder;
+      more.append(element('li', '', entry.game + (name ? ' · ' + name + ' ' + entry.score : ' · 연습 라운드')));
     }
     section.append(more);
   }
@@ -649,6 +706,9 @@ function renderHome() {
     card.dataset.game = entry.id;
     const media = element('div', 'card-media');
     media.append(coverImage(entry, 'card-cover'));
+    const currentVariant = entry.variant?.(choices.get(entry.id)) ?? 'default';
+    const leader = roomLeader(history, entry, currentVariant);
+    if (leader) media.append(element('span', 'card-room-leader', `오늘의 1위 · ${leader.winner || leader.holder}`));
     const copy = element('div', 'card-copy');
     copy.append(element('strong', '', entry.title), element('span', 'card-tags', tagsFor(entry).join(' · ')));
     card.append(media, copy);
@@ -871,7 +931,6 @@ function renderLobby(changed = []) {
   if (activity) main.append(activity);
   if (game.options.length) main.append(optionGrid(game.options, options(), optionAuthors.get(game.id), setOption, changed));
   const extra = openGameLobby();
-  if (extra) main.append(extra.root);
   const rail = element('aside', 'rail');
   const help = element('section', 'panel lobby-help');
   help.append(element('h2', '', '이렇게 플레이해요'), poseIllustration(game.pose), element('strong', 'lobby-pose', holdLabels[game.pose]),
@@ -879,7 +938,11 @@ function renderLobby(changed = []) {
   for (const role of roles.filter(({ roleHint }) => roleHint)) {
     help.append(element('p', 'lobby-role-hint', role.name + ' · ' + role.roleHint));
   }
-  rail.append(joinCard(), help);
+  rail.append(joinCard());
+  if (extra) rail.append(extra.root);
+  const hero = sceneArt(element('div', 'lobby-art'), game);
+  hero.setAttribute('aria-hidden', 'true');
+  rail.append(hero, help);
   layout.append(main, rail);
 
   const readiness = element('div', 'lobby-readiness');
@@ -1068,6 +1131,7 @@ function maybeStart() {
 
 function renderCalibration() {
   const grid = element('div', 'cal-grid');
+  grid.dataset.count = racers.length;
   const entries = new Map();
   for (const player of racers) {
     const card = element('article', 'panel cal-card');
@@ -1101,37 +1165,24 @@ function renderCalibration() {
     }
     if (entry.art) updateGuide(entry.art, complete ? 1 : player.progress, entry.status || player.feedback);
   };
-  racers.forEach(drawingCalibration);
   const parts = [gameBanner(game, heading('자세를 맞춰요', game.calibration[0]?.kind === 'aim-center' ? poseText.gun : poseText[pose()]))];
-  const board = element('div', 'cal-ready-board');
-  for (const player of racers) {
-    const tile = chip(player);
-    tile.dataset.calPlayer = player.id;
-    board.append(tile);
-  }
-  const drawCard = drawingCalibration;
-  drawingCalibration = (player) => {
-    drawCard(player);
-    const tile = board.querySelector(`[data-cal-player="${player.id}"]`);
-    if (!tile) return;
-    const complete = player.step >= game.calibration.length;
-    tile.dataset.ready = String(complete);
-    tile.lastChild.textContent = complete ? `${player.name} ✓` : player.name;
-  };
   racers.forEach(drawingCalibration);
   if (rematch) parts.push(rematchRequest());
-  content.replaceChildren(...parts, board, grid, button('대기실로 돌아가기', backToLobby, 'back-button'));
+  content.replaceChildren(...parts, grid, button('대기실로 돌아가기', backToLobby, 'back-button'));
 }
 
 function revealToolbar() {
   if (phase !== 'play' || playTools.hidden) return;
+  const wasIdle = Object.hasOwn(playTools.dataset, 'idle');
   clearTimeout(toolbarTimer);
   playTools.removeAttribute('data-idle');
+  if (wasIdle) positionToolbar();
   toolbarTimer = setTimeout(() => { playTools.dataset.idle = ''; }, 3000);
 }
 
 document.addEventListener('pointermove', revealToolbar, { passive: true });
 playTools.addEventListener('focusin', revealToolbar);
+addEventListener('resize', () => { if (phase === 'play') positionToolbar(); });
 
 async function startPlay(preview = false) {
   if (preview ? phase !== 'home' : phase !== 'calibrate' && phase !== 'countdown') return;
@@ -1200,6 +1251,8 @@ async function startPlay(preview = false) {
     if (phase !== 'play' || run !== starting) instance.dispose();
     else {
       gameInstance = instance;
+      positionToolbar();
+      showPlayIdentity();
       const pending = earlyPadEvents.splice(0);
       for (const args of pending) {
         if (phase !== 'play') break;
@@ -1217,6 +1270,8 @@ async function startPlay(preview = false) {
 
 function disposeGame() {
   clearTimeout(toolbarTimer);
+  clearTimeout(identityTimer);
+  playIdentity.hidden = true;
   clearTimeout(endTimer);
   endTimer = 0;
   gameInstance?.dispose();
@@ -1283,11 +1338,13 @@ async function showResults(rows) {
   disposeGame();
   resultRows = racers.map((player) => {
     const row = rows.find(({ playerId }) => playerId === player.id);
+    const detail = typeof row?.detail === 'string' ? row.detail : '';
+    const legacyPlace = /^([1-9][0-9]?)위(?:\s|$)/.exec(detail)?.[1];
     return {
       playerId: player.id, score: Number.isFinite(row?.score) ? row.score : null,
       recap: typeof row?.recap === 'string' ? row.recap.slice(0, 160) : '',
-      place: Number.isSafeInteger(row?.place) && row.place > 0 ? row.place : null,
-      detail: typeof row?.detail === 'string' ? row.detail : '', status: null, rank: null
+      place: Number.isSafeInteger(row?.place) && row.place > 0 ? row.place : Number(legacyPlace) || null,
+      detail, status: null, rank: null
     };
   }).sort((a, b) => {
     if (a.score === null) return b.score === null ? 0 : 1;
@@ -1297,16 +1354,27 @@ async function showResults(rows) {
   resultRows.forEach((row, index) => {
     if (row.score !== null) row.rank = index && row.score === resultRows[index - 1].score ? resultRows[index - 1].rank : index + 1;
   });
-  for (const row of resultRows) row.tied = Boolean(row.rank && resultRows.some((other) => other !== row && other.rank === row.rank));
-  const winners = resultRows.filter(({ rank }) => rank === 1);
+  const competitive = resultRows.filter(({ score }) => score !== null).length >= 2;
+  for (const row of resultRows) {
+    row.competitive = competitive;
+    row.tied = Boolean(competitive && row.rank && resultRows.some((other) => other !== row && other.rank === row.rank));
+  }
+  const winners = roundWinners(resultRows);
   const winner = winners.length ? players.get(winners[0].playerId) : null;
+  const highest = resultRows.find(({ score }) => Number.isFinite(score));
   roundAccent = winner?.color ?? null;
   history = addRoomRound(room, {
-    game: game.title, winner: winners.map((row) => players.get(row.playerId).name).join(' · '),
+    game: game.title, gameId: game.id, variant: variant(),
+    winner: winners.map((row) => players.get(row.playerId).name).join(' · '),
     winnerKey: winners.length === 1 ? winner.tab : null,
-    score: winner ? scoreText(winners[0].score, game.score) : ''
+    holder: highest ? players.get(highest.playerId).name : '',
+    scoreValue: highest?.score ?? null,
+    score: highest ? scoreText(highest.score, game.score) : ''
   });
-  if (winner) shellCue(audio, 'win');
+  if (winner) {
+    const winningRun = run;
+    setTimeout(() => { if (phase === 'results' && run === winningRun) shellCue(audio, 'win'); }, 3100);
+  }
   const scores = resultRows.flatMap(({ playerId, score }) => {
     const player = players.get(playerId);
     return score !== null && player.connected ? [{ pad: player.wireId, score, playerId }] : [];
@@ -1342,13 +1410,19 @@ function applyRecordStatus(row, { status, attempt, claimUntil, expiresAt, nickna
 function renderResults() {
   const list = element('ol', 'result-list podium-list');
   const age = performance.now() - resultsShownAt;
+  const winners = roundWinners(resultRows);
+  list.toggleAttribute('data-competitive', winners.length > 0);
+  list.dataset.count = resultRows.length;
   for (const [index, row] of resultRows.entries()) {
     const player = players.get(row.playerId);
     const item = element('li', 'panel podium-card');
     item.style.setProperty('--player-color', player.color);
-    item.style.setProperty('--reveal-delay', (resultRows.length - index) * 140 - age + 'ms');
-    if (row.rank === 1) item.dataset.winner = '';
+    item.style.setProperty('--reveal-delay', (winners.length ? 3100 - index * 870 : 100) - age + 'ms');
+    item.dataset.order = String(index + 1);
+    if (row.competitive && row.rank) item.dataset.rank = String(row.rank);
+    if (row.competitive && row.rank === 1) item.dataset.winner = '';
     const detail = element('span', 'muted podium-detail', row.recap || row.detail);
+    if (row.recap) detail.classList.add('podium-recap');
     let status;
     if (row.status === 'saved') status = 'Torch 기록을 저장했어요';
     else if (row.status === 'guest-saved') status = '비로그인 기록을 저장했어요';
@@ -1364,24 +1438,37 @@ function renderResults() {
     if (detail.textContent) item.append(detail);
     list.append(item);
   }
-  const winners = resultRows.filter(({ rank }) => rank === 1);
   const champion = winners[0] && players.get(winners[0].playerId);
-  const headline = !champion ? '이번엔 기록 없이 끝났어요' : winners.length > 1
+  const solo = resultRows.length === 1 ? resultRows[0] : null;
+  const headline = !champion ? (Number.isFinite(resultRows[0]?.score) ? '이번 기록을 확인해요' : '이번 판을 마쳤어요') : winners.length > 1
     ? '공동 1위예요!' : champion.name + ' 님이 이겼어요!';
   const hero = gameBanner(game, heading(headline, resultsUnavailable ? serverWaiting : game.title));
   hero.classList.add('result-hero');
+  if (solo) {
+    const copy = hero.querySelector('.game-banner-copy');
+    if (solo.place) {
+      hero.dataset.partial = '';
+      const place = element('strong', 'finish-place', rankText(solo));
+      if (solo.score === null) copy.prepend(element('span', 'finish-caption', '종료 시 순위'), place);
+      else copy.prepend(place);
+    }
+    const recap = solo.recap || solo.detail.replace(/^[1-9][0-9]?위\s*·\s*/, '');
+    if (recap) copy.append(element('p', 'finish-recap', recap));
+  }
   if (champion) {
     hero.style.setProperty('--player-color', champion.color);
     hero.dataset.winner = '';
+    hero.style.setProperty('--reveal-delay', (3100 - age) + 'ms');
     hero.querySelector('h1').prepend(pixelIcon('trophy'));
     const particles = element('div', 'result-confetti');
     particles.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 44; i++) {
       const piece = element('i');
-      piece.style.cssText = '--x:' + ((i * 43) % 100) + '%;--i:' + i + ';--piece:' + playerColors[i % 4];
+      piece.style.cssText = '--x:' + ((i * 43) % 100) + '%;--i:' + i
+        + ';--drift:' + (((i * 67) % 151) - 75) + 'px;--piece:' + playerColors[i % 4];
       particles.append(piece);
     }
-    if (age < 1650) hero.append(particles);
+    if (age < 5300) hero.append(particles);
   }
   const actions = element('div', 'actions result-actions');
   actions.append(button('한 번 더', () => replay(), 'primary'), button('대기실로', openLobby), button('홈으로', goHome),

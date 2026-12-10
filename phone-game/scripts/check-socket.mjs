@@ -31,6 +31,10 @@ export async function openSocket(url, headers) {
         if (error.name !== 'AbortError') throw error;
         throw new Error(`Timed out after ${timeout} ms waiting for ${JSON.stringify(entry)} from ${url}`);
       }
+      if (received.type === 'message' && typeof entry.data === 'function') {
+        entry.data(JSON.parse(received.data));
+        continue;
+      }
       if (received.type === 'message' && typeof entry.data === 'object') {
         received.data = JSON.parse(received.data);
       }

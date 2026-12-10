@@ -18,8 +18,8 @@ export function reuseCalibration(saved, game, epoch) {
   if (saved.game === game.id) return structuredClone(saved.steps);
   const first = game.calibration[0];
   const previous = saved.steps[0];
-  if (first.kind === 'hold' && saved.first?.kind === 'hold' && !previous?.skipped &&
-      vector(previous?.orientation) && (saved.first.seconds ?? 1) >= (first.seconds ?? 1)) {
+  if (previous?.kind === first.kind && saved.first?.direction === first.direction && !previous.skipped &&
+      (first.kind !== 'shake' || (saved.first.count ?? 1) >= (first.count ?? 1))) {
     return structuredClone([previous]);
   }
   return null;

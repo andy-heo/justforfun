@@ -12,10 +12,46 @@ const neutral = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI
 const euler = new Euler(0, 0, 0, 'ZXY');
 const views = new Set();
 let frame = 0;
+let renderer;
+let renderWidth = 0, renderHeight = 0;
+let releaseTimer;
+let lastDraw = 0;
+
+function sharedRenderer() {
+  clearTimeout(releaseTimer);
+  if (renderer) return renderer;
+  const created = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+  renderer = created;
+  created.setClearColor(0, 0);
+  created.setScissorTest(true);
+  created.domElement.addEventListener('webglcontextlost', () => {
+    if (renderer !== created) return;
+    for (const view of views) view.dispose();
+    created.dispose();
+    renderer = null;
+    renderWidth = renderHeight = 0;
+  }, { once: true });
+  return renderer;
+}
+
+function idleRenderer() {
+  releaseTimer = setTimeout(() => {
+    if (views.size || !renderer) return;
+    const old = renderer;
+    renderer = null;
+    renderWidth = renderHeight = 0;
+    old.dispose();
+    old.forceContextLoss();
+  }, 800);
+}
 
 function draw(now) {
   frame = 0;
-  for (const view of views) if (view.visible) view.draw(now);
+  const interval = views.size > 1 ? 1000 / 30 : 1000 / 60;
+  if (now - lastDraw >= interval - 1) {
+    for (const view of views) if (view.visible) view.draw(now);
+    lastDraw = now;
+  }
   wake();
 }
 function wake() {
@@ -100,25 +136,18 @@ function panel(pose, model, wide) {
 export async function attachGuide(node, pose, step, read, color) {
   if (!node.isConnected) return;
   const canvas = node.querySelector('canvas');
-  let renderer;
+  let drawing;
   try {
-    renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+    drawing = sharedRenderer();
   } catch {
     return;
   }
-  let models;
-  try {
-    models = await loadHands();
-  } finally {
-    if (!models || !node.isConnected) {
-      renderer.dispose();
-      renderer.forceContextLoss();
-    }
+  const models = await loadHands().catch(() => null);
+  const output = canvas.getContext('2d');
+  if (!models || !node.isConnected || !output || drawing !== renderer) {
+    if (!views.size) idleRenderer();
+    return;
   }
-  if (!node.isConnected) return;
-  renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
-  renderer.setClearColor(0, 0);
-  renderer.setScissorTest(true);
   const target = demonstration(0x526b99, pose, step.kind, models);
   const twin = phone(color ?? 0x72ddc4);
   const left = panel(pose, target, true);
@@ -139,13 +168,16 @@ export async function attachGuide(node, pose, step, read, color) {
   const view = {
     node, visible: true,
     draw(now) {
-      const fullWidth = canvas.clientWidth, fullHeight = canvas.clientHeight;
-      if (!fullWidth || !fullHeight) return;
+      if (drawing !== renderer) return;
+      const ratio = Math.min(1, 460 / canvas.clientWidth);
+      const fullWidth = Math.round(canvas.clientWidth * ratio), fullHeight = Math.round(canvas.clientHeight * ratio);
+      if (!(fullWidth > 0 && fullHeight > 0)) return;
       const resized = width !== fullWidth || height !== fullHeight;
       if (resized) {
         width = fullWidth;
         height = fullHeight;
-        renderer.setSize(width, height, false);
+        canvas.width = width;
+        canvas.height = height;
       }
       started ??= now;
       const time = reduced.matches ? Math.min(580, demo.duration) : (now - started) % demo.duration;
@@ -179,8 +211,15 @@ export async function attachGuide(node, pose, step, read, color) {
       if (node.hasAttribute('data-live') !== twin.visible) node.toggleAttribute('data-live', twin.visible);
 
       const split = Math.round(width * .56);
+      if (renderWidth !== width || renderHeight !== height) {
+        renderWidth = width;
+        renderHeight = height;
+        drawing.setSize(width, height, false);
+      }
       render(left, 0, split);
       render(right, split, width - split);
+      output.clearRect(0, 0, width, height);
+      output.drawImage(drawing.domElement, 0, 0);
       if (ripple && touch) {
         touch.getWorldPosition(projected).project(left.camera);
         const scale = Math.min(split / 174, height / 144);
@@ -195,9 +234,11 @@ export async function attachGuide(node, pose, step, read, color) {
       visibility.unobserve(node);
       target.dispose();
       twin.disposeMaterial();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      if (!views.size) removals.disconnect();
+      node.removeAttribute('data-rendered');
+      if (!views.size) {
+        removals.disconnect();
+        idleRenderer();
+      }
     }
   };
   function render({ camera, scene }, x, w) {
@@ -205,15 +246,11 @@ export async function attachGuide(node, pose, step, read, color) {
       camera.aspect = w / height;
       camera.updateProjectionMatrix();
     }
-    renderer.setScissor(x, 0, w, height);
-    renderer.setViewport(x, 0, w, height);
-    renderer.render(scene, camera);
+    drawing.setScissor(x, 0, w, height);
+    drawing.setViewport(x, 0, w, height);
+    drawing.render(scene, camera);
   }
 
-  canvas.addEventListener('webglcontextlost', () => {
-    node.removeAttribute('data-rendered');
-    view.dispose();
-  }, { once: true });
   views.add(view);
   removals.observe(document.body, { childList: true, subtree: true });
   visibility.observe(node);

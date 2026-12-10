@@ -5,7 +5,7 @@ import { CLOSE_FULL, CLOSE_REPLACED, frame, isRoomCode, normalizeRoomCode, unfra
 import { handleAuth, handleMe, jsonResponse, sessionOf } from './auth.js';
 import { Board } from './board.js';
 import { cleanGame, cleanVariant, parseResultsBody } from './rank.js';
-import { makeUser, relayUser } from './session.js';
+import { makeUser, personalBestScope, relayUser } from './session.js';
 import { consumeGuestSave, guestId, guestRateKey, guestRateWindow, parseGuestSave } from './guest.js';
 
 export { Board };
@@ -345,6 +345,7 @@ export class Room extends DurableObject {
 
   // 같은 폰이 다시 붙으면(키가 같으면) 이전 번호를 물려받는다.
   async #acceptPad(server, key, user) {
+    const bestScope = user && key ? await personalBestScope(this.env.SESSION_SECRET, key, user.sub) : null;
     const pads = this.#open('pad').map((socket) => ({ socket, ...socket.deserializeAttachment() }));
     const previous = key ? pads.find((pad) => pad.key === key) : undefined;
     const used = new Set(pads.map((pad) => pad.id));
@@ -363,6 +364,7 @@ export class Room extends DurableObject {
     previous?.socket.close(CLOSE_REPLACED, 'replaced');
     const welcome = { t: 'welcome', id, host: this.#open('host').length > 0 };
     if (user) welcome.user = relayUser(user);
+    if (bestScope) welcome.bestScope = bestScope;
     send(server, JSON.stringify(welcome));
     if (!previous) {
       const join = { t: 'join', id };

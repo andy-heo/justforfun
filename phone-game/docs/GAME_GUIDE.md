@@ -41,6 +41,9 @@ Size your renderer and HUD from `ctx.stage`. The arcade's transient connection a
 
 The preview recorder opens `?clean=1` and writes an eight-second 1080p clip.
 Run `node scripts/record-previews.mjs --output-dir <folder> your-game` to review a capture before replacing your game's preview.
+Use `node scripts/record-previews.mjs` for the full catalog. Before marking a game complete,
+open `?clean=1` and `?hero=1`, confirm the gameplay remains visible with your own HUD hidden,
+and check that confirming and dismissing the host's end dialog respects `ctx.paused`.
 
 ```js
 export function createGame(ctx) {

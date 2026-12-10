@@ -2,6 +2,9 @@
 .pad-shell { height:100dvh; display:flex; flex-direction:column; overflow:auto; padding:max(13px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); background-color:var(--qa-night); }
 .pad-mast,.pad-content { margin-inline:auto; width:min(100%,620px); }
 .pad-mast { position:sticky; top:0; flex:none; z-index:3; background:var(--qa-night); }
+.pad:not([data-scene=play]) .pad-mast::before { content:''; position:absolute; z-index:-1; inset:-24px -16px 0; background:var(--qa-night); }
+.pad-shell { isolation:isolate; }
+.pad-content { position:relative; z-index:0; }
 .pad-bar { min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .pad-bar .brand { font-size:18px; color:var(--qa-gold); }
 .pad-bar { border-bottom:2px solid #6254a1; padding-bottom:4px; }
@@ -114,6 +117,7 @@ body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .back-b
 .pad-round-countdown .rematch-number { color:var(--round-accent,var(--accent)); font-size:clamp(112px,28vmin,216px); background:none; border:0; box-shadow:none; }
 .pad[data-scene=countdown] .pad-mast { display:none; }
 .pad-score-rank { color:var(--qa-gold); font-size:clamp(26px,9vw,48px); }
+.pad-content[data-scene=results] .game-banner .room-avatar { width:82px; height:82px; }
 .pad-content[data-scene=results]:has(.game-banner[data-winner]) .pad-score { border-color:var(--qa-gold); background:linear-gradient(162deg,#4a3559,#252148); }
 .pad-content[data-scene=results] .game-banner[data-winner] { animation:pad-done .5s ease-out; }
 .pad[data-scene=play] .pad-shell { padding:max(0px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left)); }
@@ -125,10 +129,12 @@ body[data-pose=wheel]:not([data-sim]) .pad-content[data-scene=calibrate] .back-b
 .pad[data-scene=play] #pad-player { border:0; background:none; padding:0; color:var(--accent); }
 .pad[data-scene=play] #pad-player::before { display:none; }
 .pad[data-scene=play] .link-label,.pad[data-scene=play] .link-badge .link-path-icon { display:none; }
-.pad[data-scene=play] #pad-link-notice { width:max-content; max-width:96%; left:auto; right:2px; min-height:27px; padding:2px 7px; font-size:.75rem; pointer-events:none; box-shadow:none; }
-.pad[data-scene=play] #pad-link-notice .link-notice-copy > span { display:none; }
-.pad[data-scene=play] #pad-link-notice button { pointer-events:auto; }
-.pad[data-scene=play] #pad-link-notice[data-expired] { display:none; }
+.pad[data-scene=play] #pad-link-notice { display:none; }
+.pad-play-signal { color:var(--qa-gold); white-space:nowrap; font-size:.76rem; }
+.pad-play-signal[data-tone=recovered] { color:var(--qa-mint); }
+.pad-play-signal:is([data-tone=offline],[data-tone=full],[data-tone=replaced]) { color:var(--qa-pink); }
+.pad-status:has(.pad-play-signal:not([hidden])) .pad-link-room { display:none; }
+.pad[data-scene=play] #pad-player { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .pad[data-scene=play] .sim-controls { min-height:24px; padding-block:0; font-size:.76rem; }
 .pad[data-scene=play] .sim-controls button { min-height:28px; padding:1px 7px; }
 @media (prefers-reduced-motion:reduce) {

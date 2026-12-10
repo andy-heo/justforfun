@@ -9,13 +9,24 @@ const steps = () => [
   { kind: 'tap', skipped: false }
 ];
 
-test('rematch calibration is tied to the phone page, game and pose', () => {
+test('rematch reuses a full game and a matching first step across games on the same phone page', () => {
   const saved = rememberCalibration(game, epoch, steps());
   assert.deepEqual(reuseCalibration(saved, game, epoch), steps());
   assert.equal(reuseCalibration(saved, game, epoch + 1), null);
-  assert.equal(reuseCalibration(saved, { ...game, id: 'other' }, epoch), null);
+  assert.deepEqual(reuseCalibration(saved, { ...game, id: 'other' }, epoch), steps().slice(0, 1));
   assert.equal(reuseCalibration(saved, { ...game, pose: 'flat' }, epoch), null);
   assert.deepEqual(reuseCalibration(null, { ...game, calibration: [] }, epoch), []);
+});
+
+test('a hold can be reused at a different duration, but skips and opposite directions cannot', () => {
+  const hold = { id: 'orchestra', pose: 'upright', calibration: [{ kind: 'hold', seconds: .8 }] };
+  const jump = { id: 'jumprope', pose: 'upright', calibration: [{ kind: 'hold', seconds: 1 }, { kind: 'flick', direction: 'up' }] };
+  const pose = [{ kind: 'hold', orientation: [0, 90, 0] }];
+  assert.deepEqual(reuseCalibration(rememberCalibration(hold, epoch, pose), jump, epoch), pose);
+  assert.equal(reuseCalibration(rememberCalibration(hold, epoch, [{ kind: 'hold', skipped: true }]), jump, epoch), null);
+  const flick = { ...hold, calibration: [{ kind: 'flick', direction: 'up' }] };
+  const stored = rememberCalibration(flick, epoch, [{ kind: 'flick', orientation: [0, 70, 0] }]);
+  assert.equal(reuseCalibration(stored, { ...jump, calibration: [{ kind: 'flick', direction: 'down' }] }, epoch), null);
 });
 
 test('only completed steps with usable data or an explicit touch fallback are cached', () => {

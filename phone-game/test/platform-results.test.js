@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { comparePersonalBest, rankText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
+import { personalBestScope } from '../worker/session.js';
+
+test('a lone ranked player has a result rather than a win', () => {
+  const solo = { rank: 1, score: 20, place: 6 };
+  assert.deepEqual(roundWinners([solo]), []);
+  assert.deepEqual(roundWinners([solo, { score: null }]), []);
+  assert.equal(rankText(solo), '6위');
+  assert.equal(rankText({ ...solo, place: null }), '');
+  assert.deepEqual(roundWinners([solo, { rank: 2, score: 10 }]), [solo]);
+  assert.equal(rankText({ rank: 1, tied: true, competitive: true }), '공동 1위');
+});
+
+test('personal scores belong to the tab, account and variant, and compare to the previous best', () => {
+  const storage = new Map([['quest-best:rudolph:default', JSON.stringify({ best: 210 })]]);
+  globalThis.localStorage = { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) };
+  const game = { id: 'rudolph', score: { better: 'higher' } };
+  const score = (tab, account, run, value, variant = 'default') => comparePersonalBest(game, variant, run, value, { tab, account });
+  assert.deepEqual(score('one', null, 'a', 3), { previous: null, improved: true });
+  assert.deepEqual(score('one', null, 'b', 6), { previous: 3, improved: true });
+  assert.deepEqual(score('one', null, 'b', 6), { previous: 3, improved: true });
+  assert.deepEqual(score('two', null, 'c', 2), { previous: null, improved: true });
+  assert.deepEqual(score('one', 'account-a', 'c', 2), { previous: null, improved: true });
+  assert.deepEqual(score('one', 'account-b', 'c', 2), { previous: null, improved: true });
+  assert.deepEqual(score('one', null, 'c', 2, 'hard'), { previous: null, improved: true });
+  assert.equal(score(undefined, null, 'a', 1), null);
+});
+
+test('the opaque account scope is stable only for the same account and tab', async () => {
+  const secret = 'test-session-secret';
+  const first = await personalBestScope(secret, 'tab-one', 'actual-subject');
+  assert.match(first, /^[\w-]{43}$/);
+  assert.equal(first, await personalBestScope(secret, 'tab-one', 'actual-subject'));
+  assert.notEqual(first, await personalBestScope(secret, 'tab-two', 'actual-subject'));
+  assert.notEqual(first, await personalBestScope(secret, 'tab-one', 'other-subject'));
+});
+
+test('the host shares room results without controller identities or personal bests', () => {
+  assert.deepEqual(sharedRoomRounds([{
+    game: 'Kart', gameId: 'drive', winner: '민준', holder: '민준', score: '0:59.37',
+    winnerKey: 'private-tab-id', best: 56, bestScope: 'private-account-scope', scoreValue: 59.37
+  }]), [{
+    game: 'Kart', gameId: 'drive', winner: '민준', holder: '민준', score: '0:59.37'
+  }]);
+});

@@ -84,9 +84,17 @@ assert.equal(response.headers.get('location'), '/#ABCD', 'host login returns to 
 // 3) 게임 화면 + 로그인한 폰
 const host = await open('role=host');
 await host.expect({ t: 'welcome', pads: [] });
+function signedInWelcome(id, name, inspect = () => {}) {
+  return ({ bestScope, ...message }) => {
+    assert.deepEqual(message, { t: 'welcome', id, host: true, user: { name, picture: null } });
+    assert.match(bestScope, /^[\w-]{43}$/);
+    inspect(bestScope);
+  };
+}
+let kimScope;
 const pad1 = await open('role=pad&k=one', kim.cookie);
 await Promise.all([
-  pad1.expect({ t: 'welcome', id: 1, host: true, user: { name: '김민수', picture: null } }),
+  pad1.expect(signedInWelcome(1, '김민수', (scope) => { kimScope = scope; })),
   host.expect({ t: 'join', id: 1, user: { name: '김민수', picture: null } })
 ]);
 
@@ -172,7 +180,7 @@ const lee = await devLogin('이서', `s2-${run}`);
 const pad2b = await open('role=pad&k=two', lee.cookie);
 await Promise.all([
   pad2b.expect(
-    { t: 'welcome', id: 2, host: true, user: { name: '이서', picture: null } },
+    signedInWelcome(2, '이서', (scope) => assert.notEqual(scope, kimScope)),
     { t: 'result', game: 'rudolph', variant: 'default', score: 99, status: 'saved' }
   ),
   host.expect({ t: 'user', id: 2, user: { name: '이서', picture: null } }),
@@ -317,15 +325,16 @@ for (let i = 0; i < 4; i++) {
 
 const claimer = await devLogin('정하늘', `s4-${run}`);
 const loggedPhone = await open('role=pad&k=' + guestKey, claimer.cookie, {}, guestsOnly);
+let claimerScope;
 await loggedPhone.expect(
-  { t: 'welcome', id: 1, host: true, user: { name: '정하늘', picture: null } },
+  signedInWelcome(1, '정하늘', (scope) => { claimerScope = scope; }),
   { t: 'result', game: 'race', variant: 'lap', score: 3, status: 'saved', attempt: first.attempt },
   { t: 'result', game: 'race', variant: 'lap', score: 8, status: 'saved', attempt: second.attempt }
 );
 board = await (await get('/api/leaderboard?game=race&variant=lap', kim.cookie)).json();
 assert.deepEqual(board.entries.map(({ name, score, guest }) => [name, score, guest ?? false]), [['정하늘', 3, false], ['김민수', 20.25, false]]);
 const publicClaim = await open('role=pad&k=' + guestKey, claimer.cookie, {}, publicRoom);
-await publicClaim.expect({ t: 'welcome', id: 1, host: true, user: { name: '정하늘', picture: null } },
+await publicClaim.expect(signedInWelcome(1, '정하늘', (scope) => assert.equal(scope, claimerScope)),
   ...publicAttempts.map(({ score, attempt }) => ({ t: 'result', game: 'race', variant: publicVariant, score, status: 'saved', attempt })));
 // The board alarm and reads use the same SQLite store with an injected clock.
 execFileSync(process.execPath, ['--test', fileURLToPath(new URL('../test/server-guest.test.js', import.meta.url))], { stdio: 'inherit' });

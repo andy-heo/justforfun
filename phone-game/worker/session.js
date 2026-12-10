@@ -95,3 +95,10 @@ export function publicUser(user) {
 export function relayUser(user) {
   return { name: user.name, picture: user.picture };
 }
+
+// 같은 탭의 다른 계정과 기록을 분리해요. 계정 번호는 브라우저에 보내지 않아요.
+export async function personalBestScope(secret, tab, sub) {
+  const data = utf8(JSON.stringify(['personal-best', tab, sub]));
+  const mac = await crypto.subtle.sign('HMAC', await hmacKey(secret, 'sign'), data);
+  return toBase64Url(new Uint8Array(mac));
+}

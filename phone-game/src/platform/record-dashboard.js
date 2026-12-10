@@ -1,8 +1,9 @@
 import { games } from './catalog.js';
 import { boardPicker, getBoard, guestRecordNotice, listBoards, recordHeading, renderBoard } from './records.js';
 import { button, element } from './ui.js';
+import { roomHistory } from './room-history.js';
 
-export function recordsDashboard(nav, dashboard, room, { remember, loginPath } = {}) {
+export function recordsDashboard(nav, dashboard, room, { remember, loginPath, roomRounds } = {}) {
   let version = 0;
   let selectedGame;
   const tabs = games.map((game) => button(game.title, () => choose(game), 'pixel-button'));
@@ -16,7 +17,18 @@ export function recordsDashboard(nav, dashboard, room, { remember, loginPath } =
     const title = recordHeading(game.title);
     const body = element('div', 'record-body', '기록을 불러오는 중이에요…');
     body.setAttribute('aria-live', 'polite');
-    dashboard.replaceChildren(title, element('p', 'muted guest-record-notice', guestRecordNotice), body);
+    const roomFirst = element('section', 'room-rounds record-room-first');
+    roomFirst.append(element('h2', '', '오늘 우리 방'));
+    const recent = (roomRounds?.() ?? roomHistory(room)).filter((row) => row.gameId === game.id || row.game === game.title);
+    if (!recent.length) roomFirst.append(element('p', 'muted', '이 방에서 플레이하면 여기에 결과가 나와요.'));
+    else {
+      const list = element('ol', 'room-round-list');
+      for (const row of recent.slice(-4).reverse()) {
+        list.append(element('li', '', [row.winner || row.holder, row.score].filter(Boolean).join(' · ') || '연습 라운드'));
+      }
+      roomFirst.append(list);
+    }
+    dashboard.replaceChildren(title, roomFirst, element('p', 'muted guest-record-notice', guestRecordNotice), body);
     const data = await listBoards(game, room);
     if (request !== version) return;
     if (!data?.boards.length) {
@@ -44,7 +56,7 @@ const bookmark = 'records';
 const variantParam = 'recordVariant';
 const historyKey = 'questRecordsPopup';
 
-export function recordsPopup({ host = false } = {}) {
+export function recordsPopup({ host = false, roomRounds } = {}) {
   const dialog = element('dialog', 'pixel-ui pixel-panel record-popup');
   dialog.setAttribute('aria-labelledby', 'record-popup-title');
   const surface = element('div', 'record-popup-surface');
@@ -71,6 +83,7 @@ export function recordsPopup({ host = false } = {}) {
     trigger = opener;
     if (!history.state?.[historyKey]) history.pushState({ ...history.state, [historyKey]: true }, '', location.href);
     dashboard = recordsDashboard(nav, panel, room, {
+      roomRounds,
       loginPath(current, selection) {
         const url = new URL(location.href);
         url.searchParams.set(bookmark, current.id);
