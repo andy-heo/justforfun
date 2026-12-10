@@ -30,7 +30,8 @@ Optional manifest fields `tags: ['파티']`, `duration: 60`, and
 The host and phone receive the unique room display name as `player.name` (also `displayName`)
 and the character's `player.avatar` ID. Use the name in the HUD and the avatar alongside the
 slot colour. Use `recap` in a result row for a stat such as `최고 12콤보`, and `place` for a
-game-specific finish. The score still decides the arcade's ranking and record.
+game-specific finish. The arcade honours explicit places in the round results and uses score
+order for the remaining places. Saved records use the score.
 Use `avatarIcon(player.avatar)` from `../../platform/player-avatar.js` for the same character marker as the lobby.
 
 Read `ctx.paused` each frame if your game should stop its clock for the host's end dialog. For

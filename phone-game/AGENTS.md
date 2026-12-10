@@ -129,9 +129,11 @@ export default {
   A game may pause gameplay and its own clock while continuing to render. Reset the frame delta
   or shift clock deadlines on resume. The shell does not suspend a game's renderer or timers.
 - `ctx.finish(results)`: `[{ playerId, score, detail, recap?, place? }]`. Use a finite numeric score or `null`
-  for an unrecorded attempt, and an optional text detail. The platform ranks finite scores and
-  submits them. `recap` is a short player-specific stat for the result card. Use a positive
-  integer `place` to communicate a game-specific finish even when a score is unrecorded.
+  for an unrecorded attempt, and an optional text detail. The platform submits finite scores
+  to the records board. `recap` is a short player-specific stat for the result card. A positive
+  integer `place` determines the shell's round standing for a scored player. If omitted, the
+  shell orders that player's result by score among the remaining places. Unrecorded attempts
+  can supply `place` for display.
   A game keeps the same player objects for the duration of a run.
 - Games render split-screen or shared-screen as fits; they must handle 1, 2, 3 and 4 players and a
   phone that goes silent mid-game.

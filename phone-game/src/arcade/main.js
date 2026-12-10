@@ -15,7 +15,7 @@ import { avatarForSlot, avatarIcon, validAvatar } from '../platform/player-avata
 import { cleanNickname, playerName, roomDisplayNames } from '../platform/player-name.js';
 import { scoreText } from '../platform/record-format.js';
 import { recordsPopup } from '../platform/record-dashboard.js';
-import { addRoomRound, rankText, readRoomChoices, roomHistory, roomLeader, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
+import { addRoomRound, rankRoundResults, rankText, readRoomChoices, roomHistory, roomLeader, roundWinners, saveRoomChoices, sharedRoomRounds } from '../platform/room-history.js';
 import { shellCue } from '../platform/shell-audio.js';
 import { guestRecordNotice, recordsButton } from '../platform/records.js';
 import { hostHref, padHref } from '../platform/room-navigation.js';
@@ -1336,40 +1336,18 @@ async function showResults(rows) {
   changeScene('results');
   resultsShownAt = performance.now();
   disposeGame();
-  resultRows = racers.map((player) => {
-    const row = rows.find(({ playerId }) => playerId === player.id);
-    const detail = typeof row?.detail === 'string' ? row.detail : '';
-    const legacyPlace = /^([1-9][0-9]?)위(?:\s|$)/.exec(detail)?.[1];
-    return {
-      playerId: player.id, score: Number.isFinite(row?.score) ? row.score : null,
-      recap: typeof row?.recap === 'string' ? row.recap.slice(0, 160) : '',
-      place: Number.isSafeInteger(row?.place) && row.place > 0 ? row.place : Number(legacyPlace) || null,
-      detail, status: null, rank: null
-    };
-  }).sort((a, b) => {
-    if (a.score === null) return b.score === null ? 0 : 1;
-    if (b.score === null) return -1;
-    return game.score.better === 'lower' ? a.score - b.score : b.score - a.score;
-  });
-  resultRows.forEach((row, index) => {
-    if (row.score !== null) row.rank = index && row.score === resultRows[index - 1].score ? resultRows[index - 1].rank : index + 1;
-  });
-  const competitive = resultRows.filter(({ score }) => score !== null).length >= 2;
-  for (const row of resultRows) {
-    row.competitive = competitive;
-    row.tied = Boolean(competitive && row.rank && resultRows.some((other) => other !== row && other.rank === row.rank));
-  }
+  resultRows = rankRoundResults(racers, rows, game.score.better);
   const winners = roundWinners(resultRows);
   const winner = winners.length ? players.get(winners[0].playerId) : null;
-  const highest = resultRows.find(({ score }) => Number.isFinite(score));
+  const leader = resultRows.find(({ score }) => Number.isFinite(score));
   roundAccent = winner?.color ?? null;
   history = addRoomRound(room, {
     game: game.title, gameId: game.id, variant: variant(),
     winner: winners.map((row) => players.get(row.playerId).name).join(' · '),
     winnerKey: winners.length === 1 ? winner.tab : null,
-    holder: highest ? players.get(highest.playerId).name : '',
-    scoreValue: highest?.score ?? null,
-    score: highest ? scoreText(highest.score, game.score) : ''
+    holder: leader ? players.get(leader.playerId).name : '',
+    scoreValue: leader?.score ?? null,
+    score: leader ? scoreText(leader.score, game.score) : ''
   });
   if (winner) {
     const winningRun = run;

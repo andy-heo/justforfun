@@ -50,6 +50,48 @@ export const readRoomChoices = (room) => read(`quest-choices:${room}`, {});
 export const saveRoomChoices = (room, choices, game) =>
   write(`quest-choices:${room}`, { game, options: Object.fromEntries(choices) });
 
+export function rankRoundResults(players, results, better) {
+  const scored = [];
+  const unscored = [];
+  for (const { id } of players) {
+    const row = results.find(({ playerId }) => playerId === id);
+    const score = Number.isFinite(row?.score) ? row.score : null;
+    const detail = typeof row?.detail === 'string' ? row.detail : '';
+    const legacyPlace = /^([1-9][0-9]?)위(?:\s|$)/.exec(detail)?.[1];
+    const place = Number.isSafeInteger(row?.place) && row.place > 0 ? row.place : null;
+    const entry = {
+      playerId: id, score, detail, recap: typeof row?.recap === 'string' ? row.recap.slice(0, 160) : '',
+      place: place ?? (Number(legacyPlace) || null), status: null, rank: score === null ? null : place
+    };
+    (score === null ? unscored : scored).push(entry);
+  }
+  scored.sort((a, b) => better === 'lower' ? a.score - b.score : b.score - a.score);
+
+  // Leave room for the game’s explicit places, including places shared by a tie.
+  const occupied = new Set();
+  for (const { rank } of scored) {
+    if (rank === null || rank > scored.length) continue;
+    let position = rank;
+    while (occupied.has(position)) position++;
+    occupied.add(position);
+  }
+  let next = 1;
+  let previous;
+  for (const row of scored) {
+    if (row.rank !== null) continue;
+    while (occupied.has(next)) next++;
+    row.rank = previous?.score === row.score ? previous.rank : next;
+    next++;
+    previous = row;
+  }
+  scored.sort((a, b) => a.rank - b.rank);
+  const competitive = scored.length >= 2;
+  return [...scored, ...unscored].map((row) => ({
+    ...row, competitive,
+    tied: competitive && row.rank !== null && scored.some((other) => other !== row && other.rank === row.rank)
+  }));
+}
+
 export function rankText(row) {
   if (row?.competitive && row.rank) return `${row.tied ? '공동 ' : ''}${row.rank}위`;
   return row?.place ? `${row.place}위` : '';

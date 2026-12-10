@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comparePersonalBest, rankText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
+import { comparePersonalBest, rankRoundResults, rankText, roundWinners, sharedRoomRounds } from '../src/platform/room-history.js';
 import { personalBestScope } from '../worker/session.js';
 
 test('a lone ranked player has a result rather than a win', () => {
@@ -11,6 +11,43 @@ test('a lone ranked player has a result rather than a win', () => {
   assert.equal(rankText({ ...solo, place: null }), '');
   assert.deepEqual(roundWinners([solo, { rank: 2, score: 10 }]), [solo]);
   assert.equal(rankText({ rank: 1, tied: true, competitive: true }), '공동 1위');
+});
+
+test('Bowling’s explicit placements break a score tie in the shared result', () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const results = rankRoundResults(players, [
+    { playerId: 1, score: 148, place: 2 },
+    { playerId: 2, score: 148, place: 1 },
+    { playerId: 3, score: 121, place: 3 }
+  ], 'higher');
+  assert.deepEqual(results.map(({ playerId, rank }) => [playerId, rank]), [[2, 1], [1, 2], [3, 3]]);
+  assert.deepEqual(roundWinners(results).map(({ playerId }) => playerId), [2]);
+  assert.deepEqual(results.map(rankText), ['1위', '2위', '3위']);
+});
+
+test('results rank by score when places are omitted and keep partial finishes unranked', () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const results = rankRoundResults(players, [
+    { playerId: 1, score: 32, detail: '1위 · 예선 순위' },
+    { playerId: 2, score: 27 },
+    { playerId: 3, score: 27 },
+    { playerId: 4, score: null, place: 4 }
+  ], 'lower');
+  assert.deepEqual(results.map(({ playerId }) => playerId), [2, 3, 1, 4]);
+  assert.deepEqual(results.map(rankText), ['공동 1위', '공동 1위', '3위', '4위']);
+  assert.equal(results.at(-1).rank, null);
+});
+
+test('explicit ties reserve their places and unplaced results fill the rest by score', () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+  const results = rankRoundResults(players, [
+    { playerId: 1, score: 210 },
+    { playerId: 2, score: 190, place: 1 },
+    { playerId: 3, score: 170, place: 1 },
+    { playerId: 4, score: 185 }
+  ], 'higher');
+  assert.deepEqual(results.map(({ playerId, rank }) => [playerId, rank]), [[2, 1], [3, 1], [1, 3], [4, 4]]);
+  assert.deepEqual(roundWinners(results).map(({ playerId }) => playerId), [2, 3]);
 });
 
 test('personal scores belong to the tab, account and variant, and compare to the previous best', () => {
